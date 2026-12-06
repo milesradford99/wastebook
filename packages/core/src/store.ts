@@ -71,12 +71,17 @@ export class NotFoundError extends Error {
 /** One line of the page: a block and how deep it sits (0 = the blocks outline was given). */
 export type OutlineRow = { block: Block; depth: number };
 
-/** Where a block goes: right after a sibling (so under the same parent), or last under a parent (null = top level). */
-export type Place = { after: string } | { parent: string | null };
+/**
+ * Where a block goes: right after a sibling or right before one (so under the
+ * same parent), or last under a parent (null = top level).
+ */
+export type Place = { after: string } | { before: string } | { parent: string | null };
 
 export type AddOptions = {
   /** Put the new block right after this one, under the same parent. */
   after?: string;
+  /** Put the new block right before this one, under the same parent. */
+  before?: string;
   /** Put the new block last under this one. Default: last on the top level, i.e. the bottom of the page. */
   parent?: string;
   now?: number;
@@ -325,8 +330,11 @@ export class Store {
     return this.tx(() => {
       // Reading the neighbours and writing happen in one transaction, so two
       // writers (say, the CLI and later the app) cannot pick the same gap.
-      if (opts.after !== undefined && opts.parent !== undefined) throw new Error('add: give after or parent, not both');
-      const place: Place = opts.after !== undefined ? { after: opts.after } : { parent: opts.parent ?? null };
+      const given = [opts.after, opts.before, opts.parent].filter((x) => x !== undefined).length;
+      if (given > 1) throw new Error('add: give at most one of after, before, parent');
+      const place: Place = opts.after !== undefined ? { after: opts.after }
+        : opts.before !== undefined ? { before: opts.before }
+        : { parent: opts.parent ?? null };
       const { parentId, orderKey } = this.locate(place, now, null);
       const id = uuidv7(now);
       const block: Block = { id, spaceId: this.spaceId, content, parentId, orderKey, rev: 1, createdAt: now, deletedAt: null };
@@ -361,8 +369,8 @@ export class Store {
   }
 
   /**
-   * Put a block somewhere else: right after another block, or last under a
-   * parent (null = the top level). Everything under it comes along. Refused
+   * Put a block somewhere else: right after or right before another block, or
+   * last under a parent (null = the top level). Everything under it comes along. Refused
    * with CycleError if the new parent is the block itself or inside it.
    */
   move(id: string, baseRev: number, to: Place, now: number = Date.now()): Block {
@@ -545,15 +553,27 @@ export class Store {
     return Number(lastInsertRowid);
   }
 
+  /**
+   * Run several writes as one: they are all written together, or, if `fn`
+   * throws, none of them are. Inside, a single write that fails (a stale
+   * rev, say) undoes only itself, so the caller may catch it and carry on.
+   */
+  transaction<T>(fn: () => T): T {
+    return this.tx(fn);
+  }
+
   // All or nothing: if any write inside fails, every write inside is undone.
+  // Inside an open transaction this is a savepoint: a failure undoes only
+  // what happened since it, and the outer transaction goes on.
   private tx<T>(fn: () => T): T {
-    this.db.exec('BEGIN IMMEDIATE');
+    const nested = this.db.isTransaction;
+    this.db.exec(nested ? 'SAVEPOINT store_tx' : 'BEGIN IMMEDIATE');
     try {
       const out = fn();
-      this.db.exec('COMMIT');
+      this.db.exec(nested ? 'RELEASE store_tx' : 'COMMIT');
       return out;
     } catch (e) {
-      this.db.exec('ROLLBACK');
+      this.db.exec(nested ? 'ROLLBACK TO store_tx; RELEASE store_tx' : 'ROLLBACK');
       throw e;
     }
   }
@@ -562,6 +582,25 @@ export class Store {
   // siblings there. `moving` is the block being moved (null for a new one):
   // its new parent must not be itself or anything inside it.
   private locate(place: Place, now: number, moving: string | null): { parentId: string | null; orderKey: string } {
+    if ('before' in place) {
+      const next = this.db
+        .prepare('SELECT parent_id, order_key, deleted_at FROM blocks WHERE space_id = ? AND id = ?')
+        .get(this.spaceId, place.before) as Row | undefined;
+      if (!next) throw new NotFoundError(`block ${place.before}`);
+      if (next.deleted_at !== null) throw new NotFoundError(`block ${place.before} (it is deleted)`);
+      const parentId = next.parent_id as string | null;
+      this.mustBeInSight(parentId, place.before);
+      if (moving !== null && parentId !== null && this.ancestry(parentId).some((a) => a.id === moving)) {
+        throw new CycleError(moving, place.before);
+      }
+      const nextKey = next.order_key as string;
+      // Deleted siblings count: a new block lands after one just above, so
+      // restoring it puts it back where it was.
+      const prev = this.db
+        .prepare('SELECT order_key FROM blocks WHERE space_id = ? AND parent_id IS ? AND order_key < ? ORDER BY order_key DESC LIMIT 1')
+        .get(this.spaceId, parentId, nextKey) as Row | undefined;
+      return { parentId, orderKey: between(prev ? (prev.order_key as string) : null, nextKey) };
+    }
     if ('after' in place) {
       const prev = this.db
         .prepare('SELECT parent_id, order_key, deleted_at FROM blocks WHERE space_id = ? AND id = ?')
