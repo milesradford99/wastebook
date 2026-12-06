@@ -33,6 +33,6 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
   // The page never leaves itself: no new windows, no navigating away.
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
-  await win.loadFile(here('./renderer/index.html'));
+  await win.loadFile(here('../build/index.html')); // built by Vite (`npm run build:renderer`)
   return win;
 }

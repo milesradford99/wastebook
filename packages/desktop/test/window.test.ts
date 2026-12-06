@@ -19,8 +19,8 @@ type Seen = { days: string[]; rows: Row[]; images: number; scrollY: number; atBo
 let built = false;
 async function open(db: string, actions: unknown[] = []): Promise<Seen> {
   if (!built) {
-    const { buildRenderer } = await import('../build.ts');
-    await buildRenderer();
+    const { build } = await import('vite'); // the page the window loads is Vite's output
+    await build({ configFile: new URL('../vite.config.ts', import.meta.url).pathname, logLevel: 'warn' });
     built = true;
   }
   const electron = createRequire(import.meta.url)('electron') as string; // the path to the Electron binary

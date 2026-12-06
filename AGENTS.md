@@ -2,10 +2,10 @@
 
 ## Commands
 
-- `npm install` once after cloning. Dev-only dependencies: `typescript`, `@types/node`, and, in `packages/desktop` (all pinned), `electron` and `esbuild`. The page's runtime dependencies are `@tiptap/core` and `@tiptap/pm` (pinned).
+- `npm install` once after cloning. Dev-only dependencies: `typescript`, `@types/node`, and, in `packages/desktop` (all pinned), `electron` and `vite`. The page's runtime dependencies are `@tiptap/core` and `@tiptap/pm` (pinned).
 - `npm test` runs every package's tests with `node --test`.
 - `npm run -s wb -- <add|edit|move|rm|restore|trash|tail|search|log> ...`: the dev CLI (run with no arguments for usage). Data goes to `.local/dev.db` unless `WASTEBOOK_DB` is set; tests always set it to a temp file.
-- `npm run desktop` bundles the page (`npm run build:renderer`, esbuild, into the gitignored `packages/desktop/build/`) and opens the Electron window on the same database as the CLI. The Electron binary (~260MB) is downloaded on first use, not at install, and checked against the checksums in the package.
+- `npm run desktop` builds the page (`npm run build:renderer`: Vite, `packages/desktop/vite.config.ts`, from `src/renderer/index.html` into the gitignored `packages/desktop/build/`; the window loads `build/index.html`) and opens the Electron window on the same database as the CLI. The Electron binary (~260MB) is downloaded on first use, not at install, and checked against the checksums in the package.
 - `npm run typecheck` runs `tsc` twice (no output files): the Node config, and `packages/desktop/src/renderer/tsconfig.json` for the page (DOM types, no Node types). Node runs `.ts` directly but does not check types, so a test can pass with a type error: run both. CI runs both.
 
 ## Rules for TypeScript here
@@ -19,7 +19,7 @@
 - The page shows block text with `textContent`, never `innerHTML`. The CSP in `renderer/index.html` allows only the app's own scripts and styles.
 - Electron runs the main process's `.ts` directly (its Node does type stripping). The preload must stay plain CommonJS: sandboxed preloads cannot load `.ts` or ES modules.
 - No top-level `await` in an Electron entry file: Electron fires `ready` only after the entry module has loaded, so `await app.whenReady()` at the top level waits forever. Use `app.whenReady().then(...)`.
-- The page is TypeScript in `packages/desktop/src/renderer/`, bundled into one file. It must not import `@wastebook/core` or anything that does, not even for types: shapes shared with the main process live in `packages/desktop/src/rows.ts`, which imports nothing.
+- The page is TypeScript in `packages/desktop/src/renderer/`, built by Vite. Paths in the built page must stay relative (`base: './'`): it is loaded from `file://`. Vite's dev server is not used yet: it would need `loadURL` and a looser CSP, which is its own change. It must not import `@wastebook/core` or anything that does, not even for types: shapes shared with the main process live in `packages/desktop/src/rows.ts`, which imports nothing.
 - Tiptap's `injectCSS` stays off (the CSP blocks inline styles); ProseMirror's own CSS is in `page.css`.
 
 ## Editor (Tiptap, ADR 0002)

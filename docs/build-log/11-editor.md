@@ -29,7 +29,7 @@
 
 **4. 一座桥：行 ↔ 编辑器文档**（`renderer/doc.ts`）。主进程送来的还是第 10 步那种普通的行（id、层级、文字、时间），`rowsToDoc` 把它们拼成嵌套的文档，`docToRows` 再读回来。第 12 步保存时，就是用 `docToRows` 读出哪些块变了。它不碰 DOM，所以在 Node 里就能测。
 
-**5. 页面改用 TypeScript，用 esbuild 打包**：`npm run desktop` 先打包，再开窗口。打包结果在 `packages/desktop/build/`，不进仓库。
+**5. 页面改用 TypeScript，用 Vite 打包**：`npm run desktop` 先打包，再开窗口。Vite 从 `src/renderer/index.html` 出发，把页面、它引用的脚本和样式一起打进 `packages/desktop/build/`，窗口打开的是打好的 `build/index.html`。打包结果不进仓库。
 
 ## 为什么会想到这样写
 
@@ -65,9 +65,14 @@
   | 退格用默认行为 | 退格那条 |
 
 - **两个新依赖**（动手前查过）：
-  - **Tiptap 3.35.1**（`@tiptap/core`、`@tiptap/pm`）：MIT 许可，由 GitHub Actions 从 ueberdosis/tiptap 仓库发布。`@tiptap/pm` 带进 13 个 ProseMirror 包和 3 个小工具包，全部来自 ProseMirror 作者，没有其他第三方。装上后约 8MB，打进页面的 `page.js` 是 668KB（没压缩，本地文件，不走网络）。ADR 0002 当时说"安装大小和传递依赖数量，正式引入时再测"，就是这组数字。
-  - **esbuild 0.28.2**：只在开发时用。MIT 许可，零依赖，主体是一个约 10MB 的原生程序。npm 11 安装时提示它有安装脚本、问要不要批准。我没批准：esbuild 能直接找到 npm 装好的、对应平台的程序包，不运行安装脚本也能用，打包和测试都验证过。
-  - 没选 Vite：它比 esbuild 重得多，自带开发服务器和插件体系，而我们只需要"把一个 TS 文件打成一个 JS 文件"。
+  - **Tiptap 3.35.1**（`@tiptap/core`、`@tiptap/pm`）：MIT 许可，由 GitHub Actions 从 ueberdosis/tiptap 仓库发布。`@tiptap/pm` 带进 13 个 ProseMirror 包和 3 个小工具包，全部来自 ProseMirror 作者，没有其他第三方。装上后约 8MB。ADR 0002 当时说"安装大小和传递依赖数量，正式引入时再测"，就是这组数字。
+  - **Vite 8.4.1**：只在开发时用，打包页面。MIT 许可，由 Vite 团队维护，带签名的发布来源证明（从 vitejs/vite 仓库构建）。它带进 16 个包，约 32MB，大头是两个原生程序：Rolldown（打包）和 Lightning CSS（处理样式）。这些包都没有安装脚本，`npm install` 时不会自动执行任何代码。
+  - 打进页面的脚本是 299KB（已压缩，本地文件，不走网络）。
+
+- **打包工具一开始用的是 esbuild，验收时换成了 Vite**（见下面"验收时你问到、并定下的"）。换完之后：
+  - 73 个测试全过，连跑 10 次没有失败；
+  - 页面控制台仍然一条消息都没有，CSP 没放宽；
+  - 同样的操作截出来的图，和 esbuild 版逐字节相同。
 
 ## 验收卡
 
@@ -75,7 +80,7 @@
 
 ```bash
 git switch step-11-editor
-npm install            # 新加了 Tiptap 和 esbuild
+npm install            # 新加了 Tiptap 和 Vite
 npm run desktop        # 先打包页面，再打开窗口
 ```
 
@@ -109,10 +114,10 @@ npm run desktop        # 先打包页面，再打开窗口
 ✔ and back: the editor document reads as rows in page order, with depth
 ✔ an empty page is one empty block, so there is somewhere to type
 ✔ a row deeper than the one before it by more than one level is refused
-✔ the window shows the bottom of the page in an editor, nested, and the page cannot reach Node (700ms)
-✔ typing goes into the line; Enter at the end starts a new block below (835ms)
-✔ Enter keeps each block with its own text: at the start, in the middle, and at the end of a parent (1054ms)
-✔ Backspace at the start of a block joins it onto the line above; undo brings it back (1521ms)
+✔ the window shows the bottom of the page in an editor, nested, and the page cannot reach Node (1180ms，含 Vite 打包)
+✔ typing goes into the line; Enter at the end starts a new block below (800ms)
+✔ Enter keeps each block with its own text: at the start, in the middle, and at the end of a parent (1095ms)
+✔ Backspace at the start of a block joins it onto the line above; undo brings it back (1446ms)
 ℹ tests 73
 ℹ pass 73
 ℹ fail 0
@@ -129,20 +134,20 @@ npm run desktop        # 先打包页面，再打开窗口
 | 粘贴和拆分出来的块 | 没有 id，保存时当新块 | 复制原来的 id | 一页上会出现两块同一个 id | 低 |
 | 日期标题 | 画在文档上的装饰 | 文档里的一种节点 | 节点能被光标选中、删掉，还会被当成块存进库 | 低 |
 | 撤销 | ProseMirror 自带的撤销历史，只在这个窗口里、关掉就清空 | 用库里的操作记录撤销 | 库里的撤销是跨设备的另一回事，第 12 步存盘以后再看要不要 | 中 |
-| 打包工具 | esbuild，只打一个文件 | Vite | 我们用不上它的开发服务器和插件 | 低 |
-| 打包结果 | 不进仓库，`npm run desktop` 和测试运行前现打 | 提交 `page.js` | 生成的文件进仓库，就会出现"改了源码忘了重新打包"的问题 | 低 |
+| 打包工具 | Vite（验收时你定的） | esbuild，只打一个文件 | 以后加编辑器功能（插件、Web Worker、wasm 等）时，esbuild 要自己拼，Vite 有现成的配置和插件 | 低 |
+| 打包结果 | 不进仓库，`npm run desktop` 和测试运行前现打 | 提交打好的文件 | 生成的文件进仓库，就会出现"改了源码忘了重新打包"的问题 | 低 |
+| 开发时怎么看改动 | 每次重新打包、重开窗口（`npm run desktop`） | Vite 开发服务器，改了代码页面自动刷新 | 开发服务器要让窗口从 `http://localhost` 加载页面，并为它放宽 CSP；这是改安全设置，应单独一步做 | 低 |
 | 页面的类型检查 | 单独一套配置，有 DOM、没有 Node | 和主进程共用一套 | 共用时，页面里写 `process` 也能过类型检查，可页面里根本没有它 | 低 |
-| esbuild 的安装脚本 | 不批准 | 运行 `npm approve-scripts` | 不运行也能用；少一段安装时自动执行的代码 | 低：以后真需要时再批准 |
+
+**验收时你问到、并定下的**
+
+1. **打包工具换成 Vite**：避免以后扩展编辑器功能时难做。已换，数字见上面"为什么会想到这样写"。
+2. **多行粘贴这一步先不处理。** 以后要支持 Shift+Enter 在同一块里换行。到那时，多行粘贴有两种做法：
+   - 整段作为一块；
+   - 识别换行和 Tab 缩进，拆成多块，自动排好层级。
+
+   已记进 `docs/milestones.md` 第 16 步。在那之前，粘贴多行纯文本的结果仍是"第二行起变成当前块的子块，空行丢掉"。第 12 步开始自动保存后，会照这个样子存下来。
 
 **要你拍板的**
 
-**粘贴多行纯文本，现在的结果不对。** 我试了：在一行末尾粘贴"三行字，中间一个空行"，第一行接在光标后面（这是对的），但后面几行全变成了当前这一块的**子块**，空行没了。原因是编辑器把多出来的行塞进了它能放下的位置，而按我们的文档形状，一块里第一行之后只能放子块。
-
-这一步本来不包括粘贴，任何一步都没写到它。但第 12 步开始自动保存，从那以后粘贴的结果会原样存进库里。
-
-我的建议是现在就加进这一步：
-- 多行文字粘进来，每行是一块，和当前块并列；
-- 空行不要，空块在流水账里只是噪音；
-- 加一个窗口测试。
-
-大约 20 行代码。另一个做法是放进第 12 步，但那样第 12 步里就同时有存储和粘贴两件事。
+用 Vite 以后，下一个自然的问题是要不要它的开发服务器：改了编辑器代码，窗口自动刷新，不用重开。代价是开发时窗口要从 `http://localhost` 加载页面，CSP 也要为它放开一个连接。这是改安全设置，我建议现在不加，等第 15、16 步编辑器的活多起来时单独做一小步。

@@ -13,7 +13,7 @@
     "typecheck": "tsc -p . && tsc -p packages/desktop/src/renderer",
     "wb": "node packages/cli/src/main.ts",
     "desktop": "npm run -s build:renderer && electron packages/desktop",
-    "build:renderer": "node packages/desktop/build.ts"
+    "build:renderer": "vite build --config packages/desktop/vite.config.ts"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",
