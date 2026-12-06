@@ -2,6 +2,7 @@
 //   wb add <text...>               append one block at the bottom
 //   wb add --after <ref> <text...> put it right after the block <ref>
 //   wb tail [n]                    print the last n blocks (default 10), in page order
+//   wb log [after]                 print the op log after op #after (default: from the start)
 // <ref> is the short code tail prints: the last characters of a block's id.
 // The database file is WASTEBOOK_DB, or .local/dev.db in this repo.
 import { mkdirSync } from 'node:fs';
@@ -54,6 +55,15 @@ if (cmd === 'add') {
   const store = open();
   for (const b of store.tail(n)) console.log(`${stamp(b.createdAt)}  ${ref(b.id)}  ${plainText(b.content)}`);
   store.close();
+} else if (cmd === 'log') {
+  const after = Number(args[0] ?? 0);
+  if (!Number.isInteger(after) || after < 0) fail('wb log: after must be an op number (0 or more)');
+  const store = open();
+  for (const op of store.changesSince(after, 50)) {
+    const what = op.patch.content ? plainText(op.patch.content) : '';
+    console.log(`#${op.lseq}  ${stamp(op.at)}  ${op.kind}  ${ref(op.entityId)}  ${what}`);
+  }
+  store.close();
 } else {
-  fail('usage: wb add [--after <ref>] <text...> | wb tail [n]');
+  fail('usage: wb add [--after <ref>] <text...> | wb tail [n] | wb log [after]');
 }

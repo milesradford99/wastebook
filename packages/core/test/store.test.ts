@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { Store, text, plainText, uuidv7 } from '../src/index.ts';
+import { Store, SCHEMA_VERSION, text, plainText, uuidv7 } from '../src/index.ts';
 
 const tmpDb = () => join(mkdtempSync(join(tmpdir(), 'wb-')), 'test.db');
 
@@ -91,7 +91,7 @@ test('a database made by step 3 is upgraded in place, keeping its order', () => 
   old.close();
 
   const s = new Store(path);
-  assert.equal((s.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version, 2);
+  assert.equal((s.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version, SCHEMA_VERSION);
   const [one] = s.tail(3);
   s.add(text('new, after old 1'), { after: one!.id });
   assert.deepEqual(s.tail(10).map((b) => plainText(b.content)), ['old 1', 'new, after old 1', 'old 2', 'old 3']);

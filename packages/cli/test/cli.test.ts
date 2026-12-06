@@ -35,3 +35,14 @@ test('add --after puts the new line right after the one named by its code', () =
   wb('add', '--after', a.ref, 'b');
   assert.deepEqual(wb('tail').trim().split('\n').map((l) => parse(l).text), ['a', 'b', 'c']);
 });
+
+test('log lists changes after a given op number', () => {
+  const wb = cli();
+  wb('add', 'one');
+  wb('add', 'two');
+  wb('add', 'three');
+  const all = wb('log').trim().split('\n');
+  assert.equal(all.length, 3);
+  assert.match(all[0]!, /^#1  .*  create  [0-9a-f]{6}  one$/);
+  assert.deepEqual(wb('log', '2').trim().split('\n').map((l) => l.split('  ').at(-1)), ['three']);
+});

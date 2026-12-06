@@ -11,6 +11,24 @@ export type Block = {
   createdAt: number; // Unix ms
 };
 
+/** One entry in the op log: a change, recorded before it is applied. */
+export type Op = {
+  lseq: number; // local sequence: this device's order of changes; the cursor for "what changed since"
+  id: string; // UUIDv7, so the same op can be recognised on another device
+  spaceId: string;
+  at: number; // Unix ms
+  entity: 'block';
+  entityId: string;
+  kind: 'create';
+  patch: BlockPatch; // the columns this op set, in the block table's own names
+};
+
+export type BlockPatch = {
+  content?: Content;
+  order_key?: string;
+  created_at?: number;
+};
+
 export type AddOptions = {
   /** Put the new block right after this one. Default: at the bottom. */
   after?: string;
@@ -56,7 +74,70 @@ const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
       ALTER TABLE blocks_v2 RENAME TO blocks;
       CREATE INDEX blocks_space_order ON blocks(space_id, order_key)`);
   },
+
+  // 3 (step 5): the op log. Every change to a block is first written to ops;
+  // triggers refuse a block row that does not point at its op, and refuse any
+  // edit or delete of the log itself. Existing blocks get a backfilled
+  // 'create' op each, in the order they were written (not page order: the
+  // log is history, order_key is position), so history starts complete.
+  (db) => {
+    db.exec(`CREATE TABLE ops (
+       lseq      INTEGER PRIMARY KEY AUTOINCREMENT,  -- local order; never reused
+       id        TEXT NOT NULL UNIQUE,               -- UUIDv7, for recognising it elsewhere
+       space_id  TEXT NOT NULL REFERENCES spaces(id),
+       at        INTEGER NOT NULL,
+       entity    TEXT NOT NULL,                      -- 'block' for now
+       entity_id TEXT NOT NULL,
+       kind      TEXT NOT NULL,                      -- 'create' for now
+       patch     TEXT NOT NULL                       -- JSON: the columns it set
+     );
+     CREATE INDEX ops_space_lseq ON ops(space_id, lseq);
+     CREATE INDEX ops_entity ON ops(entity, entity_id);
+
+     CREATE TABLE blocks_v3 (
+       id           TEXT PRIMARY KEY,
+       space_id     TEXT NOT NULL REFERENCES spaces(id),
+       content      TEXT NOT NULL,
+       order_key    TEXT NOT NULL,
+       created_at   INTEGER NOT NULL,
+       last_op_lseq INTEGER NOT NULL REFERENCES ops(lseq)  -- the op that made this row what it is
+     );`);
+    const addOp = db.prepare(`INSERT INTO ops (id, space_id, at, entity, entity_id, kind, patch)
+                              VALUES (?, ?, ?, 'block', ?, 'create', ?)`);
+    const addBlock = db.prepare('INSERT INTO blocks_v3 VALUES (?, ?, ?, ?, ?, ?)');
+    for (const r of db.prepare('SELECT * FROM blocks ORDER BY space_id, created_at, id').all() as Row[]) {
+      const patch = { content: JSON.parse(r.content as string), order_key: r.order_key, created_at: r.created_at };
+      const at = r.created_at as number;
+      const { lastInsertRowid } = addOp.run(uuidv7(at), r.space_id as string, at, r.id as string, JSON.stringify(patch));
+      addBlock.run(r.id as string, r.space_id as string, r.content as string, r.order_key as string, at, lastInsertRowid);
+    }
+    db.exec(`DROP TABLE blocks;
+      ALTER TABLE blocks_v3 RENAME TO blocks;
+      CREATE INDEX blocks_space_order ON blocks(space_id, order_key);
+
+      CREATE TRIGGER ops_no_update BEFORE UPDATE ON ops
+      BEGIN SELECT RAISE(ABORT, 'ops are append-only'); END;
+      CREATE TRIGGER ops_no_delete BEFORE DELETE ON ops
+      BEGIN SELECT RAISE(ABORT, 'ops are append-only'); END;
+
+      CREATE TRIGGER blocks_insert_needs_op BEFORE INSERT ON blocks
+      WHEN NOT EXISTS (SELECT 1 FROM ops WHERE lseq = NEW.last_op_lseq
+                         AND entity = 'block' AND entity_id = NEW.id AND kind = 'create')
+      BEGIN SELECT RAISE(ABORT, 'blocks: a new block must follow its op'); END;
+
+      CREATE TRIGGER blocks_update_needs_op BEFORE UPDATE ON blocks
+      WHEN NEW.last_op_lseq IS OLD.last_op_lseq
+        OR NOT EXISTS (SELECT 1 FROM ops WHERE lseq = NEW.last_op_lseq
+                         AND entity = 'block' AND entity_id = OLD.id)
+      BEGIN SELECT RAISE(ABORT, 'blocks: a change must follow its op'); END;
+
+      CREATE TRIGGER blocks_no_hard_delete BEFORE DELETE ON blocks
+      BEGIN SELECT RAISE(ABORT, 'blocks are never hard-deleted'); END;`);
+  },
 ];
+
+/** The schema version a fully upgraded database has. */
+export const SCHEMA_VERSION = MIGRATIONS.length;
 
 type Row = Record<string, unknown>;
 
@@ -77,12 +158,25 @@ export class Store {
 
   add(content: Content, opts: AddOptions = {}): Block {
     const now = opts.now ?? Date.now();
-    const orderKey = opts.after === undefined ? appendKey(this.lastKey(), now) : this.keyAfter(opts.after, now);
-    const block: Block = { id: uuidv7(now), spaceId: this.spaceId, content, orderKey, createdAt: now };
-    this.db
-      .prepare('INSERT INTO blocks (id, space_id, content, order_key, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(block.id, block.spaceId, JSON.stringify(content), orderKey, now);
-    return block;
+    return this.tx(() => {
+      // Reading the neighbours and writing happen in one transaction, so two
+      // writers (say, the CLI and later the app) cannot pick the same gap.
+      const orderKey = opts.after === undefined ? appendKey(this.lastKey(), now) : this.keyAfter(opts.after, now);
+      const block: Block = { id: uuidv7(now), spaceId: this.spaceId, content, orderKey, createdAt: now };
+      const lseq = this.appendOp(now, block.id, 'create', { content, order_key: orderKey, created_at: now });
+      this.db
+        .prepare('INSERT INTO blocks (id, space_id, content, order_key, created_at, last_op_lseq) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(block.id, block.spaceId, JSON.stringify(content), orderKey, now, lseq);
+      return block;
+    });
+  }
+
+  /** Ops after `lseq` (0 = from the beginning), oldest first, at most `limit`. */
+  changesSince(lseq: number, limit: number): Op[] {
+    const rows = this.db
+      .prepare('SELECT * FROM ops WHERE space_id = ? AND lseq > ? ORDER BY lseq LIMIT ?')
+      .all(this.spaceId, lseq, limit) as Row[];
+    return rows.map(toOp);
   }
 
   /** The last `limit` blocks in page order, top to bottom: the bottom of the page. */
@@ -99,6 +193,26 @@ export class Store {
       .prepare(`SELECT id FROM blocks WHERE space_id = ? AND id LIKE '%' || ? LIMIT 2`)
       .all(this.spaceId, suffix.toLowerCase()) as Row[];
     return rows.map((r) => r.id as string);
+  }
+
+  private appendOp(at: number, entityId: string, kind: Op['kind'], patch: BlockPatch): number {
+    const { lastInsertRowid } = this.db
+      .prepare(`INSERT INTO ops (id, space_id, at, entity, entity_id, kind, patch) VALUES (?, ?, ?, 'block', ?, ?, ?)`)
+      .run(uuidv7(at), this.spaceId, at, entityId, kind, JSON.stringify(patch));
+    return Number(lastInsertRowid);
+  }
+
+  // All or nothing: if any write inside fails, every write inside is undone.
+  private tx<T>(fn: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const out = fn();
+      this.db.exec('COMMIT');
+      return out;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
   }
 
   private lastKey(): string | null {
@@ -143,6 +257,19 @@ export class Store {
     this.db.prepare('INSERT INTO spaces (id, created_at) VALUES (?, ?)').run(id, Date.now());
     return id;
   }
+}
+
+function toOp(r: Row): Op {
+  return {
+    lseq: r.lseq as number,
+    id: r.id as string,
+    spaceId: r.space_id as string,
+    at: r.at as number,
+    entity: r.entity as Op['entity'],
+    entityId: r.entity_id as string,
+    kind: r.kind as Op['kind'],
+    patch: JSON.parse(r.patch as string) as BlockPatch,
+  };
 }
 
 function toBlock(r: Row): Block {
