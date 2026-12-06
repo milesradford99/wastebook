@@ -1,0 +1,8 @@
+{
+  "name": "@wastebook/cli",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@wastebook/core": "*"
+  }
+}

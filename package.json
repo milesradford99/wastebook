@@ -10,7 +10,8 @@
   },
   "scripts": {
     "test": "node --test --test-reporter=spec 'packages/*/test/**/*.test.ts'",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "wb": "node packages/cli/src/main.ts"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",

@@ -1,4 +1,7 @@
 // @wastebook/core: storage and the rules that protect it.
-// No Electron, no UI, no network. It starts empty; each step in
-// docs/milestones.md adds one piece.
+// No Electron, no UI, no network. Each step in docs/milestones.md adds one piece.
 export const CORE_VERSION: string = '0.0.0';
+
+export { uuidv7 } from './ids.ts';
+export { text, plainText, type Content, type Run } from './content.ts';
+export { Store, type Block } from './store.ts';

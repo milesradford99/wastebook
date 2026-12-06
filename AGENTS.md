@@ -4,12 +4,17 @@
 
 - `npm install` once after cloning. Dev-only dependencies: `typescript`, `@types/node`.
 - `npm test` runs every package's tests with `node --test`.
+- `npm run -s wb -- add <text>` / `npm run -s wb -- tail [n]`: the dev CLI. Data goes to `.local/dev.db` unless `WASTEBOOK_DB` is set; tests always set it to a temp file.
 - `npm run typecheck` runs `tsc` (no output files). Node runs `.ts` directly but does not check types, so a test can pass with a type error: run both. CI runs both.
 
 ## Rules for TypeScript here
 
 - Only erasable syntax: no `enum`, no `namespace`, no constructor parameter properties.
 - Import with the `.ts` extension.
+
+## Schema
+
+- Change the schema only by appending to `MIGRATIONS` in `packages/core/src/store.ts`. Never edit an entry that has been merged: databases made by earlier steps upgrade by running the entries they have not seen.
 
 ## Secrets (this repo is public)
 
