@@ -4,4 +4,5 @@ export const CORE_VERSION: string = '0.0.0';
 
 export { uuidv7 } from './ids.ts';
 export { text, plainText, type Content, type Run } from './content.ts';
-export { Store, type Block } from './store.ts';
+export { Store, type Block, type AddOptions } from './store.ts';
+export { between, appendKey, timeKey } from './order-key.ts';

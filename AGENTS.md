@@ -16,6 +16,10 @@
 
 - Change the schema only by appending to `MIGRATIONS` in `packages/core/src/store.ts`. Never edit an entry that has been merged: databases made by earlier steps upgrade by running the entries they have not seen.
 
+## Order keys
+
+- Page order is `ORDER BY order_key, id`, never by `created_at` or `id` alone. Appends use time-based keys (`appendKey`); only insertions between blocks use `between`. Do not call `between(last, null)` to append: see the comment in `appendKey`.
+
 ## Secrets (this repo is public)
 
 - No API key, token, password or private key in any tracked file, test fixture, log, doc or commit message. Code reads keys at runtime from environment variables or the macOS Keychain.
