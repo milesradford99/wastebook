@@ -71,3 +71,25 @@ test('rm moves a line to the trash, restore brings it back in place', () => {
   assert.deepEqual(wb('tail').trim().split('\n').map((l) => parse(l).text), ['a', 'b', 'c']);
   assert.equal(wb('trash').trim(), '');
 });
+
+test('add --under and move show up as indentation in tail', () => {
+  const wb = cli();
+  wb('add', 'a');
+  wb('add', 'b');
+  const [a, b] = wb('tail').trim().split('\n').map(parse);
+  wb('add', '--under', a!.ref, 'a1');
+  wb('move', b!.ref, '--under', a!.ref);
+  assert.deepEqual(wb('tail').trim().split('\n').map((l) => parse(l).text), ['a', '    a1', '    b']);
+  assert.match(wb('log').trim().split('\n').at(-1)!, / move  [0-9a-f]{6}  → under [0-9a-f]{6}$/);
+  wb('move', b!.ref, '--top');
+  assert.deepEqual(wb('tail').trim().split('\n').map((l) => parse(l).text), ['a', '    a1', 'b']);
+});
+
+test('move refuses to put a block inside itself', () => {
+  const wb = cli();
+  wb('add', 'a');
+  const a = parse(wb('tail').trim());
+  wb('add', '--under', a.ref, 'a1');
+  const a1 = parse(wb('tail').trim().split('\n')[1]!);
+  assert.throws(() => wb('move', a.ref, '--under', a1.ref), (e: { stderr: string }) => /inside itself/.test(e.stderr));
+});

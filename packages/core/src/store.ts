@@ -7,7 +7,8 @@ export type Block = {
   id: string;
   spaceId: string;
   content: Content;
-  orderKey: string; // position on the page; see order-key.ts
+  parentId: string | null; // the block it sits under; null = the top level of the page
+  orderKey: string; // position among its siblings (same parentId); see order-key.ts
   rev: number; // 1 when created, +1 on every change; edits name the rev they started from
   createdAt: number; // Unix ms
   deletedAt: number | null; // set when deleted; the row itself is never removed
@@ -21,13 +22,14 @@ export type Op = {
   at: number; // Unix ms
   entity: 'block';
   entityId: string;
-  kind: 'create' | 'update' | 'delete' | 'restore';
+  kind: 'create' | 'update' | 'delete' | 'restore' | 'move';
   baseRev: number | null; // for an update: the rev the writer saw; null for a create
   patch: BlockPatch; // the columns this op set, in the block table's own names
 };
 
 export type BlockPatch = {
   content?: Content;
+  parent_id?: string | null;
   order_key?: string;
   created_at?: number;
   deleted_at?: number | null;
@@ -47,6 +49,18 @@ export class ConflictError extends Error {
   }
 }
 
+/** The move would put a block under itself or under one of its own descendants. Nothing was written. */
+export class CycleError extends Error {
+  readonly id: string;
+  readonly target: string;
+  constructor(id: string, target: string) {
+    super(`cannot move block ${id} inside itself: ${target} is that block or sits inside it`);
+    this.name = 'CycleError';
+    this.id = id;
+    this.target = target;
+  }
+}
+
 export class NotFoundError extends Error {
   constructor(what: string) {
     super(`not found: ${what}`);
@@ -54,9 +68,14 @@ export class NotFoundError extends Error {
   }
 }
 
+/** Where a block goes: right after a sibling (so under the same parent), or last under a parent (null = top level). */
+export type Place = { after: string } | { parent: string | null };
+
 export type AddOptions = {
-  /** Put the new block right after this one. Default: at the bottom. */
+  /** Put the new block right after this one, under the same parent. */
   after?: string;
+  /** Put the new block last under this one. Default: last on the top level, i.e. the bottom of the page. */
+  parent?: string;
   now?: number;
 };
 
@@ -175,6 +194,26 @@ const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
   `ALTER TABLE blocks ADD COLUMN deleted_at INTEGER;
    CREATE INDEX blocks_live_order ON blocks(space_id, order_key, id) WHERE deleted_at IS NULL;
    CREATE INDEX blocks_trash ON blocks(space_id, deleted_at, id) WHERE deleted_at IS NOT NULL;`,
+
+  // 6 (step 8): nesting. A block points at the block it sits under; order_key
+  // now orders siblings, so the indexes lead with parent_id. Moving a block
+  // changes only its own row: its children point at it and come along.
+  // The trigger refuses a parent that is the block itself or inside it.
+  `ALTER TABLE blocks ADD COLUMN parent_id TEXT REFERENCES blocks(id);
+   DROP INDEX IF EXISTS blocks_space_order;
+   DROP INDEX IF EXISTS blocks_live_order;
+   CREATE INDEX blocks_siblings ON blocks(space_id, parent_id, order_key, id);
+   CREATE INDEX blocks_live_siblings ON blocks(space_id, parent_id, order_key, id) WHERE deleted_at IS NULL;
+   CREATE TRIGGER blocks_no_self_parent BEFORE INSERT ON blocks
+   WHEN NEW.parent_id = NEW.id
+   BEGIN SELECT RAISE(ABORT, 'blocks: a block cannot sit under itself (cycle)'); END;
+   CREATE TRIGGER blocks_no_cycle BEFORE UPDATE OF parent_id ON blocks
+   WHEN NEW.parent_id IS NOT NULL AND EXISTS (
+     WITH RECURSIVE up(id, parent_id) AS (
+       SELECT id, parent_id FROM blocks WHERE id = NEW.parent_id
+       UNION SELECT b.id, b.parent_id FROM blocks b JOIN up ON b.id = up.parent_id)
+     SELECT 1 FROM up WHERE id = NEW.id)
+   BEGIN SELECT RAISE(ABORT, 'blocks: a block cannot sit under itself (cycle)'); END;`,
 ];
 
 /** The schema version a fully upgraded database has. */
@@ -202,12 +241,17 @@ export class Store {
     return this.tx(() => {
       // Reading the neighbours and writing happen in one transaction, so two
       // writers (say, the CLI and later the app) cannot pick the same gap.
-      const orderKey = opts.after === undefined ? appendKey(this.lastKey(), now) : this.keyAfter(opts.after, now);
-      const block: Block = { id: uuidv7(now), spaceId: this.spaceId, content, orderKey, rev: 1, createdAt: now, deletedAt: null };
-      const lseq = this.appendOp(now, block.id, 'create', null, { content, order_key: orderKey, created_at: now });
+      if (opts.after !== undefined && opts.parent !== undefined) throw new Error('add: give after or parent, not both');
+      const place: Place = opts.after !== undefined ? { after: opts.after } : { parent: opts.parent ?? null };
+      const { parentId, orderKey } = this.locate(place, now, null);
+      const id = uuidv7(now);
+      const block: Block = { id, spaceId: this.spaceId, content, parentId, orderKey, rev: 1, createdAt: now, deletedAt: null };
+      const patch: BlockPatch = { content, order_key: orderKey, created_at: now };
+      if (parentId !== null) patch.parent_id = parentId;
+      const lseq = this.appendOp(now, id, 'create', null, patch);
       this.db
-        .prepare('INSERT INTO blocks (id, space_id, content, order_key, created_at, last_op_lseq) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(block.id, block.spaceId, JSON.stringify(content), orderKey, now, lseq);
+        .prepare('INSERT INTO blocks (id, space_id, parent_id, content, order_key, created_at, last_op_lseq) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(id, block.spaceId, parentId, JSON.stringify(content), orderKey, now, lseq);
       return block;
     });
   }
@@ -218,17 +262,29 @@ export class Store {
    * what the current rev is, so the caller can reload and decide.
    */
   edit(id: string, baseRev: number, content: Content, now: number = Date.now()): Block {
-    return this.change(id, baseRev, now, 'update', { content });
+    return this.change(id, baseRev, now, 'update', () => ({ content }));
   }
 
   /** Hide a block from the page. Its row, content, position and history stay. */
   delete(id: string, baseRev: number, now: number = Date.now()): Block {
-    return this.change(id, baseRev, now, 'delete', { deleted_at: now });
+    return this.change(id, baseRev, now, 'delete', () => ({ deleted_at: now }));
   }
 
   /** Bring a deleted block back, in the same place. */
   restore(id: string, baseRev: number, now: number = Date.now()): Block {
-    return this.change(id, baseRev, now, 'restore', { deleted_at: null }, true);
+    return this.change(id, baseRev, now, 'restore', () => ({ deleted_at: null }), true);
+  }
+
+  /**
+   * Put a block somewhere else: right after another block, or last under a
+   * parent (null = the top level). Everything under it comes along. Refused
+   * with CycleError if the new parent is the block itself or inside it.
+   */
+  move(id: string, baseRev: number, to: Place, now: number = Date.now()): Block {
+    return this.change(id, baseRev, now, 'move', () => {
+      const { parentId, orderKey } = this.locate(to, now, id);
+      return { parent_id: parentId, order_key: orderKey };
+    });
   }
 
   /** Deleted blocks, most recently deleted first. */
@@ -247,12 +303,33 @@ export class Store {
     return rows.map(toOp);
   }
 
-  /** The last `limit` live blocks in page order, top to bottom: the bottom of the page. */
+  /**
+   * The last `limit` live top-level blocks, top to bottom: the bottom of the
+   * page. What sits under them comes from `children`.
+   */
   tail(limit: number): Block[] {
     const rows = this.db
-      .prepare('SELECT * FROM blocks WHERE space_id = ? AND deleted_at IS NULL ORDER BY order_key DESC, id DESC LIMIT ?')
+      .prepare('SELECT * FROM blocks WHERE space_id = ? AND parent_id IS NULL AND deleted_at IS NULL ORDER BY order_key DESC, id DESC LIMIT ?')
       .all(this.spaceId, limit) as Row[];
     return rows.reverse().map(toBlock);
+  }
+
+  /** The live children of each of these blocks, in order, in one query. Blocks with none are left out. */
+  children(parentIds: string[]): Map<string, Block[]> {
+    const out = new Map<string, Block[]>();
+    if (parentIds.length === 0) return out;
+    // `IN (SELECT value FROM json_each(?))` uses the index; a JOIN on json_each does not (ADR 0001).
+    const rows = this.db
+      .prepare(`SELECT * FROM blocks WHERE space_id = ? AND parent_id IN (SELECT value FROM json_each(?))
+                  AND deleted_at IS NULL ORDER BY parent_id, order_key, id`)
+      .all(this.spaceId, JSON.stringify(parentIds)) as Row[];
+    for (const r of rows) {
+      const b = toBlock(r);
+      const list = out.get(b.parentId!);
+      if (list) list.push(b);
+      else out.set(b.parentId!, [b]);
+    }
+    return out;
   }
 
   get(id: string): Block | undefined {
@@ -269,27 +346,27 @@ export class Store {
   }
 
   // Every change after creation goes through here: check the block is in the
-  // expected state (live, or deleted for a restore) and still at baseRev,
-  // log the op, then apply exactly the columns in the patch and bump rev.
-  private change(id: string, baseRev: number, now: number, kind: Op['kind'], patch: BlockPatch, wantDeleted = false): Block {
+  // expected state (live, or deleted for a restore), that nothing above it is
+  // deleted, and that it is still at baseRev; only then work out the patch
+  // (a move reads its new neighbours here, inside the transaction), log the
+  // op, apply exactly the columns in the patch and bump rev.
+  private change(id: string, baseRev: number, now: number, kind: Op['kind'], makePatch: () => BlockPatch, wantDeleted = false): Block {
     return this.tx(() => {
       const row = this.db.prepare('SELECT * FROM blocks WHERE space_id = ? AND id = ?').get(this.spaceId, id) as Row | undefined;
       if (!row) throw new NotFoundError(`block ${id}`);
       const deleted = row.deleted_at !== null;
       if (deleted && !wantDeleted) throw new NotFoundError(`block ${id} (it is deleted)`);
       if (!deleted && wantDeleted) throw new NotFoundError(`deleted block ${id} (it is not deleted)`);
+      this.mustBeInSight(row.parent_id as string | null, id);
       const current = row.rev as number;
       if (current !== baseRev) throw new ConflictError(id, baseRev, current);
+      const patch = makePatch();
       const lseq = this.appendOp(now, id, kind, baseRev, patch);
       const cols: string[] = [];
       const vals: (string | number | null)[] = [];
-      if (patch.content !== undefined) {
-        cols.push('content');
-        vals.push(JSON.stringify(patch.content));
-      }
-      if (patch.deleted_at !== undefined) {
-        cols.push('deleted_at');
-        vals.push(patch.deleted_at);
+      for (const [col, val] of Object.entries(patch) as [keyof BlockPatch, BlockPatch[keyof BlockPatch]][]) {
+        cols.push(col);
+        vals.push(col === 'content' ? JSON.stringify(val) : (val as string | number | null));
       }
       this.db
         .prepare(`UPDATE blocks SET ${cols.map((c) => `${c} = ?, `).join('')}rev = ?, last_op_lseq = ? WHERE id = ?`)
@@ -318,28 +395,63 @@ export class Store {
     }
   }
 
-  // Deleted blocks count here on purpose: they keep their place, so a new
-  // line must still land below them, or restoring one would put it out of order.
-  private lastKey(): string | null {
-    const row = this.db
-      .prepare('SELECT order_key FROM blocks WHERE space_id = ? ORDER BY order_key DESC LIMIT 1')
-      .get(this.spaceId) as Row | undefined;
-    return row ? (row.order_key as string) : null;
+  // Where a new or moved block goes: its parent and its key among the
+  // siblings there. `moving` is the block being moved (null for a new one):
+  // its new parent must not be itself or anything inside it.
+  private locate(place: Place, now: number, moving: string | null): { parentId: string | null; orderKey: string } {
+    if ('after' in place) {
+      const prev = this.db
+        .prepare('SELECT parent_id, order_key, deleted_at FROM blocks WHERE space_id = ? AND id = ?')
+        .get(this.spaceId, place.after) as Row | undefined;
+      if (!prev) throw new NotFoundError(`block ${place.after}`);
+      if (prev.deleted_at !== null) throw new NotFoundError(`block ${place.after} (it is deleted)`);
+      const parentId = prev.parent_id as string | null;
+      this.mustBeInSight(parentId, place.after);
+      if (moving !== null && parentId !== null && this.ancestry(parentId).some((a) => a.id === moving)) {
+        throw new CycleError(moving, place.after);
+      }
+      const prevKey = prev.order_key as string;
+      // Deleted siblings count: they keep their place for a restore.
+      const next = this.db
+        .prepare('SELECT order_key FROM blocks WHERE space_id = ? AND parent_id IS ? AND order_key > ? ORDER BY order_key LIMIT 1')
+        .get(this.spaceId, parentId, prevKey) as Row | undefined;
+      // Nothing follows: an append, so a short time-based key instead of a midpoint.
+      return { parentId, orderKey: next ? between(prevKey, next.order_key as string) : appendKey(prevKey, now) };
+    }
+    const parentId = place.parent;
+    if (parentId !== null) {
+      const chain = this.ancestry(parentId);
+      if (chain.length === 0) throw new NotFoundError(`block ${parentId}`);
+      if (moving !== null && chain.some((a) => a.id === moving)) throw new CycleError(moving, parentId);
+      const gone = chain.find((a) => a.deleted);
+      if (gone) throw new NotFoundError(`block ${parentId} (${gone.id === parentId ? 'it is deleted' : `it is inside deleted block ${gone.id}`})`);
+    }
+    // Deleted siblings count here on purpose: they keep their place, so a new
+    // line must still land below them, or restoring one would put it out of order.
+    const last = this.db
+      .prepare('SELECT order_key FROM blocks WHERE space_id = ? AND parent_id IS ? ORDER BY order_key DESC, id DESC LIMIT 1')
+      .get(this.spaceId, parentId) as Row | undefined;
+    return { parentId, orderKey: appendKey(last ? (last.order_key as string) : null, now) };
   }
 
-  // A key between `after` and whatever follows it. If nothing follows, this is
-  // an append, so it gets a short time-based key instead of a midpoint.
-  private keyAfter(afterId: string, now: number): string {
-    const prev = this.db
-      .prepare('SELECT order_key, deleted_at FROM blocks WHERE space_id = ? AND id = ?')
-      .get(this.spaceId, afterId) as Row | undefined;
-    if (!prev) throw new NotFoundError(`block ${afterId}`);
-    if (prev.deleted_at !== null) throw new NotFoundError(`block ${afterId} (it is deleted)`);
-    const prevKey = prev.order_key as string;
-    const next = this.db
-      .prepare('SELECT order_key FROM blocks WHERE space_id = ? AND order_key > ? ORDER BY order_key LIMIT 1')
-      .get(this.spaceId, prevKey) as Row | undefined;
-    return next ? between(prevKey, next.order_key as string) : appendKey(prevKey, now);
+  // A block whose parent (or grandparent...) is deleted is out of sight with
+  // it, so it cannot be changed or written next to until that is restored.
+  private mustBeInSight(parentId: string | null, id: string): void {
+    if (parentId === null) return;
+    const gone = this.ancestry(parentId).find((a) => a.deleted);
+    if (gone) throw new NotFoundError(`block ${id} (it is inside deleted block ${gone.id})`);
+  }
+
+  // The block and everything above it, nearest first. UNION (not UNION ALL)
+  // stops even if bad data ever held a loop.
+  private ancestry(id: string): { id: string; deleted: boolean }[] {
+    const rows = this.db
+      .prepare(`WITH RECURSIVE up(id, parent_id, deleted_at, depth) AS (
+                  SELECT id, parent_id, deleted_at, 0 FROM blocks WHERE space_id = ? AND id = ?
+                  UNION SELECT b.id, b.parent_id, b.deleted_at, up.depth + 1 FROM blocks b JOIN up ON b.id = up.parent_id)
+                SELECT id, deleted_at FROM up ORDER BY depth`)
+      .all(this.spaceId, id) as Row[];
+    return rows.map((r) => ({ id: r.id as string, deleted: r.deleted_at !== null }));
   }
 
   private migrate(): void {
@@ -383,6 +495,7 @@ function toBlock(r: Row): Block {
   return {
     id: r.id as string,
     spaceId: r.space_id as string,
+    parentId: (r.parent_id as string | null) ?? null,
     content: JSON.parse(r.content as string) as Content,
     orderKey: r.order_key as string,
     rev: r.rev as number,

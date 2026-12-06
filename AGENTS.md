@@ -4,7 +4,7 @@
 
 - `npm install` once after cloning. Dev-only dependencies: `typescript`, `@types/node`.
 - `npm test` runs every package's tests with `node --test`.
-- `npm run -s wb -- <add|edit|rm|restore|trash|tail|log> ...`: the dev CLI (run with no arguments for usage). Data goes to `.local/dev.db` unless `WASTEBOOK_DB` is set; tests always set it to a temp file.
+- `npm run -s wb -- <add|edit|move|rm|restore|trash|tail|log> ...`: the dev CLI (run with no arguments for usage). Data goes to `.local/dev.db` unless `WASTEBOOK_DB` is set; tests always set it to a temp file.
 - `npm run typecheck` runs `tsc` (no output files). Node runs `.ts` directly but does not check types, so a test can pass with a type error: run both. CI runs both.
 
 ## Rules for TypeScript here
@@ -22,11 +22,12 @@
 - `ops` are append-only. `blocks` are never hard-deleted.
 - Every change bumps `blocks.rev` by exactly 1 (trigger). Writers pass the rev they read (`baseRev`); a mismatch is a `ConflictError` and nothing is written. Never retry by re-reading the rev and overwriting without showing the user.
 - Deleting sets `deleted_at` (op kind `delete`); `restore` clears it. Deleted blocks keep their position and still count when computing order keys. Page reads filter `deleted_at IS NULL`. All changes after creation go through `Store.change`.
+- Nesting: a block points at its parent (`parent_id`, NULL = top level). `move` (op kind `move`) sets `parent_id` and `order_key`; children follow because they point at it. A block with a deleted ancestor is out of sight: it cannot be changed, restored or written next to. A parent that is the block itself or inside it is refused in `Store` (`CycleError`) and by the trigger `blocks_no_cycle`.
 - `lseq` is the cursor for "what changed since". The log is history (time order); page position is `order_key`.
 
 ## Order keys
 
-- Page order is `ORDER BY order_key, id`, never by `created_at` or `id` alone. Appends use time-based keys (`appendKey`); only insertions between blocks use `between`. Do not call `between(last, null)` to append: see the comment in `appendKey`.
+- `order_key` orders siblings (same `parent_id`). Sibling order is `ORDER BY order_key, id`, never by `created_at` or `id` alone. Appends use time-based keys (`appendKey`); only insertions between blocks use `between`. Do not call `between(last, null)` to append: see the comment in `appendKey`.
 
 ## Secrets (this repo is public)
 

@@ -1,6 +1,7 @@
 // wb: a command-line window onto the stream, until the desktop app exists.
 //   wb add <text...>               append one block at the bottom
-//   wb add --after <ref> <text...> put it right after the block <ref>
+//   wb add --after <ref> <text...> put it right after the block <ref>, under the same parent
+//   wb add --under <ref> <text...> put it last under the block <ref>
 //   wb edit [--rev <r>] <ref> <text...>
 //                                  replace the text of block <ref>. With --rev, the edit
 //                                  starts from rev <r> and is refused if the block has
@@ -8,15 +9,19 @@
 //                                  from the current rev
 //   wb rm <ref>                    delete a block (it goes to the trash, nothing is lost)
 //   wb restore <ref>               bring a deleted block back, in the same place
+//   wb move <ref> --after <ref2>   move block <ref> (and everything under it) right after <ref2>
+//   wb move <ref> --under <ref2>   ... last under <ref2>
+//   wb move <ref> --top            ... to the bottom of the page, at the top level
 //   wb trash [n]                   print the n most recently deleted blocks (default 10)
-//   wb tail [n]                    print the last n blocks (default 10), in page order
+//   wb tail [n]                    print the last n top-level blocks (default 10) and what
+//                                  sits under them, in page order, indented by depth
 //   wb log [after]                 print the op log after op #after (default: from the start)
 // <ref> is the short code tail prints: the last characters of a block's id.
 // The database file is WASTEBOOK_DB, or .local/dev.db in this repo.
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Store, ConflictError, NotFoundError, text, plainText, type Block } from '@wastebook/core';
+import { Store, ConflictError, CycleError, NotFoundError, text, plainText, type Block, type Place } from '@wastebook/core';
 
 const dbPath = process.env.WASTEBOOK_DB ?? fileURLToPath(new URL('../../../.local/dev.db', import.meta.url));
 const [cmd, ...args] = process.argv.slice(2);
@@ -35,8 +40,28 @@ function stamp(ms: number): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-function line(b: Block): string {
-  return `${stamp(b.createdAt)}  ${ref(b.id)}  r${b.rev}  ${plainText(b.content)}`;
+const INDENT = '    ';
+
+function line(b: Block, depth = 0): string {
+  return `${stamp(b.createdAt)}  ${ref(b.id)}  r${b.rev}  ${INDENT.repeat(depth)}${plainText(b.content)}`;
+}
+
+// Print blocks and everything under them, depth first. Children are fetched
+// one level at a time: one query per level, not one per block.
+function printTree(store: Store, top: Block[]): void {
+  const kids = new Map<string, Block[]>();
+  for (let level = top; level.length > 0; ) {
+    const found = store.children(level.map((b) => b.id));
+    for (const [id, list] of found) kids.set(id, list);
+    level = [...found.values()].flat();
+  }
+  const walk = (blocks: Block[], depth: number): void => {
+    for (const b of blocks) {
+      console.log(line(b, depth));
+      walk(kids.get(b.id) ?? [], depth + 1);
+    }
+  };
+  walk(top, 0);
 }
 
 function count(arg: string | undefined, what: string): number {
@@ -60,17 +85,50 @@ function open(): Store {
 }
 
 if (cmd === 'add') {
-  let after: string | undefined;
-  if (args[0] === '--after') {
+  let where: { after: string } | { parent: string } | {} = {};
+  if (args[0] === '--after' || args[0] === '--under') {
+    const flag = args[0];
     const code = args[1];
-    if (!code) fail('wb add --after: which block? give the code tail prints');
+    if (!code) fail(`wb add ${flag}: which block? give the code tail prints`);
     args.splice(0, 2);
-    after = resolve('wb add --after', code);
+    const id = resolve(`wb add ${flag}`, code);
+    where = flag === '--after' ? { after: id } : { parent: id };
   }
   if (args.length === 0) fail('wb add: nothing to add');
   const store = open();
-  store.add(text(args.join(' ')), after === undefined ? {} : { after });
-  store.close();
+  try {
+    store.add(text(args.join(' ')), where);
+  } catch (e) {
+    if (e instanceof NotFoundError) fail(`wb add: ${e.message}`);
+    throw e;
+  } finally {
+    store.close();
+  }
+} else if (cmd === 'move') {
+  const [code, flag, target] = args;
+  const usage = 'wb move: usage: wb move <ref> --after <ref2> | --under <ref2> | --top';
+  if (!code || !flag) fail(usage);
+  let to: Place;
+  if (flag === '--top') to = { parent: null };
+  else if ((flag === '--after' || flag === '--under') && target) {
+    const t = resolve(`wb move ${flag}`, target);
+    to = flag === '--after' ? { after: t } : { parent: t };
+  } else fail(usage);
+  const id = resolve('wb move', code);
+  const store = open();
+  try {
+    const b = store.move(id, store.get(id)!.rev, to);
+    console.log(`moved  ${line(b)}`);
+  } catch (e) {
+    if (e instanceof NotFoundError) fail(`wb move: ${e.message}`);
+    if (e instanceof CycleError) {
+      const why = e.target === id ? `${code} cannot go under itself` : `${ref(e.target)} sits inside ${code}`;
+      fail(`wb move: that would put ${code} inside itself (${why}). Nothing was written.`);
+    }
+    throw e;
+  } finally {
+    store.close();
+  }
 } else if (cmd === 'edit') {
   let base: number | undefined;
   if (args[0] === '--rev') {
@@ -115,17 +173,22 @@ if (cmd === 'add') {
   store.close();
 } else if (cmd === 'tail') {
   const store = open();
-  for (const b of store.tail(count(args[0], 'wb tail'))) console.log(line(b));
+  printTree(store, store.tail(count(args[0], 'wb tail')));
   store.close();
 } else if (cmd === 'log') {
   const after = Number(args[0] ?? 0);
   if (!Number.isInteger(after) || after < 0) fail('wb log: after must be an op number (0 or more)');
   const store = open();
   for (const op of store.changesSince(after, 50)) {
-    const what = op.patch.content ? plainText(op.patch.content) : '';
+    const p = op.patch;
+    const what = p.content ? plainText(p.content)
+      : op.kind === 'move' ? (p.parent_id ? `→ under ${ref(p.parent_id)}` : '→ top level')
+      : '';
     console.log(`#${op.lseq}  ${stamp(op.at)}  ${op.kind}  ${ref(op.entityId)}  ${what}`);
   }
   store.close();
 } else {
-  fail('usage: wb add [--after <ref>] <text...> | wb edit [--rev <r>] <ref> <text...> | wb rm <ref> | wb restore <ref> | wb trash [n] | wb tail [n] | wb log [after]');
+  fail('usage: wb add [--after <ref> | --under <ref>] <text...> | wb edit [--rev <r>] <ref> <text...> | ' +
+    'wb move <ref> --after <ref2> | --under <ref2> | --top | wb rm <ref> | wb restore <ref> | ' +
+    'wb trash [n] | wb tail [n] | wb log [after]');
 }
