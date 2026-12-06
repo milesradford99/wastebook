@@ -1,11 +1,12 @@
 // The desktop shell: the main process owns the database; the window only asks
-// for data through the one function preload.cjs exposes (ADR 0003).
+// for data, and sends its changes, through what preload.cjs exposes (ADR 0003).
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store } from '@wastebook/core';
 import { tailRows } from './page.ts';
+import { applySave, parseBatch } from './save.ts';
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
@@ -17,6 +18,17 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
   const store = new Store(dbPath);
   app.on('will-quit', () => store.close());
   ipcMain.handle('page:tail', () => tailRows(store, 50));
+  // Synchronous on purpose: the page waits the millisecond or so a save takes,
+  // so it never edits while a save is in flight, and a save started as the
+  // window closes is finished before it goes. It must always answer, or the
+  // page would wait forever.
+  ipcMain.on('page:save', (e, batch: unknown) => {
+    try {
+      e.returnValue = applySave(store, parseBatch(batch));
+    } catch (err) {
+      e.returnValue = { ok: false, error: (err as Error).message };
+    }
+  });
 
   const win = new BrowserWindow({
     width: 760,

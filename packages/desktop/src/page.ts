@@ -12,5 +12,6 @@ export function tailRows(store: Store, limit: number): PageRow[] {
     depth,
     text: plainText(block.content),
     createdAt: block.createdAt,
+    rev: block.rev,
   }));
 }

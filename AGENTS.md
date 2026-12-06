@@ -22,6 +22,14 @@
 - The page is TypeScript in `packages/desktop/src/renderer/`, built by Vite. Paths in the built page must stay relative (`base: './'`): it is loaded from `file://`. Vite's dev server is not used yet: it would need `loadURL` and a looser CSP, which is its own change. It must not import `@wastebook/core` or anything that does, not even for types: shapes shared with the main process live in `packages/desktop/src/rows.ts`, which imports nothing.
 - Tiptap's `injectCSS` stays off (the CSP blocks inline styles); ProseMirror's own CSS is in `page.css`.
 
+## Saving (step 12)
+
+- The page keeps what it knows is in the database (`renderer/save-plan.ts`: parent, text, rev of each loaded block, and child order) and compares the editor with it. `planSave` lists the changes in page order (restores first, outermost first; deletes last). `applySave` in the main process (`src/save.ts`) checks the batch with `parseBatch` and applies it in one `Store.transaction`; `afterSave` updates what the page knows from what was actually done. After a save, planning again must find nothing: `test/save.test.ts` checks this, with a random test.
+- `save` is a synchronous IPC call (`sendSync`) on purpose: the page never edits while a save is in flight, and the save on window close finishes before the window goes. The main-process handler must always set `returnValue`, or the page hangs.
+- A block refused for a stale rev (changed elsewhere) is not overwritten: it is marked `未存` and retried on the next save. Never "fix" this by re-reading the rev and writing again.
+- New ids and times from a save are written into the editor with `addToHistory: false` and a meta that stops them from scheduling another save. No save while an input method is composing (`view.composing`), except on close.
+- A new block with no text and nothing under it is not saved.
+
 ## Editor (Tiptap, ADR 0002)
 
 - One document. A `block` node holds its `line` first, then the blocks under it (`line block*`), mirroring `parent_id`.
@@ -40,7 +48,8 @@
 - `ops` are append-only. `blocks` are never hard-deleted.
 - Every change bumps `blocks.rev` by exactly 1 (trigger). Writers pass the rev they read (`baseRev`); a mismatch is a `ConflictError` and nothing is written. Never retry by re-reading the rev and overwriting without showing the user.
 - Deleting sets `deleted_at` (op kind `delete`); `restore` clears it. Deleted blocks keep their position and still count when computing order keys. Page reads filter `deleted_at IS NULL`. All changes after creation go through `Store.change`.
-- Nesting: a block points at its parent (`parent_id`, NULL = top level). `move` (op kind `move`) sets `parent_id` and `order_key`; children follow because they point at it. A block with a deleted ancestor is out of sight: it cannot be changed, restored or written next to. A parent that is the block itself or inside it is refused in `Store` (`CycleError`) and by the trigger `blocks_no_cycle`.
+- Several writes that belong together go in `Store.transaction(fn)`. Inside it each `Store` write is a savepoint: a failed one (stale rev, say) undoes only itself, and the caller may catch it and go on.
+- Nesting: a block points at its parent (`parent_id`, NULL = top level). A `Place` is `{ after }`, `{ before }` (same parent as that block) or `{ parent }` (last under it). `move` (op kind `move`) sets `parent_id` and `order_key`; children follow because they point at it. A block with a deleted ancestor is out of sight: it cannot be changed, restored or written next to. A parent that is the block itself or inside it is refused in `Store` (`CycleError`) and by the trigger `blocks_no_cycle`.
 - Search: `plain_text` is derived from `content` (set by `Store` on every write, never in an op patch). `blocks_fts` (FTS5, `trigram`) reads it by `rid`, kept in step by triggers. `rid` and `id` never change (trigger). Words under 3 characters cannot use trigrams; `search` matches them with `LIKE`. A migration that rebuilds `blocks` must keep `rid` and write out every index and trigger again (see migration 7).
 - `lseq` is the cursor for "what changed since". The log is history (time order); page position is `order_key`.
 

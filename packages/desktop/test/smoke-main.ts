@@ -3,12 +3,22 @@
 // person would (caret placed by the DOM selection, text and keys sent as real
 // input events), prints what the page shows, and quits.
 import { app } from 'electron';
+import { Store, text } from '@wastebook/core';
 import { openWindow } from '../src/app.ts';
+import { tailRows } from '../src/page.ts';
 
 type Action =
   | { caret: number; at: number | 'start' | 'end' } // put the caret in the n-th block's line ('start' clicks there)
   | { type: string } // text, as if typed
-  | { key: 'Enter' | 'Backspace' | 'z'; meta?: boolean };
+  | { key: 'Enter' | 'Backspace' | 'z'; meta?: boolean }
+  | { wait: number } // ms, e.g. to let the autosave run
+  | { external: { block: number; text: string } }; // another writer edits the n-th row's block in the database
+
+// The database as the page shows it, read through a separate connection.
+function dbView(path: string): string[] {
+  const s = new Store(path);
+  try { return tailRows(s, 1000).map((r) => '  '.repeat(r.depth) + r.text); } finally { s.close(); }
+}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -25,6 +35,17 @@ app.whenReady().then(async () => {
 
   for (const a of JSON.parse(process.env.WASTEBOOK_ACTIONS ?? '[]') as Action[]) {
     wc.focus();
+    if ('wait' in a) {
+      await sleep(a.wait);
+      continue;
+    }
+    if ('external' in a) {
+      const s = new Store(process.env.WASTEBOOK_DB!);
+      const target = tailRows(s, 1000)[a.external.block]!;
+      s.edit(target.id, target.rev, text(a.external.text));
+      s.close();
+      continue;
+    }
     if ('caret' in a && a.at === 'start') {
       // A real click at the line's left edge. Setting the DOM selection
       // directly does not work here: Chromium refuses a caret at the very
@@ -71,7 +92,7 @@ app.whenReady().then(async () => {
     rows: [...document.querySelectorAll('.block')].map((b) => {
       let depth = 0;
       for (let p = b.parentElement; p; p = p.parentElement) if (p.classList.contains('block')) depth++;
-      return { depth, id: b.dataset.blockId || null, time: b.dataset.time || '', text: b.querySelector(':scope > .line').textContent };
+      return { depth, id: b.dataset.blockId || null, time: b.dataset.time || '', text: b.querySelector(':scope > .line').textContent, unsaved: b.classList.contains('unsaved') };
     }),
     images: document.querySelectorAll('img').length,
     scrollY: window.scrollY,
@@ -79,7 +100,7 @@ app.whenReady().then(async () => {
     notice: document.querySelector('.notice')?.textContent ?? '',
     page: { require: typeof require, process: typeof process, api: Object.keys(window.wastebook) },
   })`);
-  console.log('SMOKE ' + JSON.stringify({ ...seen, focusedAtOpen }));
+  console.log('SMOKE ' + JSON.stringify({ ...seen, focusedAtOpen, db: dbView(process.env.WASTEBOOK_DB!) }));
   app.quit();
 }).catch((e: Error) => {
   console.error(`SMOKE-FAILED ${e.message}`);

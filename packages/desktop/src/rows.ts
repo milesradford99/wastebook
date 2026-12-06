@@ -7,4 +7,33 @@ export type PageRow = {
   depth: number; // 0 = top level
   text: string;
   createdAt: number; // Unix ms
+  rev: number; // what a save of this block checks against
 };
+
+/** A block id, or `new:<n>` for a block the same batch adds (n = its row on the page). */
+export type Ref = string;
+export type WirePlace = { after: Ref } | { before: Ref } | { parent: Ref | null };
+
+/** One change, in the order the page wants them applied. `rev` is the rev the page last saw. */
+export type SaveOp =
+  | { kind: 'add'; key: string; text: string; place: WirePlace }
+  | { kind: 'restore'; id: string; rev: number }
+  | { kind: 'move'; id: string; rev: number; place: WirePlace }
+  | { kind: 'edit'; id: string; rev: number; text: string }
+  | { kind: 'delete'; id: string; rev: number };
+
+export type SaveBatch = { ops: SaveOp[] };
+
+/**
+ * What a save did. `failed` lists ops that were not applied, each undone on
+ * its own (a block changed or deleted elsewhere, say); every other op was.
+ * `ok: false` means nothing at all was written.
+ */
+export type SaveResult =
+  | {
+      ok: true;
+      created: { key: string; id: string; createdAt: number }[];
+      revs: [string, number][];
+      failed: { op: number; reason: 'conflict' | 'gone' | 'cycle' }[];
+    }
+  | { ok: false; error: string };

@@ -12,9 +12,10 @@ import { Store, text } from '@wastebook/core';
 // on Linux without one (CI) they are skipped.
 const skip = process.platform === 'linux' && !process.env.DISPLAY ? 'no display' : false;
 
-type Row = { depth: number; id: string | null; time: string; text: string };
+type Row = { depth: number; id: string | null; time: string; text: string; unsaved: boolean };
 type Seen = { days: string[]; rows: Row[]; images: number; scrollY: number; atBottom: boolean; notice: string;
-  focusedAtOpen: boolean; page: { require: string; process: string; api: string[] } };
+  focusedAtOpen: boolean; page: { require: string; process: string; api: string[] };
+  db: string[] }; // the database, read by a second connection just before the window closes
 
 let built = false;
 async function open(db: string, actions: unknown[] = []): Promise<Seen> {
@@ -55,16 +56,16 @@ test('the window shows the bottom of the page in an editor, nested, and the page
   assert.deepEqual(seen.days, ['2026-12-04', '2026-12-05', '2026-12-06'], 'a header for each day');
   assert.equal(seen.rows.length, 43);
   assert.deepEqual(seen.rows.slice(-3), [
-    { depth: 0, id: a.id, time: '21:30', text: '给 Codex 账号派了重构任务，等结果' },
-    { depth: 1, id: a1.id, time: '21:31', text: '补一句：先给它看 ADR 0001' },
-    { depth: 0, id: h.id, time: '09:05', text: '<img src=x onerror=alert(1)> 这句里有 HTML' },
+    { depth: 0, id: a.id, time: '21:30', text: '给 Codex 账号派了重构任务，等结果', unsaved: false },
+    { depth: 1, id: a1.id, time: '21:31', text: '补一句：先给它看 ADR 0001', unsaved: false },
+    { depth: 0, id: h.id, time: '09:05', text: '<img src=x onerror=alert(1)> 这句里有 HTML', unsaved: false },
   ]);
   assert.equal(seen.images, 0, 'text is shown as text, never parsed as HTML');
   assert.ok(seen.scrollY > 0, 'the page is taller than the window');
   assert.equal(seen.atBottom, true, 'opens at the bottom, where you left off');
   assert.equal(seen.focusedAtOpen, true, 'ready to type at once');
-  assert.match(seen.notice, /还不会保存/);
-  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['tail'] });
+  assert.equal(seen.notice, '', 'nothing to warn about');
+  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['tail', 'save'] });
 });
 
 test('typing goes into the line; Enter at the end starts a new block below', { skip }, async () => {
@@ -77,7 +78,7 @@ test('typing goes into the line; Enter at the end starts a new block below', { s
   ]);
   assert.deepEqual(view(seen.rows), ['早上开了个会', '下午写测试']);
   assert.equal(seen.rows[0]!.id, a.id, 'the line you typed into is still the same block');
-  assert.equal(seen.rows[1]!.id, null, 'the new block has no id until it is saved (step 12)');
+  assert.notEqual(seen.rows[1]!.id, a.id, 'the new block is a different block');
 });
 
 test('Enter keeps each block with its own text: at the start, in the middle, and at the end of a parent', { skip }, async () => {
@@ -92,19 +93,83 @@ test('Enter keeps each block with its own text: at the start, in the middle, and
     { caret: 3, at: 'end' }, { key: 'Enter' }, { type: '新的第一个子块' }, // end of a parent: a new first child
   ]);
   assert.deepEqual(view(seen.rows), ['', '甲乙', '丙丁', '父', '  新的第一个子块', '  子']);
-  assert.deepEqual(seen.rows.map((r) => r.id), [null, a.id, null, b.id, null, b1.id]);
+  // New blocks have no id until saved, or a new one if a save already ran.
+  const known = [a.id, b.id, b1.id];
+  assert.deepEqual(seen.rows.map((r) => (r.id !== null && !known.includes(r.id) ? 'new' : r.id ?? 'new')), ['new', a.id, 'new', b.id, 'new', b1.id]);
 });
 
 test('Backspace at the start of a block joins it onto the line above; undo brings it back', { skip }, async () => {
-  const { db, store } = scratch();
-  const a = store.add(text('前半句'), { now: at(6, 8, 0) });
-  const b = store.add(text('后半句'), { now: at(6, 8, 1) });
-  store.add(text('下面的'), { parent: b.id, now: at(6, 8, 2) });
-  store.close();
-  const joined = await open(db, [{ caret: 1, at: 'start' }, { key: 'Backspace' }]);
+  // Two runs, each on its own database: closing the first window saves the join.
+  const fresh = () => {
+    const { db, store } = scratch();
+    const a = store.add(text('前半句'), { now: at(6, 8, 0) });
+    const b = store.add(text('后半句'), { now: at(6, 8, 1) });
+    store.add(text('下面的'), { parent: b.id, now: at(6, 8, 2) });
+    store.close();
+    return { db, a, b };
+  };
+  const one = fresh();
+  const joined = await open(one.db, [{ caret: 1, at: 'start' }, { key: 'Backspace' }]);
   assert.deepEqual(view(joined.rows), ['前半句后半句', '  下面的']);
-  assert.equal(joined.rows[0]!.id, a.id);
-  const undone = await open(db, [{ caret: 1, at: 'start' }, { key: 'Backspace' }, { key: 'z', meta: true }]);
+  assert.equal(joined.rows[0]!.id, one.a.id);
+  const two = fresh();
+  const undone = await open(two.db, [{ caret: 1, at: 'start' }, { key: 'Backspace' }, { key: 'z', meta: true }]);
   assert.deepEqual(view(undone.rows), ['前半句', '后半句', '  下面的']);
-  assert.equal(undone.rows[1]!.id, b.id);
+  assert.equal(undone.rows[1]!.id, two.b.id);
+});
+
+test('what you type is saved half a second after you stop, and new blocks get their time', { skip }, async () => {
+  const { db, store } = scratch();
+  const a = store.add(text('早上'), { now: at(6, 8, 0) });
+  store.close();
+  const seen = await open(db, [
+    { caret: 0, at: 'end' }, { type: '开了个会' }, { key: 'Enter' }, { type: '下午写测试' },
+    { wait: 900 },
+  ]);
+  assert.deepEqual(seen.db, ['早上开了个会', '下午写测试'], 'saved while the window is still open');
+  assert.equal(seen.rows[0]!.id, a.id);
+  assert.ok(seen.rows[1]!.id && seen.rows[1]!.id !== a.id, 'the new block now has its own id');
+  assert.match(seen.rows[1]!.time, /^\d\d:\d\d$/, 'and its time');
+  assert.equal(seen.notice, '');
+});
+
+test('closing the window saves what was typed just before', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('早上'), { now: at(6, 8, 0) });
+  store.close();
+  const seen = await open(db, [{ caret: 0, at: 'end' }, { type: '，然后马上关窗口' }, { key: 'Enter' }, { type: '最后一句' }]);
+  assert.deepEqual(seen.db, ['早上'], 'not saved yet when the window starts closing');
+  const after = new Store(db);
+  assert.deepEqual(after.outline(after.tail(10)).map((r) => r.block.content), [text('早上，然后马上关窗口'), text('最后一句')]);
+  after.close();
+});
+
+test('a block changed somewhere else meanwhile is not overwritten: it is marked, and the rest is saved', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('第一句'), { now: at(6, 8, 0) });
+  store.add(text('第二句'), { now: at(6, 8, 1) });
+  store.close();
+  const seen = await open(db, [
+    { external: { block: 0, text: '命令行里改的' } }, // e.g. `wb edit` while the window is open
+    { caret: 0, at: 'end' }, { type: '，窗口里接着写' },
+    { caret: 1, at: 'end' }, { type: '，这句没人动过' },
+    { wait: 900 },
+  ]);
+  assert.deepEqual(seen.db, ['命令行里改的', '第二句，这句没人动过']);
+  assert.deepEqual(seen.rows.map((r) => r.unsaved), [true, false]);
+  assert.match(seen.notice, /没存上/);
+});
+
+test('undo after a save: the undone text is saved too', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('早上'), { now: at(6, 8, 0) });
+  store.close();
+  const seen = await open(db, [
+    { caret: 0, at: 'end' }, { key: 'Enter' }, { type: '写错了的一句' },
+    { wait: 900 }, // saved: the new block has its id now
+    { key: 'z', meta: true }, { key: 'z', meta: true },
+    { wait: 900 },
+  ]);
+  assert.deepEqual(view(seen.rows), ['早上'], 'undo took back the typing and the new line');
+  assert.deepEqual(seen.db, ['早上'], 'and the database followed');
 });

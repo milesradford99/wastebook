@@ -119,11 +119,11 @@ const DayHeaders = Extension.create({
   ],
 });
 
-export function createEditor(element: HTMLElement, content: DocJSON): Editor {
+export function createEditor(element: HTMLElement, content: DocJSON, more: Extension[] = []): Editor {
   return new Editor({
     element,
     content,
     injectCSS: false, // the page's CSP allows only page.css
-    extensions: [Doc, Text, Line, Block, History, DayHeaders],
+    extensions: [Doc, Text, Line, Block, History, DayHeaders, ...more],
   });
 }
