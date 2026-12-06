@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { uuidv7 } from './ids.ts';
 import { appendKey, between } from './order-key.ts';
-import type { Content } from './content.ts';
+import { plainText, type Content } from './content.ts';
 
 export type Block = {
   id: string;
@@ -214,6 +214,87 @@ const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
        UNION SELECT b.id, b.parent_id FROM blocks b JOIN up ON b.id = up.parent_id)
      SELECT 1 FROM up WHERE id = NEW.id)
    BEGIN SELECT RAISE(ABORT, 'blocks: a block cannot sit under itself (cycle)'); END;`,
+
+  // 7 (step 9): search. A full-text index (FTS5, trigram tokenizer, so words
+  // inside Chinese sentences are found) over plain_text, a text-only copy of
+  // content kept beside it. The index stores no copy of the text: it reads
+  // blocks, and finds rows by an explicit rid, which a table rebuild copies
+  // as is (a hidden rowid would be renumbered and the index would point at
+  // the wrong rows). Adding rid means rebuilding the table. Dropping the old
+  // table drops its indexes and triggers, so every one of them is written out
+  // again below: the upgraded database ends in a known state, whatever the old
+  // file held.
+  (db) => {
+    // A child may have been written before its parent (then moved under a newer
+    // block), so check parent_id references at commit, not row by row.
+    db.exec('PRAGMA defer_foreign_keys = ON');
+    db.exec(`CREATE TABLE blocks_v7 (
+       rid          INTEGER PRIMARY KEY,                 -- the search index finds rows by this; never changes
+       id           TEXT NOT NULL UNIQUE,
+       space_id     TEXT NOT NULL REFERENCES spaces(id),
+       parent_id    TEXT REFERENCES blocks_v7(id),       -- renamed with the table
+       content      TEXT NOT NULL,
+       plain_text   TEXT NOT NULL,                       -- derived from content, for search; not in the op log
+       order_key    TEXT NOT NULL,
+       created_at   INTEGER NOT NULL,
+       rev          INTEGER NOT NULL DEFAULT 1,
+       deleted_at   INTEGER,
+       last_op_lseq INTEGER NOT NULL REFERENCES ops(lseq)
+     )`);
+    const insert = db.prepare(`INSERT INTO blocks_v7 (id, space_id, parent_id, content, plain_text, order_key, created_at, rev, deleted_at, last_op_lseq)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    for (const r of db.prepare('SELECT * FROM blocks ORDER BY created_at, id').all() as Row[]) {
+      const content = r.content as string;
+      insert.run(r.id as string, r.space_id as string, r.parent_id as string | null, content, plainText(JSON.parse(content) as Content),
+        r.order_key as string, r.created_at as number, r.rev as number, r.deleted_at as number | null, r.last_op_lseq as number);
+    }
+    db.exec(`DROP TABLE blocks;
+      ALTER TABLE blocks_v7 RENAME TO blocks;
+
+      -- As before (migrations 3-6):
+      CREATE INDEX blocks_siblings ON blocks(space_id, parent_id, order_key, id);
+      CREATE INDEX blocks_live_siblings ON blocks(space_id, parent_id, order_key, id) WHERE deleted_at IS NULL;
+      CREATE INDEX blocks_trash ON blocks(space_id, deleted_at, id) WHERE deleted_at IS NOT NULL;
+      CREATE TRIGGER blocks_insert_needs_op BEFORE INSERT ON blocks
+      WHEN NOT EXISTS (SELECT 1 FROM ops WHERE lseq = NEW.last_op_lseq
+                         AND entity = 'block' AND entity_id = NEW.id AND kind = 'create')
+      BEGIN SELECT RAISE(ABORT, 'blocks: a new block must follow its op'); END;
+      CREATE TRIGGER blocks_update_needs_op BEFORE UPDATE ON blocks
+      WHEN NEW.last_op_lseq IS OLD.last_op_lseq
+        OR NOT EXISTS (SELECT 1 FROM ops WHERE lseq = NEW.last_op_lseq
+                         AND entity = 'block' AND entity_id = OLD.id)
+      BEGIN SELECT RAISE(ABORT, 'blocks: a change must follow its op'); END;
+      CREATE TRIGGER blocks_no_hard_delete BEFORE DELETE ON blocks
+      BEGIN SELECT RAISE(ABORT, 'blocks are never hard-deleted'); END;
+      CREATE TRIGGER blocks_rev_steps BEFORE UPDATE ON blocks
+      WHEN NEW.rev IS NOT OLD.rev + 1
+      BEGIN SELECT RAISE(ABORT, 'blocks: rev must increase by exactly 1'); END;
+      CREATE TRIGGER blocks_no_self_parent BEFORE INSERT ON blocks
+      WHEN NEW.parent_id = NEW.id
+      BEGIN SELECT RAISE(ABORT, 'blocks: a block cannot sit under itself (cycle)'); END;
+      CREATE TRIGGER blocks_no_cycle BEFORE UPDATE OF parent_id ON blocks
+      WHEN NEW.parent_id IS NOT NULL AND EXISTS (
+        WITH RECURSIVE up(id, parent_id) AS (
+          SELECT id, parent_id FROM blocks WHERE id = NEW.parent_id
+          UNION SELECT b.id, b.parent_id FROM blocks b JOIN up ON b.id = up.parent_id)
+        SELECT 1 FROM up WHERE id = NEW.id)
+      BEGIN SELECT RAISE(ABORT, 'blocks: a block cannot sit under itself (cycle)'); END;
+
+      -- New:
+      CREATE TRIGGER blocks_fixed BEFORE UPDATE ON blocks
+      WHEN NEW.rid IS NOT OLD.rid OR NEW.id IS NOT OLD.id
+      BEGIN SELECT RAISE(ABORT, 'blocks: rid and id never change'); END;
+
+      CREATE VIRTUAL TABLE blocks_fts USING fts5(plain_text, content = 'blocks', content_rowid = 'rid', tokenize = 'trigram');
+      INSERT INTO blocks_fts(blocks_fts) VALUES ('rebuild');
+      CREATE TRIGGER blocks_fts_insert AFTER INSERT ON blocks
+      BEGIN INSERT INTO blocks_fts(rowid, plain_text) VALUES (NEW.rid, NEW.plain_text); END;
+      CREATE TRIGGER blocks_fts_update AFTER UPDATE OF plain_text ON blocks
+      BEGIN
+        INSERT INTO blocks_fts(blocks_fts, rowid, plain_text) VALUES ('delete', OLD.rid, OLD.plain_text);
+        INSERT INTO blocks_fts(rowid, plain_text) VALUES (NEW.rid, NEW.plain_text);
+      END;`);
+  },
 ];
 
 /** The schema version a fully upgraded database has. */
@@ -250,8 +331,9 @@ export class Store {
       if (parentId !== null) patch.parent_id = parentId;
       const lseq = this.appendOp(now, id, 'create', null, patch);
       this.db
-        .prepare('INSERT INTO blocks (id, space_id, parent_id, content, order_key, created_at, last_op_lseq) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(id, block.spaceId, parentId, JSON.stringify(content), orderKey, now, lseq);
+        .prepare(`INSERT INTO blocks (id, space_id, parent_id, content, plain_text, order_key, created_at, last_op_lseq)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(id, block.spaceId, parentId, JSON.stringify(content), plainText(content), orderKey, now, lseq);
       return block;
     });
   }
@@ -332,6 +414,56 @@ export class Store {
     return out;
   }
 
+  /**
+   * Live blocks containing every word of `query` (split on spaces), newest
+   * first, at most `limit`. "Newest" is the order blocks were written into
+   * this database (rid), which both paths below can walk without sorting.
+   * Words of 3+ characters go through the trigram index; shorter ones (common
+   * in Chinese: 登录) cannot, so they are matched with LIKE. Either way rows
+   * are read newest first and reading stops once `limit` are found. Blocks
+   * inside a deleted block are out of sight, so they are skipped.
+   */
+  search(query: string, limit: number): Block[] {
+    const words = query.split(/\s+/).filter((w) => w !== '');
+    if (words.length === 0) return [];
+    const long = words.filter((w) => [...w].length >= 3);
+    const where: string[] = [];
+    const args: string[] = [];
+    let sql: string;
+    let order: string;
+    if (long.length > 0) {
+      // Start from the index's matches, newest first. Order by f.rowid, not
+      // b.rid: the same number, but only f.rowid lets the index stream them
+      // without a sort. Each word is a quoted phrase, so quotes, OR, NOT, *
+      // are just characters.
+      sql = 'SELECT b.* FROM blocks_fts f JOIN blocks b ON b.rid = f.rowid WHERE blocks_fts MATCH ? AND b.space_id = ?';
+      order = 'f.rowid DESC';
+      args.push(long.map((w) => `"${w.replaceAll('"', '""')}"`).join(' '), this.spaceId);
+    } else {
+      // Walk the table itself newest first. The + keeps SQLite from using an
+      // index on space_id, which would read every row and then sort.
+      sql = 'SELECT b.* FROM blocks b WHERE +b.space_id = ?';
+      order = 'b.rid DESC';
+      args.push(this.spaceId);
+    }
+    where.push('b.deleted_at IS NULL');
+    for (const w of words.filter((w) => [...w].length < 3)) {
+      where.push(`b.plain_text LIKE ? ESCAPE '\\'`);
+      args.push(`%${w.replace(/[\\%_]/g, (c) => '\\' + c)}%`);
+    }
+    const rows = this.db
+      .prepare(`${sql} AND ${where.join(' AND ')} ORDER BY ${order}`)
+      .iterate(...args) as Iterable<Row>;
+    const out: Block[] = [];
+    for (const r of rows) {
+      const parent = r.parent_id as string | null;
+      if (parent !== null && this.ancestry(parent).some((a) => a.deleted)) continue;
+      out.push(toBlock(r));
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
   get(id: string): Block | undefined {
     const row = this.db.prepare('SELECT * FROM blocks WHERE space_id = ? AND id = ?').get(this.spaceId, id) as Row | undefined;
     return row ? toBlock(row) : undefined;
@@ -365,8 +497,13 @@ export class Store {
       const cols: string[] = [];
       const vals: (string | number | null)[] = [];
       for (const [col, val] of Object.entries(patch) as [keyof BlockPatch, BlockPatch[keyof BlockPatch]][]) {
-        cols.push(col);
-        vals.push(col === 'content' ? JSON.stringify(val) : (val as string | number | null));
+        if (col === 'content') {
+          cols.push('content', 'plain_text');
+          vals.push(JSON.stringify(val), plainText(val as Content));
+        } else {
+          cols.push(col);
+          vals.push(val as string | number | null);
+        }
       }
       this.db
         .prepare(`UPDATE blocks SET ${cols.map((c) => `${c} = ?, `).join('')}rev = ?, last_op_lseq = ? WHERE id = ?`)

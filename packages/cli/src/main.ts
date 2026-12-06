@@ -15,6 +15,7 @@
 //   wb trash [n]                   print the n most recently deleted blocks (default 10)
 //   wb tail [n]                    print the last n top-level blocks (default 10) and what
 //                                  sits under them, in page order, indented by depth
+//   wb search <words...>           print up to 20 live blocks containing every word, newest first
 //   wb log [after]                 print the op log after op #after (default: from the start)
 // <ref> is the short code tail prints: the last characters of a block's id.
 // The database file is WASTEBOOK_DB, or .local/dev.db in this repo.
@@ -175,6 +176,11 @@ if (cmd === 'add') {
   const store = open();
   printTree(store, store.tail(count(args[0], 'wb tail')));
   store.close();
+} else if (cmd === 'search') {
+  if (args.length === 0) fail('wb search: search for what?');
+  const store = open();
+  for (const b of store.search(args.join(' '), 20)) console.log(line(b));
+  store.close();
 } else if (cmd === 'log') {
   const after = Number(args[0] ?? 0);
   if (!Number.isInteger(after) || after < 0) fail('wb log: after must be an op number (0 or more)');
@@ -190,5 +196,5 @@ if (cmd === 'add') {
 } else {
   fail('usage: wb add [--after <ref> | --under <ref>] <text...> | wb edit [--rev <r>] <ref> <text...> | ' +
     'wb move <ref> --after <ref2> | --under <ref2> | --top | wb rm <ref> | wb restore <ref> | ' +
-    'wb trash [n] | wb tail [n] | wb log [after]');
+    'wb trash [n] | wb tail [n] | wb search <words...> | wb log [after]');
 }

@@ -93,3 +93,12 @@ test('move refuses to put a block inside itself', () => {
   const a1 = parse(wb('tail').trim().split('\n')[1]!);
   assert.throws(() => wb('move', a.ref, '--under', a1.ref), (e: { stderr: string }) => /inside itself/.test(e.stderr));
 });
+
+test('search prints matching lines, newest first', () => {
+  const wb = cli();
+  wb('add', '登录页重构交给 Codex 了');
+  wb('add', '想法：开场白');
+  wb('add', '修了登录按钮');
+  assert.deepEqual(wb('search', '登录').trim().split('\n').map((l) => parse(l).text), ['修了登录按钮', '登录页重构交给 Codex 了']);
+  assert.equal(wb('search', '没有这个词').trim(), '');
+});
