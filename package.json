@@ -1,0 +1,10 @@
+{
+  "name": "wastebook",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*"],
+  "engines": { "node": ">=24.0.0" },
+  "scripts": {
+    "test": "node --test --test-reporter=spec 'packages/*/test/**/*.test.ts'"
+  }
+}

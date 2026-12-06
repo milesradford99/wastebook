@@ -11,3 +11,12 @@
 - 里程碑（一步步怎么长出来）：[docs/milestones.md](docs/milestones.md)
 - 架构决定：[docs/adr/](docs/adr/)
 - 验证原型的结果：[docs/research/](docs/research/)
+
+## 开发
+
+需要 Node.js 24 或更高。TypeScript 直接运行，不需要编译。
+
+```bash
+npm install
+npm test
+```
