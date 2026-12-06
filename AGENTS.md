@@ -11,6 +11,16 @@
 - Only erasable syntax: no `enum`, no `namespace`, no constructor parameter properties.
 - Import with the `.ts` extension.
 
+## Secrets (this repo is public)
+
+- No API key, token, password or private key in any tracked file, test fixture, log, doc or commit message. Code reads keys at runtime from environment variables or the macOS Keychain.
+- Before every commit, read `git diff --cached` for anything that looks like a key. GitHub push protection is on as a backstop, not as the check.
+- If a key is ever committed, treat it as leaked: revoke it first, then clean up.
+
+## Merging
+
+- Merge a PR by fast-forwarding main to its branch (`git push origin <branch>:main`), so commits keep the noreply email. GitHub's web merge buttons rewrite the committer to the account's primary email.
+
 ## Where things are
 
 - `docs/milestones.md`: the build order. Work one step at a time; each step gets `docs/build-log/NN-name.md` with its acceptance card.

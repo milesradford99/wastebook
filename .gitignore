@@ -3,3 +3,12 @@
 node_modules/
 .DS_Store
 .local/
+
+# Secrets never enter the repo (it is public). Keys are read at runtime
+# from environment variables or the macOS Keychain.
+.env
+.env.*
+*.pem
+*.key
+*.p12
+secrets/
