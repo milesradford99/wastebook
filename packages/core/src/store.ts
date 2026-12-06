@@ -310,6 +310,13 @@ export const SCHEMA_VERSION = MIGRATIONS.length;
 
 type Row = Record<string, unknown>;
 
+// One step up the page (see `rowsBefore`). `parent_id IS ?` matches NULL (top
+// level) too, and still uses the index. Exported for the query-plan test.
+export const PREV_SIBLING_SQL = `SELECT * FROM blocks WHERE space_id = ? AND parent_id IS ? AND deleted_at IS NULL
+  AND (order_key, id) < (?, ?) ORDER BY order_key DESC, id DESC LIMIT 1`;
+export const LAST_CHILD_SQL = `SELECT * FROM blocks WHERE space_id = ? AND parent_id IS ? AND deleted_at IS NULL
+  ORDER BY order_key DESC, id DESC LIMIT 1`;
+
 export class Store {
   readonly db: DatabaseSync;
   readonly spaceId: string;
@@ -446,6 +453,58 @@ export class Store {
     };
     walk(top, 0);
     return out;
+  }
+
+  /**
+   * The `limit` rows of the page just above block `id` (null: the last rows of
+   * the page, the last one included), in page order, each with its depth.
+   * `context` is the blocks the first of those rows sits in, outermost first:
+   * their own lines are further up. `atTop`: nothing is above the first row.
+   *
+   * Walks up one row at a time: the row above a block is the deepest last
+   * block under its previous sibling, or else its parent. Each step is one
+   * lookup in the live-siblings index (the position is compared as
+   * `(order_key, id) < (?, ?)`: written with OR, the index finds only the
+   * parent, not the place), so the cost follows `limit`, not the page size.
+   */
+  rowsBefore(id: string | null, limit: number): { context: OutlineRow[]; rows: OutlineRow[]; atTop: boolean } {
+    const prevSibling = this.db.prepare(PREV_SIBLING_SQL);
+    const lastChild = this.db.prepare(LAST_CHILD_SQL);
+    const byId = this.db.prepare('SELECT * FROM blocks WHERE space_id = ? AND id = ?');
+    const deepestLast = (r: Row, depth: number): { r: Row; depth: number } => {
+      for (let kid; (kid = lastChild.get(this.spaceId, r.id as string) as Row | undefined); depth++) r = kid;
+      return { r, depth };
+    };
+    const above = (r: Row, depth: number): { r: Row; depth: number } | null => {
+      const prev = prevSibling.get(this.spaceId, r.parent_id as string | null, r.order_key as string, r.id as string) as Row | undefined;
+      if (prev) return deepestLast(prev, depth);
+      if (r.parent_id === null) return null;
+      return { r: byId.get(this.spaceId, r.parent_id as string) as Row, depth: depth - 1 };
+    };
+
+    const found: OutlineRow[] = []; // bottom up
+    let at: { r: Row; depth: number } | null;
+    if (id === null) {
+      const last = lastChild.get(this.spaceId, null) as Row | undefined;
+      at = last ? deepestLast(last, 0) : null;
+    } else {
+      const self = byId.get(this.spaceId, id) as Row | undefined;
+      if (!self || self.deleted_at !== null) throw new NotFoundError(`block ${id}`);
+      this.mustBeInSight(self.parent_id as string | null, id);
+      at = above(self, this.ancestry(id).length - 1);
+    }
+    for (; at && found.length < limit; at = above(at.r, at.depth)) found.push({ block: toBlock(at.r), depth: at.depth });
+    if (found.length === 0) return { context: [], rows: [], atTop: true };
+
+    const rows = found.reverse();
+    const context: OutlineRow[] = [];
+    for (let p = rows[0]!.block.parentId; p !== null;) {
+      const b = toBlock(byId.get(this.spaceId, p) as Row);
+      context.unshift({ block: b, depth: 0 });
+      p = b.parentId;
+    }
+    context.forEach((c, d) => { c.depth = d; });
+    return { context, rows, atTop: at === null };
   }
 
   /**

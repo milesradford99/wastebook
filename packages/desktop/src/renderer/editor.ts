@@ -6,12 +6,15 @@ import { Plugin, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import type { DocJSON } from './doc.ts';
+import { keepStubs } from './load.ts';
 
 const p2 = (n: number) => String(n).padStart(2, '0');
 export const dayOf = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
 const timeOf = (ms: number) => { const d = new Date(ms); return `${p2(d.getHours())}:${p2(d.getMinutes())}`; };
 
-const Doc = Node.create({ name: 'doc', topNode: true, content: 'block+' });
+// Either blocks, or a stub first (see Stub). block+ comes first: when the
+// editor has to make a node to fill a gap, it makes the first kind listed.
+const Doc = Node.create({ name: 'doc', topNode: true, content: 'block+ | (stub block*)' });
 const Text = Node.create({ name: 'text', group: 'inline' });
 const Line = Node.create({
   name: 'line',
@@ -81,6 +84,23 @@ const Block = Node.create({
   },
 });
 
+// A block whose own line is further up the page, not loaded yet: it holds
+// only the loaded blocks under it, so they keep their depth. Only ever first
+// in the document or first in another stub (load.ts), never made by pasting.
+// No line, so the caret never goes into one; keepStubs stops edits removing it.
+const Stub = Node.create({
+  name: 'stub',
+  content: 'block+ | (stub block*)',
+  isolating: true,
+  addAttributes: () => ({
+    blockId: { default: null, parseHTML: () => null, renderHTML: (a) => ({ 'data-block-id': a.blockId }) },
+    createdAt: { default: null, parseHTML: () => null, renderHTML: () => ({}) }, // for the day header
+  }),
+  parseHTML: () => [],
+  renderHTML: ({ HTMLAttributes }) => ['div', { ...HTMLAttributes, class: 'block stub' }, 0],
+  addProseMirrorPlugins: () => [keepStubs],
+});
+
 const History = Extension.create({
   name: 'history',
   addProseMirrorPlugins: () => [history()],
@@ -119,11 +139,14 @@ const DayHeaders = Extension.create({
   ],
 });
 
+/** The editor's schema and behaviour, without a window: tests build the schema from this with `getSchema`. */
+export const extensions = [Doc, Text, Line, Block, Stub, History, DayHeaders];
+
 export function createEditor(element: HTMLElement, content: DocJSON, more: Extension[] = []): Editor {
   return new Editor({
     element,
     content,
     injectCSS: false, // the page's CSP allows only page.css
-    extensions: [Doc, Text, Line, Block, History, DayHeaders, ...more],
+    extensions: [...extensions, ...more],
   });
 }

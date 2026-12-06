@@ -30,13 +30,20 @@
 - New ids and times from a save are written into the editor with `addToHistory: false` and a meta that stops them from scheduling another save. No save while an input method is composing (`view.composing`), except on close.
 - A new block with no text and nothing under it is not saved.
 
+## Loading (step 13)
+
+- The window holds a stretch at the bottom of the page and reads further up in chunks of `CHUNK_ROWS` (100) rows, by rows, not by top-level blocks: `Store.rowsBefore(id, limit)` walks up one row at a time (the row above a block is the deepest last block under its previous sibling, else its parent). Each step is one lookup in `blocks_live_siblings`; compare positions as `(order_key, id) < (?, ?)`, never with `OR` (the index then finds only the parent). A test checks the query plan.
+- Blocks the first loaded row sits in, whose own line is not loaded, are `stub` nodes: no line, only the loaded blocks under them. They are only ever first in the document or first in another stub. `keepStubs` (renderer/load.ts) rejects any edit that removes one: saving would delete the unloaded rows inside it. Do not weaken it.
+- `insertChunk` puts a chunk in place without touching what the page holds (inserts before it; a stub that gets its line becomes a block by `ReplaceAroundStep`), so the caret, undo history and marks map through. Loading is not in undo history. The page saves before each load and reads up from `anchorOf`: the first saved, non-stub row.
+- `withChunk` adds a loaded chunk to what the page knows is saved; for a stub it opens, the chunk's text and rev replace what was known.
+
 ## Editor (Tiptap, ADR 0002)
 
-- One document. A `block` node holds its `line` first, then the blocks under it (`line block*`), mirroring `parent_id`.
+- One document. A `block` node holds its `line` first, then the blocks under it (`line block*`), mirroring `parent_id`. The document (and a stub) is `block+ | (stub block*)`: `block+` stays first, because ProseMirror fills gaps with the first type listed.
 - A block's `blockId` follows its own text. Never copy it: it has `keepOnSplit: false` and is not read from pasted HTML, so blocks made by Enter or paste have none until saved. The Enter handler in `renderer/editor.ts` exists for this (start of a line: blank block above; end of a parent: new first child); do not replace it with the default split.
 - Day headers are decorations, not nodes: they are never saved and cannot be edited.
 - `renderer/doc.ts` (rows ↔ document) is pure, so it is tested in Node. Keep DOM code out of it.
-- `packages/desktop/test/window.test.ts` opens a real, hidden window and drives it with real input events. It is skipped on Linux without a display (CI), so run it locally before each commit. Chromium refuses a scripted caret at the very start of the page (right after the first day header): the smoke script clicks for `at: 'start'`, and fails if any scripted caret is refused. Tiptap focuses on the next animation frame; the page sets `data-ready` only after it.
+- `packages/desktop/test/window.test.ts` opens a real, hidden window and drives it with real input events. It is skipped on Linux without a display (CI), so run it locally before each commit. Chromium refuses a scripted caret at the very start of the page (right after the first day header): the smoke script clicks for `at: 'start'`, and fails if any scripted caret is refused. Tiptap focuses on the next animation frame; the page sets `data-ready` only after it, and after any loading the first screen needs. While a chunk loads, `body[data-loading]` is set. Rows in the smoke script are `.block:not(.stub)`. Node tests build the editor schema without a window with `getSchema(extensions)` from `renderer/editor.ts`.
 
 ## Schema
 

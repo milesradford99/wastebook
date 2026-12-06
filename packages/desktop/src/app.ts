@@ -5,7 +5,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store } from '@wastebook/core';
-import { tailRows } from './page.ts';
+import { CHUNK_ROWS, pageBefore, parseAnchor } from './page.ts';
 import { applySave, parseBatch } from './save.ts';
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
@@ -17,7 +17,7 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
   mkdirSync(dirname(dbPath), { recursive: true });
   const store = new Store(dbPath);
   app.on('will-quit', () => store.close());
-  ipcMain.handle('page:tail', () => tailRows(store, 50));
+  ipcMain.handle('page:before', (_e, id: unknown) => pageBefore(store, parseAnchor(id), CHUNK_ROWS));
   // Synchronous on purpose: the page waits the millisecond or so a save takes,
   // so it never edits while a save is in flight, and a save started as the
   // window closes is finished before it goes. It must always answer, or the

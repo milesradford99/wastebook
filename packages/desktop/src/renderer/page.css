@@ -27,6 +27,8 @@ body {
 }
 .notice:empty { display: none; }
 main { max-width: 680px; margin: 0 auto; padding: 8px 24px 40vh; }
+/* Loading rows above keeps the screen still by measuring and scrolling itself (load.ts): only one thing moves the screen. */
+html { overflow-anchor: none; }
 
 /* What ProseMirror needs from a stylesheet (Tiptap would inject it; the CSP does not allow that). */
 .ProseMirror { white-space: pre-wrap; word-wrap: break-word; outline: none; }
@@ -56,3 +58,5 @@ h2 {
 .note { color: var(--muted); }
 /* A block whose change was refused: the time column says so in words, not only in colour. */
 .block.unsaved::before { content: '未存'; color: var(--warn); }
+/* A block whose line is further up, not loaded yet: a mark on its own line, where that line would be. */
+.stub::before { content: '⋯'; position: static; display: block; }

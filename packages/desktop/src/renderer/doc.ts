@@ -1,6 +1,7 @@
 // The only bridge between rows (what the main process sends) and the editor's
 // document (ADR 0002: block id + content, nothing editor-specific crosses).
 // Pure functions: no DOM, so tests run them in plain Node.
+import type { Node as PMNode } from '@tiptap/pm/model';
 import type { PageRow } from '../rows.ts';
 
 /** ProseMirror's JSON for a node: what editor.getJSON() returns and setContent takes. */
@@ -10,10 +11,22 @@ const line = (text: string): DocJSON => ({ type: 'line', content: text ? [{ type
 const block = (blockId: string | null, createdAt: number | null, text: string): DocJSON =>
   ({ type: 'block', attrs: { blockId, createdAt }, content: [line(text)] });
 
-/** Rows in page order, each with a depth, become nested blocks: a block holds its line, then the blocks under it. */
-export function rowsToDoc(rows: PageRow[]): DocJSON {
+// A block whose line is further up, not loaded: it holds only the blocks under it.
+const stub = (blockId: string, createdAt: number): DocJSON => ({ type: 'stub', attrs: { blockId, createdAt }, content: [] });
+
+/**
+ * Rows in page order, each with a depth, become nested blocks: a block holds
+ * its line, then the blocks under it. `context` is the blocks the first row
+ * sits in, outermost first: they become stubs, one inside the other.
+ */
+export function rowsToDoc(rows: PageRow[], context: PageRow[] = []): DocJSON {
   const doc: DocJSON = { type: 'doc', content: [] };
   const open: DocJSON[] = []; // open[d] = the last block seen at depth d
+  for (const c of context) {
+    const s = stub(c.id, c.createdAt);
+    (c.depth === 0 ? doc : open[c.depth - 1]!).content!.push(s);
+    open[c.depth] = s;
+  }
   for (const r of rows) {
     const parent = r.depth === 0 ? doc : open[r.depth - 1];
     if (!parent) throw new Error(`row ${r.id} is at depth ${r.depth}, but no row before it is at depth ${r.depth - 1}`);
@@ -26,19 +39,47 @@ export function rowsToDoc(rows: PageRow[]): DocJSON {
   return doc;
 }
 
-export type EditorRow = { blockId: string | null; depth: number; text: string };
+/** A row as the editor holds it. A block with no id has not been saved yet. A stub holds no line, so no text. */
+export type EditorRow = { blockId: string | null; depth: number; text: string; stub?: true };
 
 /** The editor's document read back as rows in page order. A block with no id is one written in the editor and not saved yet. */
 export function docToRows(doc: DocJSON): EditorRow[] {
   const out: EditorRow[] = [];
   const walk = (blocks: DocJSON[], depth: number): void => {
     for (const b of blocks) {
+      const blockId = (b.attrs?.blockId as string | null | undefined) ?? null;
+      if (b.type === 'stub') {
+        out.push({ blockId, depth, text: '', stub: true });
+        walk(b.content ?? [], depth + 1);
+        continue;
+      }
       const [first, ...children] = b.content ?? [];
       const text = (first?.content ?? []).map((t) => t.text ?? '').join('');
-      out.push({ blockId: (b.attrs?.blockId as string | null | undefined) ?? null, depth, text });
+      out.push({ blockId, depth, text });
       walk(children, depth + 1);
     }
   };
   walk(doc.content ?? [], 0);
+  return out;
+}
+
+/** The same, read from a live document, with where each row is in it. */
+export function readRows(doc: PMNode): (EditorRow & { pos: number })[] {
+  const rows: (EditorRow & { pos: number })[] = [];
+  doc.descendants((node, pos) => {
+    const name = node.type.name;
+    if (name !== 'block' && name !== 'stub') return false;
+    const blockId = (node.attrs.blockId as string | null) ?? null;
+    const depth = doc.resolve(pos).depth;
+    rows.push(name === 'stub' ? { blockId, depth, text: '', stub: true, pos } : { blockId, depth, text: node.firstChild?.textContent ?? '', pos });
+    return true;
+  });
+  return rows;
+}
+
+/** The ids of the stubs at the top of the document, outermost first. */
+export function stubChain(doc: PMNode): string[] {
+  const out: string[] = [];
+  for (let n: PMNode | null = doc.firstChild; n?.type.name === 'stub'; n = n.firstChild) out.push(n.attrs.blockId as string);
   return out;
 }

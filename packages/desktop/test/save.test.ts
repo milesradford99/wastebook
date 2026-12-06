@@ -4,23 +4,60 @@
 // shows, and planning again must find nothing to do.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { getSchema } from '@tiptap/core';
+import { EditorState } from '@tiptap/pm/state';
 import { Store, text, plainText } from '@wastebook/core';
-import { tailRows } from '../src/page.ts';
+import { pageBefore } from '../src/page.ts';
 import { applySave, parseBatch } from '../src/save.ts';
-import { savedFrom, planSave, afterSave, type DocRow } from '../src/renderer/save-plan.ts';
+import { savedFrom, planSave, afterSave, withChunk, type DocRow } from '../src/renderer/save-plan.ts';
+import { extensions } from '../src/renderer/editor.ts';
+import { readRows, type DocJSON } from '../src/renderer/doc.ts';
+import { insertChunk, anchorOf } from '../src/renderer/load.ts';
+import type { PageChunk } from '../src/rows.ts';
 
-/** A window's worth of state, minus the window: rows as the editor holds them, and what it knows is saved. */
+const schema = getSchema(extensions);
+function docOf(rows: DocRow[]): DocJSON {
+  const doc: DocJSON = { type: 'doc', content: [] };
+  const open: DocJSON[] = [];
+  for (const r of rows) {
+    const attrs = { blockId: r.blockId, createdAt: null };
+    const n: DocJSON = r.stub ? { type: 'stub', attrs, content: [] }
+      : { type: 'block', attrs, content: [{ type: 'line', content: r.text ? [{ type: 'text', text: r.text }] : [] }] };
+    (r.depth === 0 ? doc : open[r.depth - 1]!).content!.push(n);
+    open[r.depth] = n;
+    open.length = r.depth + 1;
+  }
+  return doc;
+}
+// What the editor does with a chunk: rows to document, insertChunk, and back.
+function merged(chunk: PageChunk, rows: DocRow[]): DocRow[] {
+  const tr = EditorState.create({ schema, doc: schema.nodeFromJSON(docOf(rows)) }).tr;
+  assert.equal(insertChunk(tr, chunk), true, 'the chunk fits the page');
+  return readRows(tr.doc).map(({ pos: _, ...r }) => r);
+}
+const stubRow = (r: { id: string; depth: number }): DocRow => ({ blockId: r.id, depth: r.depth, text: '', stub: true });
+
+/**
+ * A window's worth of state, minus the window: rows as the editor holds them
+ * (the last `limit` rows of the page, under stubs), and what it knows is saved.
+ * `full` is the whole page: the rows above, which the page has not loaded and
+ * cannot change, put together with what the page shows.
+ */
 function session(store: Store, limit = 1000) {
-  const loaded = tailRows(store, limit);
-  let saved = savedFrom(loaded);
-  let rows: DocRow[] = loaded.map((r) => ({ blockId: r.id, depth: r.depth, text: r.text }));
-  let expected = pageView(store, rows);
+  const first = pageBefore(store, null, limit);
+  let saved = savedFrom([...first.context, ...first.rows]);
+  let rows: DocRow[] = [...first.context.map(stubRow), ...first.rows.map((r) => ({ blockId: r.id, depth: r.depth, text: r.text }))];
+  let aboveFrom = first.atTop ? null : first.rows[0]!.id; // above = the page above this block
+  let above: PageChunk | null = aboveFrom === null ? null : pageBefore(store, aboveFrom, 1_000_000);
+  const full = () => (above ? merged(above, rows) : rows);
+  let expected = pageView(store, full());
   return {
     get expected() { return expected; },
     get rows() { return rows; },
     set rows(next: DocRow[]) { rows = next; },
+    get full() { return full(); },
     save() {
-      expected = pageView(store, rows); // decided from the database as it is before this save
+      expected = pageView(store, full()); // decided from the database as it is before this save
       const plan = planSave(saved, rows);
       const result = applySave(store, plan.batch);
       const after = afterSave(saved, plan, result);
@@ -29,6 +66,20 @@ function session(store: Store, limit = 1000) {
       rows = rows.map((r, i) => (after.created.has(i) ? { ...r, blockId: after.created.get(i)!.id } : r));
       return { plan, result, after };
     },
+    /** Scroll up: save, then load the next `n` rows above, the way the page does. */
+    load(n: number) {
+      this.save();
+      const before = full();
+      const chunk = pageBefore(store, anchorOf(rows, saved), n);
+      rows = merged(chunk, rows);
+      saved = withChunk(saved, chunk);
+      aboveFrom = chunk.atTop ? null : chunk.rows[0]!.id;
+      above = aboveFrom === null ? null : pageBefore(store, aboveFrom, 1_000_000);
+      assert.deepEqual(full(), before, 'loading changes nothing about the page, only how much of it is shown');
+      return chunk;
+    },
+    /** Something else wrote to the rows above the page: read them again. */
+    reread() { if (aboveFrom !== null) above = pageBefore(store, aboveFrom, 1_000_000); },
     pending() { return planSave(saved, rows).batch.ops; },
   };
 }
@@ -39,7 +90,7 @@ function session(store: Store, limit = 1000) {
 // - so is a row whose block sits, in the database, inside a deleted block the
 //   page is not bringing back (the database will not touch anything in there);
 // - a new block with no text and nothing under it is not saved.
-const dbView = (s: Store) => tailRows(s, 1000).map((r) => `${'  '.repeat(r.depth)}${r.text}`);
+const dbView = (s: Store) => pageBefore(s, null, 1_000_000).rows.map((r) => `${'  '.repeat(r.depth)}${r.text}`);
 function pageView(store: Store, rows: DocRow[]): string[] {
   const seen = new Set<string>();
   const known = rows.map((r) => { const ok = r.blockId !== null && !seen.has(r.blockId) && store.get(r.blockId) !== undefined; if (r.blockId) seen.add(r.blockId); return ok; });
@@ -66,8 +117,8 @@ function check(s: Store, w: ReturnType<typeof session>, msg = '') {
   assert.deepEqual(dbView(s), w.expected, `the database shows what the page shows ${msg}`);
   assert.deepEqual(w.pending(), [], `nothing left to save ${msg}`);
   // Every saved row now carries its block's id, in the same order as the database.
-  const ids = tailRows(s, 1000).map((r) => r.id);
-  const onPage = w.rows.map((r) => r.blockId).filter((id): id is string => id !== null && ids.includes(id));
+  const ids = pageBefore(s, null, 1_000_000).rows.map((r) => r.id);
+  const onPage = w.full.map((r) => r.blockId).filter((id): id is string => id !== null && ids.includes(id));
   assert.deepEqual([...new Set(onPage)], ids, `every block in the database is on the page, with its id, in order ${msg}`);
 }
 const row = (text: string, depth = 0, blockId: string | null = null): DocRow => ({ blockId, depth, text });
@@ -246,56 +297,135 @@ test('the main process refuses a batch that is not the expected shape', () => {
   assert.deepEqual(parseBatch({ ops: [] }), { ops: [] });
 });
 
+test('a page that opens inside a block: a new line at its top goes in after the lines above it that are not loaded', () => {
+  const store = new Store(':memory:');
+  const p = store.add(text('父'));
+  const kids = Array.from({ length: 10 }, (_, i) => store.add(text(`子${i}`), { parent: p.id }));
+  const w = session(store, 4); // [父] 子6 子7 子8 子9
+  assert.deepEqual(w.rows.map((r) => [r.depth, r.stub ? 'stub' : r.text]), [[0, 'stub'], [1, '子6'], [1, '子7'], [1, '子8'], [1, '子9']]);
+  assert.deepEqual(w.pending(), [], 'a stub is never saved');
+  w.rows = [w.rows[0]!, row('新的一句', 1), ...w.rows.slice(1)];
+  const { plan } = w.save();
+  assert.deepEqual(plan.batch.ops, [{ kind: 'add', key: 'new:1', text: '新的一句', place: { before: kids[6]!.id } }]);
+  check(store, w);
+  assert.deepEqual(dbView(store).slice(6, 9), ['  子5', '  新的一句', '  子6']);
+});
+
+test('loading more and saving again writes nothing: what was loaded is known to be saved', () => {
+  const store = deepSeeded();
+  const w = session(store, 3);
+  while (w.rows[0]!.stub || w.full.length > w.rows.length) { w.load(2); assert.deepEqual(w.pending(), []); }
+  check(store, w);
+});
+
+test('a stub\'s line changed elsewhere before it was loaded: once loaded, the page shows the new text and has nothing to save', () => {
+  const store = new Store(':memory:');
+  const p = store.add(text('父'));
+  for (let i = 0; i < 6; i++) store.add(text(`子${i}`), { parent: p.id });
+  const w = session(store, 3); // [父] 子3 子4 子5
+  store.edit(p.id, 1, text('父，命令行里改过')); // e.g. `wb edit` while the window is open
+  w.reread();
+  w.load(10);
+  assert.equal(w.rows[0]!.text, '父，命令行里改过');
+  assert.deepEqual(w.pending(), [], 'no edit: what the page shows is what the database holds');
+});
+
 // Random edits of the kinds the editor makes, many times over. A seeded
 // generator, so a failure can be replayed.
-test('random editing: after every save the database shows exactly what the page shows', () => {
-  let seed = 12345; // mulberry32: a small generator whose low bits are not patterned
-  const rnd = (n: number) => {
+function generator(seed: number) {
+  return (n: number) => { // mulberry32: a small generator whose low bits are not patterned
     seed = (seed + 0x6d2b79f5) | 0;
     let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
     x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
     return (((x ^ (x >>> 14)) >>> 0) % n);
   };
-  const subtreeEnd = (rows: DocRow[], i: number) => { let j = i + 1; while (j < rows.length && rows[j]!.depth > rows[i]!.depth) j++; return j; };
+}
+const subtreeEnd = (rows: DocRow[], i: number) => { let j = i + 1; while (j < rows.length && rows[j]!.depth > rows[i]!.depth) j++; return j; };
+// The editor's schema keeps stubs on top, one inside the other, each holding at
+// least one row, and no edit can touch them (see keepStubs). Edits that would
+// break that are not made.
+function stubsKept(rows: DocRow[], n: number): boolean {
+  for (let j = 0; j < n; j++) if (!rows[j]?.stub || rows[j]!.depth !== j) return false;
+  if (n > 0 && (rows[n]?.depth !== n)) return false;
+  return rows.slice(n).every((r) => !r.stub);
+}
+function randomEdit(rows0: DocRow[], rnd: (n: number) => number, mem: { word: number; removed: DocRow[][] }): DocRow[] {
+  const rows = [...rows0];
+  const stubs = rows.findIndex((r) => !r.stub);
+  const i = stubs + rnd(rows.length - stubs);
+  const r = rows[i]!;
+  const kind = rnd(10);
+  if (kind === 0) rows[i] = { ...r, text: r.text + `字${mem.word++}` }; // type
+  else if (kind === 1) { // Enter in the middle: the new block takes the children
+    const k = rnd(r.text.length + 1);
+    rows.splice(i, 1, { ...r, text: r.text.slice(0, k) }, row(r.text.slice(k) || `新${mem.word++}`, r.depth));
+  } else if (kind === 2) rows.splice(i, 0, row(rnd(3) ? `上${mem.word++}` : '', r.depth)); // Enter at the start
+  else if (kind === 3) rows.splice(i + 1, 0, row(`子${mem.word++}`, r.depth + 1)); // a new first child
+  else if (kind === 4 && i > 0 && !rows[i - 1]!.stub) { // Backspace at the start: join onto the row above
+    const prev = rows[i - 1]!;
+    const end = subtreeEnd(rows, i);
+    const shift = Math.max(0, r.depth - prev.depth);
+    rows[i - 1] = { ...prev, text: prev.text + r.text };
+    const kids = rows.slice(i + 1, end).map((k) => ({ ...k, depth: k.depth - shift }));
+    rows.splice(i, end - i, ...kids);
+  } else if (kind === 5 && rows.length > 1) mem.removed.push(rows.splice(i, subtreeEnd(rows, i) - i)); // delete with everything under it
+  else if (kind === 6 && i > 0 && rows[i - 1]!.depth >= r.depth) { // indent, with its subtree
+    const end = subtreeEnd(rows, i);
+    for (let j = i; j < end; j++) rows[j] = { ...rows[j]!, depth: rows[j]!.depth + 1 };
+  } else if (kind === 7 && r.depth > 0) { // outdent, with its subtree
+    const end = subtreeEnd(rows, i);
+    for (let j = i; j < end; j++) rows[j] = { ...rows[j]!, depth: rows[j]!.depth - 1 };
+  } else if (kind === 8 && r.blockId) rows.splice(subtreeEnd(rows, i), 0, { ...r }); // a copy that kept the id
+  else if (kind === 9 && mem.removed.length) { // undo a delete: the subtree comes back, ids and all, next to this row
+    const back = mem.removed.pop()!;
+    const shift = back[0]!.depth - r.depth;
+    rows.splice(subtreeEnd(rows, i), 0, ...back.map((b) => ({ ...b, depth: b.depth - shift })));
+  }
+  if (rows.length === 0) rows.push(row(''));
+  return stubsKept(rows, stubs) ? rows : rows0;
+}
+
+test('random editing: after every save the database shows exactly what the page shows', () => {
+  const rnd = generator(12345);
   for (let round = 0; round < 200; round++) {
     const { store } = seeded();
     const w = session(store);
-    let word = 0;
-    const removed: DocRow[][] = []; // what deletes took away, for undo
+    const mem = { word: 0, removed: [] as DocRow[][] };
     for (let step = 0; step < 25; step++) {
-      const rows = [...w.rows];
-      const i = rnd(rows.length);
-      const r = rows[i]!;
-      const kind = rnd(10);
-      if (kind === 0) rows[i] = { ...r, text: r.text + `字${word++}` }; // type
-      else if (kind === 1) { // Enter in the middle: the new block takes the children
-        const k = rnd(r.text.length + 1);
-        rows.splice(i, 1, { ...r, text: r.text.slice(0, k) }, row(r.text.slice(k) || `新${word++}`, r.depth));
-      } else if (kind === 2) rows.splice(i, 0, row(rnd(3) ? `上${word++}` : '', r.depth)); // Enter at the start
-      else if (kind === 3) rows.splice(i + 1, 0, row(`子${word++}`, r.depth + 1)); // a new first child
-      else if (kind === 4 && i > 0) { // Backspace at the start: join onto the row above
-        const prev = rows[i - 1]!;
-        const end = subtreeEnd(rows, i);
-        const shift = Math.max(0, r.depth - prev.depth);
-        rows[i - 1] = { ...prev, text: prev.text + r.text };
-        const kids = rows.slice(i + 1, end).map((k) => ({ ...k, depth: k.depth - shift }));
-        rows.splice(i, end - i, ...kids);
-      } else if (kind === 5 && rows.length > 1) removed.push(rows.splice(i, subtreeEnd(rows, i) - i)); // delete with everything under it
-      else if (kind === 6 && i > 0 && rows[i - 1]!.depth >= r.depth) { // indent, with its subtree
-        const end = subtreeEnd(rows, i);
-        for (let j = i; j < end; j++) rows[j] = { ...rows[j]!, depth: rows[j]!.depth + 1 };
-      } else if (kind === 7 && r.depth > 0) { // outdent, with its subtree
-        const end = subtreeEnd(rows, i);
-        for (let j = i; j < end; j++) rows[j] = { ...rows[j]!, depth: rows[j]!.depth - 1 };
-      } else if (kind === 8 && r.blockId) rows.splice(subtreeEnd(rows, i), 0, { ...r }); // a copy that kept the id
-      else if (kind === 9 && removed.length) { // undo a delete: the subtree comes back, ids and all, next to this row
-        const back = removed.pop()!;
-        const shift = back[0]!.depth - r.depth;
-        rows.splice(subtreeEnd(rows, i), 0, ...back.map((b) => ({ ...b, depth: b.depth - shift })));
-      }
-      if (rows.length === 0) rows.push(row(''));
-      w.rows = rows;
+      w.rows = randomEdit(w.rows, rnd, mem);
       if (rnd(2) === 0) { w.save(); check(store, w, `(round ${round}, step ${step})`); }
+    }
+    w.save();
+    check(store, w, `(round ${round}, end)`);
+  }
+});
+
+// Bigger blocks, so the page often opens inside one.
+function deepSeeded(): Store {
+  const s = new Store(':memory:');
+  s.add(text('甲'));
+  const b = s.add(text('乙'));
+  for (let i = 0; i < 6; i++) { const k = s.add(text(`乙${i}`), { parent: b.id }); if (i % 2) s.add(text(`乙${i}下`), { parent: k.id }); }
+  const c = s.add(text('丙'));
+  for (let i = 0; i < 8; i++) {
+    const k = s.add(text(`丙${i}`), { parent: c.id });
+    if (i % 3 === 0) s.add(text(`丙${i}下下`), { parent: s.add(text(`丙${i}下`), { parent: k.id }).id });
+  }
+  s.add(text('丁'));
+  return s;
+}
+
+test('random editing on a page that opened partway down, loading more as it goes: the database always shows the whole page as edited', () => {
+  const rnd = generator(777);
+  for (let round = 0; round < 200; round++) {
+    const store = deepSeeded();
+    const w = session(store, 1 + rnd(10));
+    const mem = { word: 0, removed: [] as DocRow[][] };
+    for (let step = 0; step < 30; step++) {
+      const roll = rnd(6);
+      if (roll === 0) w.load(1 + rnd(8));
+      else w.rows = randomEdit(w.rows, rnd, mem);
+      if (roll === 1) { w.save(); check(store, w, `(round ${round}, step ${step})`); }
     }
     w.save();
     check(store, w, `(round ${round}, end)`);

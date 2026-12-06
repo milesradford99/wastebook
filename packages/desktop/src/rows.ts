@@ -10,6 +10,13 @@ export type PageRow = {
   rev: number; // what a save of this block checks against
 };
 
+/**
+ * A stretch of the page: `rows` in page order; `context`, the blocks the first
+ * row sits in, outermost first (their own lines are further up, so the page
+ * shows them as stubs); `atTop`, nothing is above the first row.
+ */
+export type PageChunk = { context: PageRow[]; rows: PageRow[]; atTop: boolean };
+
 /** A block id, or `new:<n>` for a block the same batch adds (n = its row on the page). */
 export type Ref = string;
 export type WirePlace = { after: Ref } | { before: Ref } | { parent: Ref | null };

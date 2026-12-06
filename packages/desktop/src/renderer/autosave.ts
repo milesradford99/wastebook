@@ -5,9 +5,10 @@
 import { Extension, type Editor } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
-import type { Node as PMNode } from '@tiptap/pm/model';
-import type { PageRow, SaveBatch, SaveResult } from '../rows.ts';
-import { afterSave, planSave, savedFrom, type DocRow } from './save-plan.ts';
+import type { PageChunk, SaveBatch, SaveResult } from '../rows.ts';
+import { readRows } from './doc.ts';
+import { LOADING } from './load.ts';
+import { afterSave, planSave, savedFrom, withChunk, type Saved } from './save-plan.ts';
 
 export const SAVE_DELAY_MS = 500;
 const unsavedKey = new PluginKey<DecorationSet>('unsaved');
@@ -28,26 +29,21 @@ export const Unsaved = Extension.create({
   ],
 });
 
-type Row = DocRow & { pos: number };
-
-/** The editor's blocks in page order, with where each one is in the document. */
-function readRows(doc: PMNode): Row[] {
-  const rows: Row[] = [];
-  doc.descendants((node, pos) => {
-    if (node.type.name !== 'block') return false;
-    rows.push({ blockId: (node.attrs.blockId as string | null) ?? null, depth: doc.resolve(pos).depth, text: node.firstChild?.textContent ?? '', pos });
-    return true;
-  });
-  return rows;
-}
+export type Autosave = {
+  /** Save now. */
+  flush(): void;
+  /** A chunk was loaded above: its blocks are known to be saved. */
+  took(chunk: PageChunk): void;
+  saved(): Saved;
+};
 
 export function startAutosave(
   editor: Editor,
-  loaded: PageRow[],
+  loaded: PageChunk,
   api: { save(batch: SaveBatch): SaveResult },
   notice: HTMLElement,
-): void {
-  let saved = savedFrom(loaded);
+): Autosave {
+  let saved = savedFrom([...loaded.context, ...loaded.rows]);
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const flush = (closing = false) => {
@@ -90,8 +86,9 @@ export function startAutosave(
     timer = setTimeout(() => flush(), SAVE_DELAY_MS);
   };
 
-  editor.on('update', ({ transaction }) => { if (!transaction.getMeta(fromSave)) schedule(); });
+  editor.on('update', ({ transaction }) => { if (!transaction.getMeta(fromSave) && !transaction.getMeta(LOADING)) schedule(); });
   editor.view.dom.addEventListener('compositionend', schedule);
   window.addEventListener('blur', () => { if (timer !== undefined) flush(); });
   window.addEventListener('beforeunload', () => flush(true));
+  return { flush: () => flush(), took: (chunk) => { saved = withChunk(saved, chunk); }, saved: () => saved };
 }

@@ -5,19 +5,20 @@
 import { app } from 'electron';
 import { Store, text } from '@wastebook/core';
 import { openWindow } from '../src/app.ts';
-import { tailRows } from '../src/page.ts';
+import { pageBefore } from '../src/page.ts';
 
 type Action =
   | { caret: number; at: number | 'start' | 'end' } // put the caret in the n-th block's line ('start' clicks there)
   | { type: string } // text, as if typed
-  | { key: 'Enter' | 'Backspace' | 'z'; meta?: boolean }
+  | { key: 'Enter' | 'Backspace' | 'z' | 'a'; meta?: boolean }
+  | { scrollTo: number } // scroll to this many pixels from the top, and wait for any loading it starts to finish
   | { wait: number } // ms, e.g. to let the autosave run
   | { external: { block: number; text: string } }; // another writer edits the n-th row's block in the database
 
 // The database as the page shows it, read through a separate connection.
 function dbView(path: string): string[] {
   const s = new Store(path);
-  try { return tailRows(s, 1000).map((r) => '  '.repeat(r.depth) + r.text); } finally { s.close(); }
+  try { return pageBefore(s, null, 1_000_000).rows.map((r) => '  '.repeat(r.depth) + r.text); } finally { s.close(); }
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -33,15 +34,32 @@ app.whenReady().then(async () => {
   while (!(await js(`document.body.dataset.ready === '1'`))) await sleep(20);
   const focusedAtOpen = await js(`document.activeElement?.classList.contains('ProseMirror') ?? false`);
 
+  const scrolls: { id: string; before: number; after: number }[] = [];
+  const settled = async () => { // no loading now, nor 100ms later
+    for (let quiet = 0; quiet < 2; quiet++) { await sleep(50); if (await js(`document.body.dataset.loading === '1'`)) quiet = -1; }
+  };
   for (const a of JSON.parse(process.env.WASTEBOOK_ACTIONS ?? '[]') as Action[]) {
     wc.focus();
+    if ('scrollTo' in a) {
+      // Scroll; note the first line in view and where it is on the screen;
+      // once loading is done, where that same line is now.
+      const first = await js(`(() => {
+        window.scrollTo(0, ${a.scrollTo});
+        const line = [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => l.getBoundingClientRect().bottom > 0);
+        return { id: line.parentElement.dataset.blockId, before: line.getBoundingClientRect().top };
+      })()`);
+      await settled();
+      const after = await js(`document.querySelector('[data-block-id="${first.id}"] > .line').getBoundingClientRect().top`);
+      scrolls.push({ ...first, after });
+      continue;
+    }
     if ('wait' in a) {
       await sleep(a.wait);
       continue;
     }
     if ('external' in a) {
       const s = new Store(process.env.WASTEBOOK_DB!);
-      const target = tailRows(s, 1000)[a.external.block]!;
+      const target = pageBefore(s, null, 1_000_000).rows[a.external.block]!;
       s.edit(target.id, target.rev, text(a.external.text));
       s.close();
       continue;
@@ -52,7 +70,7 @@ app.whenReady().then(async () => {
       // start of the page, right after the first day header (a click, Home
       // or the left arrow all get there, because the editor handles them).
       const { x, y } = await js(`(() => {
-        const line = document.querySelectorAll('.block')[${a.caret}].querySelector(':scope > .line');
+        const line = document.querySelectorAll('.block:not(.stub)')[${a.caret}].querySelector(':scope > .line');
         line.scrollIntoView({ block: 'center' });
         const r = line.getBoundingClientRect();
         return { x: Math.round(r.left + 1), y: Math.round(r.top + r.height / 2) };
@@ -63,7 +81,7 @@ app.whenReady().then(async () => {
       // The caret goes exactly where asked, or the run fails: a caret the page
       // refused would send the next keys somewhere else, silently.
       await js(`(() => {
-        const line = document.querySelectorAll('.block')[${a.caret}].querySelector(':scope > .line');
+        const line = document.querySelectorAll('.block:not(.stub)')[${a.caret}].querySelector(':scope > .line');
         const textNode = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode();
         const at = ${JSON.stringify(a.at)};
         const node = textNode ?? line;
@@ -89,18 +107,19 @@ app.whenReady().then(async () => {
 
   const seen = await js(`({
     days: [...document.querySelectorAll('h2')].map((h) => h.textContent),
-    rows: [...document.querySelectorAll('.block')].map((b) => {
+    rows: [...document.querySelectorAll('.block:not(.stub)')].map((b) => {
       let depth = 0;
       for (let p = b.parentElement; p; p = p.parentElement) if (p.classList.contains('block')) depth++;
       return { depth, id: b.dataset.blockId || null, time: b.dataset.time || '', text: b.querySelector(':scope > .line').textContent, unsaved: b.classList.contains('unsaved') };
     }),
+    stubs: [...document.querySelectorAll('.stub')].map((b) => b.dataset.blockId),
     images: document.querySelectorAll('img').length,
     scrollY: window.scrollY,
     atBottom: Math.abs(window.scrollY + window.innerHeight - document.documentElement.scrollHeight) < 2,
     notice: document.querySelector('.notice')?.textContent ?? '',
     page: { require: typeof require, process: typeof process, api: Object.keys(window.wastebook) },
   })`);
-  console.log('SMOKE ' + JSON.stringify({ ...seen, focusedAtOpen, db: dbView(process.env.WASTEBOOK_DB!) }));
+  console.log('SMOKE ' + JSON.stringify({ ...seen, focusedAtOpen, scrolls, db: dbView(process.env.WASTEBOOK_DB!) }));
   app.quit();
 }).catch((e: Error) => {
   console.error(`SMOKE-FAILED ${e.message}`);

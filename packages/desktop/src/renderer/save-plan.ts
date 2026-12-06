@@ -2,10 +2,11 @@
 // the database, and list the changes that make the database match, in page
 // order. Pure functions with no DOM, so tests run them in plain Node against a
 // real Store.
-import type { PageRow, Ref, SaveBatch, SaveOp, SaveResult, WirePlace } from '../rows.ts';
+import type { PageChunk, PageRow, Ref, SaveBatch, SaveOp, SaveResult, WirePlace } from '../rows.ts';
+import type { EditorRow } from './doc.ts';
 
-/** A row as the editor holds it. A block with no id has not been saved yet. */
-export type DocRow = { blockId: string | null; depth: number; text: string };
+/** A row as the editor holds it. A block with no id has not been saved yet; a stub is a block whose line is not loaded. */
+export type DocRow = EditorRow;
 
 type SavedBlock = { parent: string | null; text: string; rev: number; deleted: boolean };
 
@@ -22,16 +23,33 @@ export type Plan = {
   opRows: number[];
 };
 
+/** What is saved, for rows read from the database in page order (stubs first: they are rows too). */
 export function savedFrom(rows: PageRow[]): Saved {
-  const blocks = new Map<string, SavedBlock>();
-  const kids = new Map<string | null, string[]>();
+  return withChunk({ blocks: new Map(), kids: new Map() }, { context: [], rows, atTop: true });
+}
+
+/**
+ * Add a chunk loaded from above what the page holds. Its blocks come before
+ * the ones already loaded under the same parent. For a stub it opens, the
+ * chunk's text and rev are what the page now shows, so they replace what was
+ * known (the line may have been changed elsewhere while it was a stub).
+ */
+export function withChunk(saved: Saved, chunk: PageChunk): Saved {
+  const blocks = new Map(saved.blocks);
+  const kids = new Map([...saved.kids].map(([p, l]) => [p, [...l]]));
+  const fresh = new Map<string | null, string[]>();
   const open: string[] = [];
-  for (const r of rows) {
+  for (const r of [...chunk.context, ...chunk.rows]) {
     const parent = r.depth === 0 ? null : open[r.depth - 1]!;
     open[r.depth] = r.id;
     open.length = r.depth + 1;
     blocks.set(r.id, { parent, text: r.text, rev: r.rev, deleted: false });
-    listOf(kids, parent).push(r.id);
+    listOf(fresh, parent).push(r.id);
+  }
+  for (const [p, list] of fresh) {
+    const old = kids.get(p) ?? [];
+    const known = new Set(old);
+    kids.set(p, [...list.filter((id) => !known.has(id)), ...old]);
   }
   return { blocks, kids };
 }
@@ -124,7 +142,7 @@ export function planSave(saved: Saved, rows: DocRow[]): Plan {
     .sort((a, b) => savedAncestors(ids[a]!).length - savedAncestors(ids[b]!).length)
     .forEach((i) => push({ kind: 'restore', id: ids[i]!, rev: saved.blocks.get(ids[i]!)!.rev }, i));
   rows.forEach((r, i) => {
-    if (!keep[i]) return;
+    if (!keep[i] || r.stub) return; // a stub's line is not on the page: nothing to save
     const id = ids[i] ?? null;
     if (id === null) return push({ kind: 'add', key: `new:${i}`, text: r.text, place: placeOf(i) }, i);
     const s = saved.blocks.get(id)!;

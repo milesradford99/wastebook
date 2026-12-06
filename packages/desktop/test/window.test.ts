@@ -13,8 +13,9 @@ import { Store, text } from '@wastebook/core';
 const skip = process.platform === 'linux' && !process.env.DISPLAY ? 'no display' : false;
 
 type Row = { depth: number; id: string | null; time: string; text: string; unsaved: boolean };
-type Seen = { days: string[]; rows: Row[]; images: number; scrollY: number; atBottom: boolean; notice: string;
+type Seen = { days: string[]; rows: Row[]; stubs: string[]; images: number; scrollY: number; atBottom: boolean; notice: string;
   focusedAtOpen: boolean; page: { require: string; process: string; api: string[] };
+  scrolls: { id: string; before: number; after: number }[]; // per scrollTo action: a line's place on screen, before and after loading
   db: string[] }; // the database, read by a second connection just before the window closes
 
 let built = false;
@@ -65,7 +66,7 @@ test('the window shows the bottom of the page in an editor, nested, and the page
   assert.equal(seen.atBottom, true, 'opens at the bottom, where you left off');
   assert.equal(seen.focusedAtOpen, true, 'ready to type at once');
   assert.equal(seen.notice, '', 'nothing to warn about');
-  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['tail', 'save'] });
+  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'save'] });
 });
 
 test('typing goes into the line; Enter at the end starts a new block below', { skip }, async () => {
@@ -172,4 +173,60 @@ test('undo after a save: the undone text is saved too', { skip }, async () => {
   ]);
   assert.deepEqual(view(seen.rows), ['早上'], 'undo took back the typing and the new line');
   assert.deepEqual(seen.db, ['早上'], 'and the database followed');
+});
+
+test('scrolling up loads the rows above, and the line you were looking at stays where it is on the screen', { skip }, async () => {
+  const { db, store } = scratch();
+  for (let i = 0; i < 300; i++) store.add(text(`第 ${i} 句`), { now: at(5, 8, 0) + i * 1000 });
+  store.close();
+  const opened = await open(db);
+  assert.equal(opened.rows.length, 100, 'opens with the last 100 rows');
+  assert.equal(opened.rows[0]!.text, '第 200 句');
+
+  const once = await open(db, [{ scrollTo: 0 }]);
+  assert.equal(once.rows.length, 200, '100 more, once');
+  assert.equal(once.rows[0]!.text, '第 100 句');
+  const [moved] = once.scrolls;
+  assert.equal(moved!.id, opened.rows[0]!.id, 'the line at the top was the first one loaded');
+  assert.ok(Math.abs(moved!.after - moved!.before) < 2, `it has not moved on the screen (${moved!.before} → ${moved!.after})`);
+  assert.equal(once.notice, '');
+
+  // Usually you are not at the very top when loading starts, only near it.
+  const near = await open(db, [{ scrollTo: 300 }]);
+  assert.equal(near.rows.length, 200);
+  const [held] = near.scrolls;
+  assert.ok(Math.abs(held!.after - held!.before) < 2, `partway down, too (${held!.before} → ${held!.after})`);
+
+  const all = await open(db, [{ scrollTo: 0 }, { scrollTo: 0 }, { scrollTo: 0 }]);
+  assert.deepEqual(view(all.rows), all.db, 'all of it, once at the top');
+});
+
+test('a block with many lines under it: the window opens inside it, and scrolling up fills it in', { skip }, async () => {
+  const { db, store } = scratch();
+  for (let i = 0; i < 3; i++) store.add(text(`前一天的第 ${i} 句`), { now: at(4, 8, i) });
+  const p = store.add(text('一个很长的块'), { now: at(5, 9, 0) });
+  for (let i = 0; i < 250; i++) store.add(text(`第 ${i} 条`), { parent: p.id, now: at(5, 9, 1) + i * 1000 });
+  store.add(text('最后一句'), { now: at(6, 8, 0) });
+  store.close();
+
+  const opened = await open(db, [{ key: 'a', meta: true }, { key: 'Backspace' }, { wait: 900 }]);
+  assert.deepEqual(opened.stubs, [p.id], 'the block the first row is in: its line is further up, not loaded yet');
+  assert.equal(opened.rows.length, 100);
+  assert.deepEqual([opened.rows[0]!.depth, opened.rows[0]!.text], [1, '第 151 条']);
+  assert.deepEqual(opened.days, ['2026-12-05', '2026-12-06'], 'the stub still shows its day');
+  assert.equal(opened.db.length, 3 + 1 + 250 + 1, 'select all and delete did nothing: it would have deleted rows that are not on the page');
+  assert.equal(opened.rows.length, 100);
+
+  const all = await open(db, [{ scrollTo: 0 }, { scrollTo: 0 }, { scrollTo: 0 }]);
+  assert.deepEqual(all.stubs, []);
+  assert.deepEqual(view(all.rows), all.db);
+});
+
+test('what you type into rows loaded by scrolling up is saved like anything else', { skip }, async () => {
+  const { db, store } = scratch();
+  for (let i = 0; i < 300; i++) store.add(text(`第 ${i} 句`), { now: at(5, 8, 0) + i * 1000 });
+  store.close();
+  const seen = await open(db, [{ scrollTo: 0 }, { caret: 0, at: 'end' }, { type: '，改了' }, { key: 'Enter' }, { type: '新写的' }, { wait: 900 }]);
+  assert.deepEqual(seen.db.slice(99, 103), ['第 99 句', '第 100 句，改了', '新写的', '第 101 句']);
+  assert.equal(seen.notice, '');
 });
