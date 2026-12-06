@@ -40,7 +40,11 @@ test('a block cannot be written without its op, even with raw SQL', () => {
                         VALUES ('sneaky', ?, '{"v":1,"runs":[]}', 'zz', 0, 1)`).run(s.spaceId),
     /must follow its op/,
   );
-  assert.throws(() => s.db.prepare(`UPDATE blocks SET content = '{"v":1,"runs":[]}' WHERE id = ?`).run(b.id), /must follow its op/);
+  // rev + 1 keeps the rev rule (step 6) happy, so only the missing op is at fault
+  assert.throws(
+    () => s.db.prepare(`UPDATE blocks SET content = '{"v":1,"runs":[]}', rev = rev + 1 WHERE id = ?`).run(b.id),
+    /must follow its op/,
+  );
   assert.throws(() => s.db.prepare('DELETE FROM blocks WHERE id = ?').run(b.id), /never hard-deleted/);
 });
 

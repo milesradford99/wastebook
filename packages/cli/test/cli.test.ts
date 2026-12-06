@@ -11,11 +11,11 @@ function cli() {
   const env = { ...process.env, WASTEBOOK_DB: join(mkdtempSync(join(tmpdir(), 'wb-')), 'cli.db') };
   return (...args: string[]) => execFileSync(process.execPath, [main, ...args], { env, encoding: 'utf8' });
 }
-// "2026-12-06 04:12  a5af66  text" -> { ref, text }
+// "2026-12-06 04:12  a5af66  r1  text" -> { ref, rev, text }
 const parse = (line: string) => {
-  const m = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}  ([0-9a-f]{6})  (.*)$/.exec(line);
+  const m = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}  ([0-9a-f]{6})  r(\d+)  (.*)$/.exec(line);
   assert.ok(m, `unexpected line: ${line}`);
-  return { ref: m[1]!, text: m[2]! };
+  return { ref: m[1]!, rev: Number(m[2]), text: m[3]! };
 };
 
 test('add then tail, through the command line', () => {
@@ -45,4 +45,14 @@ test('log lists changes after a given op number', () => {
   assert.equal(all.length, 3);
   assert.match(all[0]!, /^#1  .*  create  [0-9a-f]{6}  one$/);
   assert.deepEqual(wb('log', '2').trim().split('\n').map((l) => l.split('  ').at(-1)), ['three']);
+});
+
+test('edit replaces the text; an edit from an old rev is refused and changes nothing', () => {
+  const wb = cli();
+  wb('add', 'draft');
+  const { ref } = parse(wb('tail').trim());
+  wb('edit', ref, 'final');
+  assert.deepEqual(parse(wb('tail').trim()), { ref, rev: 2, text: 'final' });
+  assert.throws(() => wb('edit', '--rev', '1', ref, 'stale'), (e: { stderr: string }) => /conflict/.test(e.stderr));
+  assert.equal(parse(wb('tail').trim()).text, 'final');
 });

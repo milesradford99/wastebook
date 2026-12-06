@@ -8,6 +8,7 @@ export type Block = {
   spaceId: string;
   content: Content;
   orderKey: string; // position on the page; see order-key.ts
+  rev: number; // 1 when created, +1 on every change; edits name the rev they started from
   createdAt: number; // Unix ms
 };
 
@@ -19,7 +20,8 @@ export type Op = {
   at: number; // Unix ms
   entity: 'block';
   entityId: string;
-  kind: 'create';
+  kind: 'create' | 'update';
+  baseRev: number | null; // for an update: the rev the writer saw; null for a create
   patch: BlockPatch; // the columns this op set, in the block table's own names
 };
 
@@ -28,6 +30,27 @@ export type BlockPatch = {
   order_key?: string;
   created_at?: number;
 };
+
+/** The block changed since the writer read it. Nothing was written. */
+export class ConflictError extends Error {
+  readonly id: string;
+  readonly baseRev: number;
+  readonly currentRev: number;
+  constructor(id: string, baseRev: number, currentRev: number) {
+    super(`block ${id} is at rev ${currentRev}, but this edit started from rev ${baseRev}`);
+    this.name = 'ConflictError';
+    this.id = id;
+    this.baseRev = baseRev;
+    this.currentRev = currentRev;
+  }
+}
+
+export class NotFoundError extends Error {
+  constructor(what: string) {
+    super(`not found: ${what}`);
+    this.name = 'NotFoundError';
+  }
+}
 
 export type AddOptions = {
   /** Put the new block right after this one. Default: at the bottom. */
@@ -134,6 +157,15 @@ const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
       CREATE TRIGGER blocks_no_hard_delete BEFORE DELETE ON blocks
       BEGIN SELECT RAISE(ABORT, 'blocks are never hard-deleted'); END;`);
   },
+
+  // 4 (step 6): revisions. A block starts at rev 1 and every change adds 1;
+  // an edit says which rev it started from (ops.base_rev), so an edit made
+  // on a stale copy is caught instead of silently overwriting.
+  `ALTER TABLE blocks ADD COLUMN rev INTEGER NOT NULL DEFAULT 1;
+   ALTER TABLE ops ADD COLUMN base_rev INTEGER;
+   CREATE TRIGGER blocks_rev_steps BEFORE UPDATE ON blocks
+   WHEN NEW.rev IS NOT OLD.rev + 1
+   BEGIN SELECT RAISE(ABORT, 'blocks: rev must increase by exactly 1'); END;`,
 ];
 
 /** The schema version a fully upgraded database has. */
@@ -162,12 +194,31 @@ export class Store {
       // Reading the neighbours and writing happen in one transaction, so two
       // writers (say, the CLI and later the app) cannot pick the same gap.
       const orderKey = opts.after === undefined ? appendKey(this.lastKey(), now) : this.keyAfter(opts.after, now);
-      const block: Block = { id: uuidv7(now), spaceId: this.spaceId, content, orderKey, createdAt: now };
-      const lseq = this.appendOp(now, block.id, 'create', { content, order_key: orderKey, created_at: now });
+      const block: Block = { id: uuidv7(now), spaceId: this.spaceId, content, orderKey, rev: 1, createdAt: now };
+      const lseq = this.appendOp(now, block.id, 'create', null, { content, order_key: orderKey, created_at: now });
       this.db
         .prepare('INSERT INTO blocks (id, space_id, content, order_key, created_at, last_op_lseq) VALUES (?, ?, ?, ?, ?, ?)')
         .run(block.id, block.spaceId, JSON.stringify(content), orderKey, now, lseq);
       return block;
+    });
+  }
+
+  /**
+   * Replace a block's content. `baseRev` is the rev the caller last read: if
+   * the block has moved on since, nothing is written and ConflictError says
+   * what the current rev is, so the caller can reload and decide.
+   */
+  edit(id: string, baseRev: number, content: Content, now: number = Date.now()): Block {
+    return this.tx(() => {
+      const row = this.db.prepare('SELECT * FROM blocks WHERE space_id = ? AND id = ?').get(this.spaceId, id) as Row | undefined;
+      if (!row) throw new NotFoundError(`block ${id}`);
+      const current = row.rev as number;
+      if (current !== baseRev) throw new ConflictError(id, baseRev, current);
+      const lseq = this.appendOp(now, id, 'update', baseRev, { content });
+      this.db
+        .prepare('UPDATE blocks SET content = ?, rev = ?, last_op_lseq = ? WHERE id = ?')
+        .run(JSON.stringify(content), current + 1, lseq, id);
+      return { ...toBlock(row), content, rev: current + 1 };
     });
   }
 
@@ -187,6 +238,11 @@ export class Store {
     return rows.reverse().map(toBlock);
   }
 
+  get(id: string): Block | undefined {
+    const row = this.db.prepare('SELECT * FROM blocks WHERE space_id = ? AND id = ?').get(this.spaceId, id) as Row | undefined;
+    return row ? toBlock(row) : undefined;
+  }
+
   /** Ids ending in `suffix`: lets a person type a few characters instead of a whole id. */
   idsEndingWith(suffix: string): string[] {
     const rows = this.db
@@ -195,10 +251,10 @@ export class Store {
     return rows.map((r) => r.id as string);
   }
 
-  private appendOp(at: number, entityId: string, kind: Op['kind'], patch: BlockPatch): number {
+  private appendOp(at: number, entityId: string, kind: Op['kind'], baseRev: number | null, patch: BlockPatch): number {
     const { lastInsertRowid } = this.db
-      .prepare(`INSERT INTO ops (id, space_id, at, entity, entity_id, kind, patch) VALUES (?, ?, ?, 'block', ?, ?, ?)`)
-      .run(uuidv7(at), this.spaceId, at, entityId, kind, JSON.stringify(patch));
+      .prepare(`INSERT INTO ops (id, space_id, at, entity, entity_id, kind, base_rev, patch) VALUES (?, ?, ?, 'block', ?, ?, ?, ?)`)
+      .run(uuidv7(at), this.spaceId, at, entityId, kind, baseRev, JSON.stringify(patch));
     return Number(lastInsertRowid);
   }
 
@@ -268,6 +324,7 @@ function toOp(r: Row): Op {
     entity: r.entity as Op['entity'],
     entityId: r.entity_id as string,
     kind: r.kind as Op['kind'],
+    baseRev: (r.base_rev as number | null) ?? null,
     patch: JSON.parse(r.patch as string) as BlockPatch,
   };
 }
@@ -278,6 +335,7 @@ function toBlock(r: Row): Block {
     spaceId: r.space_id as string,
     content: JSON.parse(r.content as string) as Content,
     orderKey: r.order_key as string,
+    rev: r.rev as number,
     createdAt: r.created_at as number,
   };
 }

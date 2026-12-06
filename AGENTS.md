@@ -4,7 +4,7 @@
 
 - `npm install` once after cloning. Dev-only dependencies: `typescript`, `@types/node`.
 - `npm test` runs every package's tests with `node --test`.
-- `npm run -s wb -- add <text>` / `npm run -s wb -- tail [n]`: the dev CLI. Data goes to `.local/dev.db` unless `WASTEBOOK_DB` is set; tests always set it to a temp file.
+- `npm run -s wb -- <add|edit|tail|log> ...`: the dev CLI (run with no arguments for usage). Data goes to `.local/dev.db` unless `WASTEBOOK_DB` is set; tests always set it to a temp file.
 - `npm run typecheck` runs `tsc` (no output files). Node runs `.ts` directly but does not check types, so a test can pass with a type error: run both. CI runs both.
 
 ## Rules for TypeScript here
@@ -20,6 +20,7 @@
 
 - Every change to `blocks` is preceded, in the same transaction, by its row in `ops`, and the block's `last_op_lseq` points at it. Use `Store` methods; raw `INSERT`/`UPDATE` on `blocks` fails.
 - `ops` are append-only. `blocks` are never hard-deleted.
+- Every change bumps `blocks.rev` by exactly 1 (trigger). Writers pass the rev they read (`baseRev`); a mismatch is a `ConflictError` and nothing is written. Never retry by re-reading the rev and overwriting without showing the user.
 - `lseq` is the cursor for "what changed since". The log is history (time order); page position is `order_key`.
 
 ## Order keys

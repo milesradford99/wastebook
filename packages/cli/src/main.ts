@@ -1,6 +1,11 @@
 // wb: a command-line window onto the stream, until the desktop app exists.
 //   wb add <text...>               append one block at the bottom
 //   wb add --after <ref> <text...> put it right after the block <ref>
+//   wb edit [--rev <r>] <ref> <text...>
+//                                  replace the text of block <ref>. With --rev, the edit
+//                                  starts from rev <r> and is refused if the block has
+//                                  moved on (what a second window would do); without it,
+//                                  from the current rev
 //   wb tail [n]                    print the last n blocks (default 10), in page order
 //   wb log [after]                 print the op log after op #after (default: from the start)
 // <ref> is the short code tail prints: the last characters of a block's id.
@@ -8,7 +13,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Store, text, plainText } from '@wastebook/core';
+import { Store, ConflictError, text, plainText } from '@wastebook/core';
 
 const dbPath = process.env.WASTEBOOK_DB ?? fileURLToPath(new URL('../../../.local/dev.db', import.meta.url));
 const [cmd, ...args] = process.argv.slice(2);
@@ -27,6 +32,15 @@ function stamp(ms: number): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+function resolve(what: string, code: string): string {
+  const store = open();
+  const ids = store.idsEndingWith(code);
+  store.close();
+  if (ids.length === 0) fail(`${what}: no block ends with ${code}`);
+  if (ids.length > 1) fail(`${what}: more than one block ends with ${code}; give more characters`);
+  return ids[0]!;
+}
+
 function open(): Store {
   mkdirSync(dirname(dbPath), { recursive: true });
   return new Store(dbPath);
@@ -38,22 +52,39 @@ if (cmd === 'add') {
     const code = args[1];
     if (!code) fail('wb add --after: which block? give the code tail prints');
     args.splice(0, 2);
-    const store = open();
-    const ids = store.idsEndingWith(code);
-    store.close();
-    if (ids.length === 0) fail(`wb add --after: no block ends with ${code}`);
-    if (ids.length > 1) fail(`wb add --after: more than one block ends with ${code}; give more characters`);
-    after = ids[0];
+    after = resolve('wb add --after', code);
   }
   if (args.length === 0) fail('wb add: nothing to add');
   const store = open();
   store.add(text(args.join(' ')), after === undefined ? {} : { after });
   store.close();
+} else if (cmd === 'edit') {
+  let base: number | undefined;
+  if (args[0] === '--rev') {
+    base = Number(args[1]);
+    if (!Number.isInteger(base) || base < 1) fail('wb edit --rev: give a rev number (1 or more)');
+    args.splice(0, 2);
+  }
+  const [code, ...words] = args;
+  if (!code || words.length === 0) fail('wb edit: usage: wb edit [--rev <r>] <ref> <text...>');
+  const id = resolve('wb edit', code);
+  const store = open();
+  const current = store.get(id)!;
+  try {
+    const b = store.edit(id, base ?? current.rev, text(words.join(' ')));
+    console.log(`${ref(b.id)}  r${b.rev}  ${plainText(b.content)}`);
+  } catch (e) {
+    if (!(e instanceof ConflictError)) throw e;
+    fail(`wb edit: conflict. ${code} is at r${e.currentRev} now ("${plainText(current.content)}"), ` +
+      `but this edit started from r${e.baseRev}. Nothing was written.`);
+  } finally {
+    store.close();
+  }
 } else if (cmd === 'tail') {
   const n = Number(args[0] ?? 10);
   if (!Number.isInteger(n) || n < 1) fail('wb tail: n must be a positive whole number');
   const store = open();
-  for (const b of store.tail(n)) console.log(`${stamp(b.createdAt)}  ${ref(b.id)}  ${plainText(b.content)}`);
+  for (const b of store.tail(n)) console.log(`${stamp(b.createdAt)}  ${ref(b.id)}  r${b.rev}  ${plainText(b.content)}`);
   store.close();
 } else if (cmd === 'log') {
   const after = Number(args[0] ?? 0);
@@ -65,5 +96,5 @@ if (cmd === 'add') {
   }
   store.close();
 } else {
-  fail('usage: wb add [--after <ref>] <text...> | wb tail [n] | wb log [after]');
+  fail('usage: wb add [--after <ref>] <text...> | wb edit [--rev <r>] <ref> <text...> | wb tail [n] | wb log [after]');
 }
