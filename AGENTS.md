@@ -2,9 +2,9 @@
 
 ## Commands
 
-- `npm install` once after cloning: it only links the workspaces; there are no external dependencies yet.
+- `npm install` once after cloning. Dev-only dependencies: `typescript`, `@types/node`.
 - `npm test` runs every package's tests with `node --test`.
-- Node 24+ runs `.ts` files directly (type stripping). Node does not type-check.
+- `npm run typecheck` runs `tsc` (no output files). Node runs `.ts` directly but does not check types, so a test can pass with a type error: run both. CI runs both.
 
 ## Rules for TypeScript here
 
