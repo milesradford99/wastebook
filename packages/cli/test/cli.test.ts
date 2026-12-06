@@ -56,3 +56,18 @@ test('edit replaces the text; an edit from an old rev is refused and changes not
   assert.throws(() => wb('edit', '--rev', '1', ref, 'stale'), (e: { stderr: string }) => /conflict/.test(e.stderr));
   assert.equal(parse(wb('tail').trim()).text, 'final');
 });
+
+test('rm moves a line to the trash, restore brings it back in place', () => {
+  const wb = cli();
+  wb('add', 'a');
+  wb('add', 'b');
+  wb('add', 'c');
+  const b = parse(wb('tail').trim().split('\n')[1]!);
+  wb('rm', b.ref);
+  assert.deepEqual(wb('tail').trim().split('\n').map((l) => parse(l).text), ['a', 'c']);
+  assert.equal(parse(wb('trash').trim()).text, 'b');
+  assert.throws(() => wb('edit', b.ref, 'edit in the bin'), (e: { stderr: string }) => /deleted/.test(e.stderr));
+  wb('restore', b.ref);
+  assert.deepEqual(wb('tail').trim().split('\n').map((l) => parse(l).text), ['a', 'b', 'c']);
+  assert.equal(wb('trash').trim(), '');
+});

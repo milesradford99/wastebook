@@ -10,6 +10,7 @@ export type Block = {
   orderKey: string; // position on the page; see order-key.ts
   rev: number; // 1 when created, +1 on every change; edits name the rev they started from
   createdAt: number; // Unix ms
+  deletedAt: number | null; // set when deleted; the row itself is never removed
 };
 
 /** One entry in the op log: a change, recorded before it is applied. */
@@ -20,7 +21,7 @@ export type Op = {
   at: number; // Unix ms
   entity: 'block';
   entityId: string;
-  kind: 'create' | 'update';
+  kind: 'create' | 'update' | 'delete' | 'restore';
   baseRev: number | null; // for an update: the rev the writer saw; null for a create
   patch: BlockPatch; // the columns this op set, in the block table's own names
 };
@@ -29,6 +30,7 @@ export type BlockPatch = {
   content?: Content;
   order_key?: string;
   created_at?: number;
+  deleted_at?: number | null;
 };
 
 /** The block changed since the writer read it. Nothing was written. */
@@ -166,6 +168,13 @@ const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
    CREATE TRIGGER blocks_rev_steps BEFORE UPDATE ON blocks
    WHEN NEW.rev IS NOT OLD.rev + 1
    BEGIN SELECT RAISE(ABORT, 'blocks: rev must increase by exactly 1'); END;`,
+
+  // 5 (step 7): soft delete. A deleted block keeps its row, content, position
+  // and history; deleted_at just hides it. The page reads only live blocks,
+  // through an index that leaves deleted ones out.
+  `ALTER TABLE blocks ADD COLUMN deleted_at INTEGER;
+   CREATE INDEX blocks_live_order ON blocks(space_id, order_key, id) WHERE deleted_at IS NULL;
+   CREATE INDEX blocks_trash ON blocks(space_id, deleted_at, id) WHERE deleted_at IS NOT NULL;`,
 ];
 
 /** The schema version a fully upgraded database has. */
@@ -194,7 +203,7 @@ export class Store {
       // Reading the neighbours and writing happen in one transaction, so two
       // writers (say, the CLI and later the app) cannot pick the same gap.
       const orderKey = opts.after === undefined ? appendKey(this.lastKey(), now) : this.keyAfter(opts.after, now);
-      const block: Block = { id: uuidv7(now), spaceId: this.spaceId, content, orderKey, rev: 1, createdAt: now };
+      const block: Block = { id: uuidv7(now), spaceId: this.spaceId, content, orderKey, rev: 1, createdAt: now, deletedAt: null };
       const lseq = this.appendOp(now, block.id, 'create', null, { content, order_key: orderKey, created_at: now });
       this.db
         .prepare('INSERT INTO blocks (id, space_id, content, order_key, created_at, last_op_lseq) VALUES (?, ?, ?, ?, ?, ?)')
@@ -209,17 +218,25 @@ export class Store {
    * what the current rev is, so the caller can reload and decide.
    */
   edit(id: string, baseRev: number, content: Content, now: number = Date.now()): Block {
-    return this.tx(() => {
-      const row = this.db.prepare('SELECT * FROM blocks WHERE space_id = ? AND id = ?').get(this.spaceId, id) as Row | undefined;
-      if (!row) throw new NotFoundError(`block ${id}`);
-      const current = row.rev as number;
-      if (current !== baseRev) throw new ConflictError(id, baseRev, current);
-      const lseq = this.appendOp(now, id, 'update', baseRev, { content });
-      this.db
-        .prepare('UPDATE blocks SET content = ?, rev = ?, last_op_lseq = ? WHERE id = ?')
-        .run(JSON.stringify(content), current + 1, lseq, id);
-      return { ...toBlock(row), content, rev: current + 1 };
-    });
+    return this.change(id, baseRev, now, 'update', { content });
+  }
+
+  /** Hide a block from the page. Its row, content, position and history stay. */
+  delete(id: string, baseRev: number, now: number = Date.now()): Block {
+    return this.change(id, baseRev, now, 'delete', { deleted_at: now });
+  }
+
+  /** Bring a deleted block back, in the same place. */
+  restore(id: string, baseRev: number, now: number = Date.now()): Block {
+    return this.change(id, baseRev, now, 'restore', { deleted_at: null }, true);
+  }
+
+  /** Deleted blocks, most recently deleted first. */
+  trash(limit: number): Block[] {
+    const rows = this.db
+      .prepare('SELECT * FROM blocks WHERE space_id = ? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC, id DESC LIMIT ?')
+      .all(this.spaceId, limit) as Row[];
+    return rows.map(toBlock);
   }
 
   /** Ops after `lseq` (0 = from the beginning), oldest first, at most `limit`. */
@@ -230,10 +247,10 @@ export class Store {
     return rows.map(toOp);
   }
 
-  /** The last `limit` blocks in page order, top to bottom: the bottom of the page. */
+  /** The last `limit` live blocks in page order, top to bottom: the bottom of the page. */
   tail(limit: number): Block[] {
     const rows = this.db
-      .prepare('SELECT * FROM blocks WHERE space_id = ? ORDER BY order_key DESC, id DESC LIMIT ?')
+      .prepare('SELECT * FROM blocks WHERE space_id = ? AND deleted_at IS NULL ORDER BY order_key DESC, id DESC LIMIT ?')
       .all(this.spaceId, limit) as Row[];
     return rows.reverse().map(toBlock);
   }
@@ -249,6 +266,36 @@ export class Store {
       .prepare(`SELECT id FROM blocks WHERE space_id = ? AND id LIKE '%' || ? LIMIT 2`)
       .all(this.spaceId, suffix.toLowerCase()) as Row[];
     return rows.map((r) => r.id as string);
+  }
+
+  // Every change after creation goes through here: check the block is in the
+  // expected state (live, or deleted for a restore) and still at baseRev,
+  // log the op, then apply exactly the columns in the patch and bump rev.
+  private change(id: string, baseRev: number, now: number, kind: Op['kind'], patch: BlockPatch, wantDeleted = false): Block {
+    return this.tx(() => {
+      const row = this.db.prepare('SELECT * FROM blocks WHERE space_id = ? AND id = ?').get(this.spaceId, id) as Row | undefined;
+      if (!row) throw new NotFoundError(`block ${id}`);
+      const deleted = row.deleted_at !== null;
+      if (deleted && !wantDeleted) throw new NotFoundError(`block ${id} (it is deleted)`);
+      if (!deleted && wantDeleted) throw new NotFoundError(`deleted block ${id} (it is not deleted)`);
+      const current = row.rev as number;
+      if (current !== baseRev) throw new ConflictError(id, baseRev, current);
+      const lseq = this.appendOp(now, id, kind, baseRev, patch);
+      const cols: string[] = [];
+      const vals: (string | number | null)[] = [];
+      if (patch.content !== undefined) {
+        cols.push('content');
+        vals.push(JSON.stringify(patch.content));
+      }
+      if (patch.deleted_at !== undefined) {
+        cols.push('deleted_at');
+        vals.push(patch.deleted_at);
+      }
+      this.db
+        .prepare(`UPDATE blocks SET ${cols.map((c) => `${c} = ?, `).join('')}rev = ?, last_op_lseq = ? WHERE id = ?`)
+        .run(...vals, current + 1, lseq, id);
+      return this.get(id)!;
+    });
   }
 
   private appendOp(at: number, entityId: string, kind: Op['kind'], baseRev: number | null, patch: BlockPatch): number {
@@ -271,6 +318,8 @@ export class Store {
     }
   }
 
+  // Deleted blocks count here on purpose: they keep their place, so a new
+  // line must still land below them, or restoring one would put it out of order.
   private lastKey(): string | null {
     const row = this.db
       .prepare('SELECT order_key FROM blocks WHERE space_id = ? ORDER BY order_key DESC LIMIT 1')
@@ -282,9 +331,10 @@ export class Store {
   // an append, so it gets a short time-based key instead of a midpoint.
   private keyAfter(afterId: string, now: number): string {
     const prev = this.db
-      .prepare('SELECT order_key FROM blocks WHERE space_id = ? AND id = ?')
+      .prepare('SELECT order_key, deleted_at FROM blocks WHERE space_id = ? AND id = ?')
       .get(this.spaceId, afterId) as Row | undefined;
-    if (!prev) throw new Error(`no block ${afterId}`);
+    if (!prev) throw new NotFoundError(`block ${afterId}`);
+    if (prev.deleted_at !== null) throw new NotFoundError(`block ${afterId} (it is deleted)`);
     const prevKey = prev.order_key as string;
     const next = this.db
       .prepare('SELECT order_key FROM blocks WHERE space_id = ? AND order_key > ? ORDER BY order_key LIMIT 1')
@@ -337,5 +387,6 @@ function toBlock(r: Row): Block {
     orderKey: r.order_key as string,
     rev: r.rev as number,
     createdAt: r.created_at as number,
+    deletedAt: (r.deleted_at as number | null) ?? null,
   };
 }
