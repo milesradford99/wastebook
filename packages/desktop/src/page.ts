@@ -1,13 +1,9 @@
 // What the window is given to show: plain values only, so nothing but data
 // crosses from the main process to the page.
 import { plainText, type Store } from '@wastebook/core';
+import type { PageRow } from './rows.ts';
 
-export type PageRow = {
-  id: string;
-  depth: number; // 0 = top level
-  text: string;
-  createdAt: number; // Unix ms
-};
+export type { PageRow };
 
 /** The last `limit` top-level blocks and everything under them, in page order. */
 export function tailRows(store: Store, limit: number): PageRow[] {

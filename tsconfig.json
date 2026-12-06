@@ -15,5 +15,7 @@
     "allowImportingTsExtensions": true,
     "skipLibCheck": true
   },
-  "include": ["packages/*/src", "packages/*/test"]
+  "include": ["packages/*/src", "packages/*/test", "packages/*/*.ts"],
+  // The page runs in a browser: checked by its own config, with the DOM types.
+  "exclude": ["packages/desktop/src/renderer"]
 }

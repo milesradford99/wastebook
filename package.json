@@ -10,9 +10,10 @@
   },
   "scripts": {
     "test": "node --test --test-reporter=spec 'packages/*/test/**/*.test.ts'",
-    "typecheck": "tsc -p .",
+    "typecheck": "tsc -p . && tsc -p packages/desktop/src/renderer",
     "wb": "node packages/cli/src/main.ts",
-    "desktop": "electron packages/desktop"
+    "desktop": "npm run -s build:renderer && electron packages/desktop",
+    "build:renderer": "node packages/desktop/build.ts"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",

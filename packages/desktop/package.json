@@ -5,9 +5,12 @@
   "type": "module",
   "main": "src/main.ts",
   "dependencies": {
+    "@tiptap/core": "3.35.1",
+    "@tiptap/pm": "3.35.1",
     "@wastebook/core": "*"
   },
   "devDependencies": {
-    "electron": "45.6.1"
+    "electron": "45.6.1",
+    "esbuild": "0.28.2"
   }
 }

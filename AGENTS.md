@@ -2,11 +2,11 @@
 
 ## Commands
 
-- `npm install` once after cloning. Dev-only dependencies: `typescript`, `@types/node`, and `electron` (pinned, in `packages/desktop`).
+- `npm install` once after cloning. Dev-only dependencies: `typescript`, `@types/node`, and, in `packages/desktop` (all pinned), `electron` and `esbuild`. The page's runtime dependencies are `@tiptap/core` and `@tiptap/pm` (pinned).
 - `npm test` runs every package's tests with `node --test`.
 - `npm run -s wb -- <add|edit|move|rm|restore|trash|tail|search|log> ...`: the dev CLI (run with no arguments for usage). Data goes to `.local/dev.db` unless `WASTEBOOK_DB` is set; tests always set it to a temp file.
-- `npm run desktop` opens the Electron window on the same database as the CLI. The Electron binary (~260MB) is downloaded on first use, not at install, and checked against the checksums in the package.
-- `npm run typecheck` runs `tsc` (no output files). Node runs `.ts` directly but does not check types, so a test can pass with a type error: run both. CI runs both.
+- `npm run desktop` bundles the page (`npm run build:renderer`, esbuild, into the gitignored `packages/desktop/build/`) and opens the Electron window on the same database as the CLI. The Electron binary (~260MB) is downloaded on first use, not at install, and checked against the checksums in the package.
+- `npm run typecheck` runs `tsc` twice (no output files): the Node config, and `packages/desktop/src/renderer/tsconfig.json` for the page (DOM types, no Node types). Node runs `.ts` directly but does not check types, so a test can pass with a type error: run both. CI runs both.
 
 ## Rules for TypeScript here
 
@@ -19,7 +19,16 @@
 - The page shows block text with `textContent`, never `innerHTML`. The CSP in `renderer/index.html` allows only the app's own scripts and styles.
 - Electron runs the main process's `.ts` directly (its Node does type stripping). The preload must stay plain CommonJS: sandboxed preloads cannot load `.ts` or ES modules.
 - No top-level `await` in an Electron entry file: Electron fires `ready` only after the entry module has loaded, so `await app.whenReady()` at the top level waits forever. Use `app.whenReady().then(...)`.
-- `packages/desktop/test/window.test.ts` opens a real, hidden window. It is skipped on Linux without a display (CI).
+- The page is TypeScript in `packages/desktop/src/renderer/`, bundled into one file. It must not import `@wastebook/core` or anything that does, not even for types: shapes shared with the main process live in `packages/desktop/src/rows.ts`, which imports nothing.
+- Tiptap's `injectCSS` stays off (the CSP blocks inline styles); ProseMirror's own CSS is in `page.css`.
+
+## Editor (Tiptap, ADR 0002)
+
+- One document. A `block` node holds its `line` first, then the blocks under it (`line block*`), mirroring `parent_id`.
+- A block's `blockId` follows its own text. Never copy it: it has `keepOnSplit: false` and is not read from pasted HTML, so blocks made by Enter or paste have none until saved. The Enter handler in `renderer/editor.ts` exists for this (start of a line: blank block above; end of a parent: new first child); do not replace it with the default split.
+- Day headers are decorations, not nodes: they are never saved and cannot be edited.
+- `renderer/doc.ts` (rows ↔ document) is pure, so it is tested in Node. Keep DOM code out of it.
+- `packages/desktop/test/window.test.ts` opens a real, hidden window and drives it with real input events. It is skipped on Linux without a display (CI), so run it locally before each commit. Chromium refuses a scripted caret at the very start of the page (right after the first day header): the smoke script clicks for `at: 'start'`, and fails if any scripted caret is refused. Tiptap focuses on the next animation frame; the page sets `data-ready` only after it.
 
 ## Schema
 

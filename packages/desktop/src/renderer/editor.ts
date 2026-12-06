@@ -1,0 +1,129 @@
+// The editor's schema and keys. One document; every block is a node that
+// holds its line of text and then the blocks under it (ADR 0002).
+import { Editor, Extension, Node } from '@tiptap/core';
+import { history, redo, undo } from '@tiptap/pm/history';
+import { Plugin, TextSelection } from '@tiptap/pm/state';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
+import type { Node as PMNode } from '@tiptap/pm/model';
+import type { DocJSON } from './doc.ts';
+
+const p2 = (n: number) => String(n).padStart(2, '0');
+export const dayOf = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
+const timeOf = (ms: number) => { const d = new Date(ms); return `${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+
+const Doc = Node.create({ name: 'doc', topNode: true, content: 'block+' });
+const Text = Node.create({ name: 'text', group: 'inline' });
+const Line = Node.create({
+  name: 'line',
+  content: 'text*',
+  parseHTML: () => [{ tag: 'div.line' }],
+  renderHTML: () => ['div', { class: 'line' }, 0],
+});
+
+const Block = Node.create({
+  name: 'block',
+  content: 'line block*',
+  defining: true,
+  addAttributes: () => ({
+    // Which database block this is. A new block (Enter, paste) has none until
+    // it is saved. Never read from pasted HTML, never copied by a split:
+    // otherwise two blocks on the page could claim the same id.
+    blockId: {
+      default: null,
+      keepOnSplit: false,
+      parseHTML: () => null,
+      renderHTML: (a) => (a.blockId ? { 'data-block-id': a.blockId } : {}),
+    },
+    createdAt: {
+      default: null,
+      keepOnSplit: false,
+      parseHTML: () => null,
+      renderHTML: (a) => (a.createdAt ? { 'data-time': timeOf(a.createdAt as number) } : {}),
+    },
+  }),
+  parseHTML: () => [{ tag: 'div.block' }],
+  renderHTML: ({ HTMLAttributes }) => ['div', { ...HTMLAttributes, class: 'block' }, 0],
+
+  addKeyboardShortcuts() {
+    return {
+      // The default split would move all the text into a new block whenever
+      // the caret is at the start, and hand a parent's children to the new
+      // block when it is at the end. Either way a block's id would stop
+      // following its own text, so those two cases are handled here.
+      Enter: () => {
+        const { state, view } = this.editor;
+        const { $from, empty } = state.selection;
+        if (!empty || $from.parent.type.name !== 'line') return this.editor.commands.splitListItem('block');
+        const lineNode = $from.parent;
+        const blockNode = $from.node(-1);
+        const fresh = () => state.schema.nodes.block!.create(null, state.schema.nodes.line!.create());
+        if ($from.parentOffset === 0 && lineNode.content.size > 0) {
+          // At the start: a blank block above; the text stays in its own block.
+          view.dispatch(state.tr.insert($from.before(-1), fresh()).scrollIntoView());
+          return true;
+        }
+        if ($from.parentOffset === lineNode.content.size && blockNode.childCount > 1) {
+          // At the end of a block that has children: a new first child.
+          const at = $from.after(); // just after the line, inside the block
+          const tr = state.tr.insert(at, fresh());
+          view.dispatch(tr.setSelection(TextSelection.create(tr.doc, at + 2)).scrollIntoView());
+          return true;
+        }
+        return this.editor.commands.splitListItem('block');
+      },
+      // At the start of a block: join its text onto the line just above it.
+      Backspace: () => {
+        const { $from, empty } = this.editor.state.selection;
+        if (!empty || $from.parentOffset !== 0 || $from.pos <= 2) return false;
+        return this.editor.commands.joinTextblockBackward();
+      },
+    };
+  },
+});
+
+const History = Extension.create({
+  name: 'history',
+  addProseMirrorPlugins: () => [history()],
+  addKeyboardShortcuts: () => ({
+    'Mod-z': ({ editor }) => undo(editor.state, editor.view.dispatch),
+    'Shift-Mod-z': ({ editor }) => redo(editor.state, editor.view.dispatch),
+  }),
+});
+
+// A date header above the first top-level block of each day. Headers follow
+// top-level blocks; a child stays with its parent even if written later.
+const DayHeaders = Extension.create({
+  name: 'dayHeaders',
+  addProseMirrorPlugins: () => [
+    new Plugin({
+      props: {
+        decorations(state) {
+          const decos: Decoration[] = [];
+          let day = '';
+          state.doc.forEach((node: PMNode, offset: number) => {
+            const at = node.attrs.createdAt as number | null;
+            if (at === null || dayOf(at) === day) return;
+            day = dayOf(at);
+            const label = day;
+            decos.push(Decoration.widget(offset, () => {
+              const h = document.createElement('h2');
+              h.contentEditable = 'false';
+              h.textContent = label;
+              return h;
+            }, { side: -1, key: label }));
+          });
+          return DecorationSet.create(state.doc, decos);
+        },
+      },
+    }),
+  ],
+});
+
+export function createEditor(element: HTMLElement, content: DocJSON): Editor {
+  return new Editor({
+    element,
+    content,
+    injectCSS: false, // the page's CSP allows only page.css
+    extensions: [Doc, Text, Line, Block, History, DayHeaders],
+  });
+}
