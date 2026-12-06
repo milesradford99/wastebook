@@ -47,23 +47,6 @@ function line(b: Block, depth = 0): string {
   return `${stamp(b.createdAt)}  ${ref(b.id)}  r${b.rev}  ${INDENT.repeat(depth)}${plainText(b.content)}`;
 }
 
-// Print blocks and everything under them, depth first. Children are fetched
-// one level at a time: one query per level, not one per block.
-function printTree(store: Store, top: Block[]): void {
-  const kids = new Map<string, Block[]>();
-  for (let level = top; level.length > 0; ) {
-    const found = store.children(level.map((b) => b.id));
-    for (const [id, list] of found) kids.set(id, list);
-    level = [...found.values()].flat();
-  }
-  const walk = (blocks: Block[], depth: number): void => {
-    for (const b of blocks) {
-      console.log(line(b, depth));
-      walk(kids.get(b.id) ?? [], depth + 1);
-    }
-  };
-  walk(top, 0);
-}
 
 function count(arg: string | undefined, what: string): number {
   const n = Number(arg ?? 10);
@@ -174,7 +157,7 @@ if (cmd === 'add') {
   store.close();
 } else if (cmd === 'tail') {
   const store = open();
-  printTree(store, store.tail(count(args[0], 'wb tail')));
+  for (const { block, depth } of store.outline(store.tail(count(args[0], 'wb tail')))) console.log(line(block, depth));
   store.close();
 } else if (cmd === 'search') {
   if (args.length === 0) fail('wb search: search for what?');

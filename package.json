@@ -11,7 +11,8 @@
   "scripts": {
     "test": "node --test --test-reporter=spec 'packages/*/test/**/*.test.ts'",
     "typecheck": "tsc -p .",
-    "wb": "node packages/cli/src/main.ts"
+    "wb": "node packages/cli/src/main.ts",
+    "desktop": "electron packages/desktop"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",

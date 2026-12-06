@@ -1,0 +1,13 @@
+{
+  "name": "@wastebook/desktop",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/main.ts",
+  "dependencies": {
+    "@wastebook/core": "*"
+  },
+  "devDependencies": {
+    "electron": "45.6.1"
+  }
+}

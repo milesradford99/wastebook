@@ -2,15 +2,24 @@
 
 ## Commands
 
-- `npm install` once after cloning. Dev-only dependencies: `typescript`, `@types/node`.
+- `npm install` once after cloning. Dev-only dependencies: `typescript`, `@types/node`, and `electron` (pinned, in `packages/desktop`).
 - `npm test` runs every package's tests with `node --test`.
 - `npm run -s wb -- <add|edit|move|rm|restore|trash|tail|search|log> ...`: the dev CLI (run with no arguments for usage). Data goes to `.local/dev.db` unless `WASTEBOOK_DB` is set; tests always set it to a temp file.
+- `npm run desktop` opens the Electron window on the same database as the CLI. The Electron binary (~260MB) is downloaded on first use, not at install, and checked against the checksums in the package.
 - `npm run typecheck` runs `tsc` (no output files). Node runs `.ts` directly but does not check types, so a test can pass with a type error: run both. CI runs both.
 
 ## Rules for TypeScript here
 
 - Only erasable syntax: no `enum`, no `namespace`, no constructor parameter properties.
 - Import with the `.ts` extension.
+
+## Desktop (Electron, ADR 0003)
+
+- Only the main process opens the database. The page is sandboxed, context-isolated, has no Node, and reaches the main process only through what `packages/desktop/src/preload.cjs` exposes. Keep that surface narrow and send plain values.
+- The page shows block text with `textContent`, never `innerHTML`. The CSP in `renderer/index.html` allows only the app's own scripts and styles.
+- Electron runs the main process's `.ts` directly (its Node does type stripping). The preload must stay plain CommonJS: sandboxed preloads cannot load `.ts` or ES modules.
+- No top-level `await` in an Electron entry file: Electron fires `ready` only after the entry module has loaded, so `await app.whenReady()` at the top level waits forever. Use `app.whenReady().then(...)`.
+- `packages/desktop/test/window.test.ts` opens a real, hidden window. It is skipped on Linux without a display (CI).
 
 ## Schema
 

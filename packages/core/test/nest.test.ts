@@ -188,3 +188,19 @@ test('a database made by step 7 is upgraded: everything starts at the top level'
   s.move(ids[1]!, 1, { parent: ids[0]! });
   assert.deepEqual(outline(s), ['old-a', '  old-b']);
 });
+
+test('outline lays blocks out as the page shows them: each followed by everything under it, with its depth', () => {
+  const s = new Store(':memory:');
+  const a = s.add(text('a'));
+  const a1 = s.add(text('a1'), { parent: a.id });
+  s.add(text('a1.x'), { parent: a1.id });
+  s.add(text('a2'), { parent: a.id });
+  const b = s.add(text('b'));
+  const gone = s.add(text('b1'), { parent: b.id });
+  s.delete(gone.id, 1);
+  assert.deepEqual(
+    s.outline(s.tail(10)).map((r) => `${r.depth}:${t(r.block)}`),
+    ['0:a', '1:a1', '2:a1.x', '1:a2', '0:b'],
+  );
+  assert.deepEqual(s.outline([]), []);
+});

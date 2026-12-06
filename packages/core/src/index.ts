@@ -4,5 +4,5 @@ export const CORE_VERSION: string = '0.0.0';
 
 export { uuidv7 } from './ids.ts';
 export { text, plainText, type Content, type Run } from './content.ts';
-export { Store, SCHEMA_VERSION, ConflictError, CycleError, NotFoundError, type Block, type AddOptions, type Place, type Op, type BlockPatch } from './store.ts';
+export { Store, SCHEMA_VERSION, ConflictError, CycleError, NotFoundError, type Block, type AddOptions, type Place, type OutlineRow, type Op, type BlockPatch } from './store.ts';
 export { between, appendKey, timeKey } from './order-key.ts';

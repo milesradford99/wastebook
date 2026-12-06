@@ -1,0 +1,38 @@
+// The desktop shell: the main process owns the database; the window only asks
+// for data through the one function preload.cjs exposes (ADR 0003).
+import { app, BrowserWindow, ipcMain } from 'electron';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Store } from '@wastebook/core';
+import { tailRows } from './page.ts';
+
+const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+
+export type OpenOptions = { show?: boolean };
+
+/** Open the database and one window onto it. Call after `app.whenReady()`. */
+export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promise<BrowserWindow> {
+  mkdirSync(dirname(dbPath), { recursive: true });
+  const store = new Store(dbPath);
+  app.on('will-quit', () => store.close());
+  ipcMain.handle('page:tail', () => tailRows(store, 50));
+
+  const win = new BrowserWindow({
+    width: 760,
+    height: 900,
+    show: opts.show ?? true,
+    title: 'Wastebook',
+    webPreferences: {
+      preload: here('./preload.cjs'),
+      contextIsolation: true, // the page and preload do not share globals
+      sandbox: true, // the page runs with no Node at all
+      nodeIntegration: false,
+    },
+  });
+  // The page never leaves itself: no new windows, no navigating away.
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  await win.loadFile(here('./renderer/index.html'));
+  return win;
+}

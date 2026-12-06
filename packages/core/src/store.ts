@@ -68,6 +68,9 @@ export class NotFoundError extends Error {
   }
 }
 
+/** One line of the page: a block and how deep it sits (0 = the blocks outline was given). */
+export type OutlineRow = { block: Block; depth: number };
+
 /** Where a block goes: right after a sibling (so under the same parent), or last under a parent (null = top level). */
 export type Place = { after: string } | { parent: string | null };
 
@@ -411,6 +414,29 @@ export class Store {
       if (list) list.push(b);
       else out.set(b.parentId!, [b]);
     }
+    return out;
+  }
+
+  /**
+   * These blocks in page order, each followed by everything under it (live
+   * blocks only), with its depth below them: the page as it is shown.
+   * Children are fetched one level at a time: one query per level, not per block.
+   */
+  outline(top: Block[]): OutlineRow[] {
+    const kids = new Map<string, Block[]>();
+    for (let level = top; level.length > 0; ) {
+      const found = this.children(level.map((b) => b.id));
+      for (const [id, list] of found) kids.set(id, list);
+      level = [...found.values()].flat();
+    }
+    const out: OutlineRow[] = [];
+    const walk = (blocks: Block[], depth: number): void => {
+      for (const block of blocks) {
+        out.push({ block, depth });
+        walk(kids.get(block.id) ?? [], depth + 1);
+      }
+    };
+    walk(top, 0);
     return out;
   }
 
