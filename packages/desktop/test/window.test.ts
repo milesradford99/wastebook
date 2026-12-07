@@ -693,6 +693,17 @@ test('⌘V into a folded block with lines indented under the first: it unfolds f
   assert.deepEqual(seen.db, want);
 });
 
+test('⌘V of a to-do list copied from Notion or Markdown: to-dos, after the block the caret was at the end of; saved as kinds', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('清单'), { now: at(6, 9, 0) });
+  store.add(text('晚上'), { now: at(6, 20, 0) });
+  store.close();
+  const seen = await open(db, [{ caret: 0, at: 'end' }, { clipboard: '## 周末\n- [ ] 牛奶\n- [x] 鸡蛋\n  - > 要散养的' }, { key: 'v', meta: true }, { wait: 700 }]);
+  const want = ['清单', '## 周末', '[ ] 牛奶', '[x] 鸡蛋', '  > 要散养的', '晚上'];
+  assert.deepEqual(seen.db, want, 'the kinds in their columns, the words in the text');
+  assert.deepEqual(seen.rows.map((r, i) => '  '.repeat(r.depth) + seen.types[i] + r.text), want, 'drawn as kinds');
+});
+
 test('typing # , [] or > at the start of a line makes a heading, a to-do or a quote; the box ticks it; all saved as the block\'s kind, not its text', { skip }, async () => {
   const { db, store } = scratch();
   store.add(text('本周'), { now: at(6, 8, 0) });

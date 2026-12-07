@@ -15,19 +15,21 @@ import { rowsToDoc, readRows, type EditorRow } from '../src/renderer/doc.ts';
 import { keepEdges } from '../src/renderer/load.ts';
 import { keepFolded } from '../src/renderer/fold.ts';
 import { savedFrom, planSave } from '../src/renderer/save-plan.ts';
-import { outlineOf, outlineSlice } from '../src/renderer/paste.ts';
-import type { PageChunk } from '../src/rows.ts';
+import { outlineOf, outlineSlice, pasteTr } from '../src/renderer/paste.ts';
+import type { BlockType, PageChunk } from '../src/rows.ts';
 
 type DocRow = EditorRow & { pos: number };
 const schema = getSchema(extensions);
 const stateOf = (c: PageChunk) => EditorState.create({ schema, doc: schema.nodeFromJSON(rowsToDoc(c.rows, c.context)), plugins: [keepEdges, keepFolded, history()] });
-const show = (rs: { depth: number; text: string; blockId?: string | null | undefined }[]) => rs.map((r) => `${'  '.repeat(r.depth)}${r.text}${r.blockId === null ? ' *' : ''}`); // * a new block
+// A row as text: indented by depth, its type as Markdown would write it, * if it is a new block.
+const mark = (t: BlockType | null | undefined) => !t ? '' : t.kind === 'heading' ? '#'.repeat(t.level) + ' ' : t.kind === 'todo' ? (t.done ? '[x] ' : '[ ] ') : '> ';
+const show = (rs: { depth: number; text: string; blockId?: string | null | undefined; type?: BlockType | null | undefined }[]) => rs.map((r) => `${'  '.repeat(r.depth)}${mark(r.type)}${r.text}${r.blockId === null ? ' *' : ''}`);
 const caretIn = (st: EditorState, t: string, offset: number) => {
   const r = readRows(st.doc).find((x) => x.text === t && !x.stub)!;
   return st.apply(st.tr.setSelection(TextSelection.create(st.doc, r.pos + 2 + offset)));
 };
-const pasted = (st: EditorState, t: string) => st.apply(st.tr.replaceSelection(outlineSlice(schema, t)));
-const lv = (t: string) => outlineOf(t).map((l) => `${l.level}:${l.text}`);
+const pasted = (st: EditorState, t: string) => st.apply(pasteTr(st, t)); // what ⌘V does with the clipboard's text
+const lv = (t: string) => outlineOf(t).map((l) => `${l.level}:${mark(l.type)}${l.text}`);
 
 function page(names: (string | [string, string[]])[]): Store {
   const s = new Store(':memory:');
@@ -114,6 +116,39 @@ test('⌘V into a folded block\'s line, with lines indented under the first: ref
   assert.deepEqual(show(readRows(pasted(st0, 'x\ny').doc)), ['收起x', 'y *', '乙']);
 });
 
+test('step 16c: a line starting with a block marker comes in as that kind of block, the marker out of its text', () => {
+  assert.deepEqual(lv('# 本周\n- [ ] 买牛奶\n- [x] 交房租\n  - > 引一句'), ['0:# 本周', '0:[ ] 买牛奶', '0:[x] 交房租', '1:> 引一句'], 'Markdown: a heading, then a list of to-dos');
+  assert.deepEqual(lv('## 第二章\n### 一节\n正文'), ['0:## 第二章', '0:### 一节', '0:正文']);
+  assert.deepEqual(lv('> 第一句\n> 第二句'), ['0:> 第一句', '0:> 第二句'], 'a quoted email: each line a quote');
+  assert.deepEqual(lv('- [ ]\n- [X] 大写的 X'), ['0:[ ] ', '0:[x] 大写的 X'], 'an empty to-do; X in either case');
+  assert.deepEqual(lv('【】 中文输入法的待办\n》 中文的引用'), ['0:[ ] 中文输入法的待办', '0:> 中文的引用']);
+  assert.deepEqual(lv('#\n>\n#标签不是标题\n[]没有空格'), ['0:#', '0:>', '0:#标签不是标题', '0:[]没有空格'], 'no space after it: not a marker');
+  assert.deepEqual(lv('- 一项\n  > 接着这一项写的'), ['0:一项\n> 接着这一项写的'], 'a line running on in a list item stays text');
+});
+
+test('step 16c: a first line with a marker joins the caret\'s block only at the start of its line (the block takes its kind); anywhere else it starts a block of its own', () => {
+  const st0 = stateOf(pageBefore(page(['甲', '前后']), null, 100));
+  const id = readRows(st0.doc)[1]!.blockId;
+  const start = pasted(caretIn(st0, '前后', 0), '# 标题\n- [ ] 一件事');
+  assert.deepEqual(show(readRows(start.doc)), ['甲', '# 标题', '[ ] 一件事前后 *'], 'at the start: the block becomes a heading; the rest of its line goes after the last pasted line (step 16b)');
+  assert.equal(readRows(start.doc)[1]!.blockId, id);
+  assert.deepEqual(show(readRows(pasted(caretIn(st0, '前后', 1), '# 标题\n- [ ] 一件事').doc)), ['甲', '前', '# 标题 *', '[ ] 一件事后 *'], 'mid-line: as if Enter were pressed at the caret first');
+  assert.deepEqual(show(readRows(pasted(caretIn(st0, '前后', 0), '[x] 做完了').doc)), ['甲', '[x] 做完了前后'], 'one line, at the start');
+  assert.deepEqual(show(readRows(pasted(caretIn(st0, '前后', 2), '[x] 做完了').doc)), ['甲', '前后', '[x] 做完了 *'], 'one line, at the end');
+  assert.deepEqual(show(readRows(pasted(caretIn(st0, '前后', 2), '还是字\n[ ] 一件事').doc)), ['甲', '前后还是字', '[ ] 一件事 *'], 'a first line with no marker joins as before');
+});
+
+test('step 16c: pasted to-dos and headings are saved with their kind, in the same add as their text', () => {
+  const store = page(['清单']);
+  const chunk = pageBefore(store, null, 100);
+  const after = pasted(caretIn(stateOf(chunk), '清单', 2), '- [ ] 牛奶\n- [x] 鸡蛋\n## 下周');
+  assert.deepEqual(show(readRows(after.doc)), ['清单', '[ ] 牛奶 *', '[x] 鸡蛋 *', '## 下周 *'], 'pasted at the end of 清单: the to-dos come after it, not into its text');
+  const plan = planSave(savedFrom(chunk.rows), readRows(after.doc));
+  assert.deepEqual(plan.batch.ops.map((o) => o.kind), ['add', 'add', 'add']);
+  assert.ok(applySave(store, plan.batch).ok);
+  assert.deepEqual(pageBefore(store, null, 100).rows.map((r) => `${mark(r.type)}${r.text}`), ['清单', '[ ] 牛奶', '[x] 鸡蛋', '## 下周']);
+});
+
 // ---- Random pages, random outlines pasted at random places ----
 
 function rand(seed: number) {
@@ -134,17 +169,20 @@ function randomStore(rnd: (k: number) => number) {
   return s;
 }
 // An outline as some app would copy it: its lines and levels, and the text.
-function randomOutline(rnd: (k: number) => number, n: number): { lines: { text: string; level: number }[]; text: string } {
+type Want = { text: string; level: number; type: BlockType | null };
+const KINDS: [string, BlockType | null][] = [['', null], ['', null], ['', null], ['# ', { kind: 'heading', level: 1 }], ['[ ] ', { kind: 'todo', done: false }], ['[x] ', { kind: 'todo', done: true }], ['> ', { kind: 'quote' }]];
+function randomOutline(rnd: (k: number) => number, n: number): { lines: Want[]; text: string } {
   const unit = ['\t', '  ', '    '][rnd(3)]!;
   const base = unit.repeat(rnd(2));
   const marker = ['', '- ', '* '][rnd(3)]!;
   const eol = rnd(4) ? '\n' : '\r\n';
-  const lines: { text: string; level: number }[] = [];
+  const lines: Want[] = [];
   let out = '';
   for (let i = 0; i < n; i++) {
     const level = i === 0 ? 0 : rnd(lines[i - 1]!.level + 2);
-    lines.push({ text: `新${i}`, level });
-    out += base + unit.repeat(level) + marker + `新${i}` + eol + (rnd(5) ? '' : eol);
+    const [typed, type] = KINDS[rnd(KINDS.length)]!; // step 16c: some lines start with a block marker
+    lines.push({ text: `新${i}`, level, type });
+    out += base + unit.repeat(level) + marker + typed + `新${i}` + eol + (rnd(5) ? '' : eol);
   }
   return { lines, text: out };
 }
@@ -160,16 +198,20 @@ test('random pages, random outlines: the pasted lines go right after the caret a
       const rows: DocRow[] = readRows(st0.doc);
       const i = rnd(rows.length);
       const off = rnd(rows[i]!.text.length + 1);
-      const { lines, text: t } = randomOutline(rnd, 1 + rnd(6));
+      const { lines: pastedLines, text: t } = randomOutline(rnd, 1 + rnd(6));
       const st = st0.apply(st0.tr.setSelection(TextSelection.create(st0.doc, rows[i]!.pos + 2 + off)));
 
       // What it means for the rows.
       const r = rows[i]!;
       const head = r.text.slice(0, off), tail = r.text.slice(off);
+      // A first line with a marker: at the start of the line the caret's block
+      // takes its type; elsewhere it starts a block of its own (an empty first line joins instead).
+      const first = pastedLines[0]!;
+      const lines = first.type && off > 0 ? [{ text: '', level: 0, type: null }, ...pastedLines] : pastedLines;
       const want = [
         ...rows.slice(0, i),
-        { ...r, text: head + lines[0]!.text + (lines.length === 1 ? tail : '') },
-        ...lines.slice(1).map((l, j) => ({ depth: r.depth + l.level, text: l.text + (j === lines.length - 2 ? tail : ''), blockId: null })),
+        { ...r, text: head + lines[0]!.text + (lines.length === 1 ? tail : ''), type: first.type && off === 0 ? first.type : r.type },
+        ...lines.slice(1).map((l, j) => ({ depth: r.depth + l.level, text: l.text + (j === lines.length - 2 ? tail : ''), blockId: null, type: l.type })),
         ...rows.slice(i + 1),
       ];
       const after = pasted(st, t);

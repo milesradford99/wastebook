@@ -28,6 +28,17 @@ export function typeFromMarker(marker: string): BlockType | null {
   return { kind: 'todo', done: /[xX]/.test(head) };
 }
 
+/**
+ * A marker at the start of `text` (the same ones typing takes, with the space
+ * after it), as pasting reads each line (paste.ts): the type it asks for and
+ * the marker as written, or null.
+ */
+export function markerAt(text: string): { type: BlockType; marker: string } | null {
+  const m = /^(#{1,3}|\[[ xX]?\]|【[ xX]?】|>|》)[ 　]/.exec(text);
+  const type = m ? typeFromMarker(m[0]) : null;
+  return type ? { type, marker: m![0] } : null;
+}
+
 /** The type of the block at `pos` (null: plain text, or not a block). */
 export const typeAt = (doc: PMNode, pos: number): BlockType | null =>
   (doc.nodeAt(pos)?.attrs.blockType as BlockType | null | undefined) ?? null;
