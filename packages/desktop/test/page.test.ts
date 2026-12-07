@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Store, text } from '@wastebook/core';
-import { pageBefore, parseAnchor } from '../src/page.ts';
+import { pageAfter, pageBefore, parseAnchor } from '../src/page.ts';
 
 test('the page is sent a chunk at a time, as plain rows: the rows just above a block, the blocks they sit in, and whether that is the top', () => {
   const s = new Store(':memory:');
@@ -26,4 +26,18 @@ test('the main process takes only an id or null as where to read up from', () =>
   assert.equal(parseAnchor(null), null);
   assert.equal(parseAnchor('01a24bc8-a3e2-7006-a7d4-0f8d4a6c765b'), '01a24bc8-a3e2-7006-a7d4-0f8d4a6c765b');
   for (const bad of [undefined, 5, {}, '', 'x'.repeat(200)]) assert.throws(() => parseAnchor(bad));
+});
+
+test('the rows just below a block are sent the same way: plain rows, the block the first one sits in, and whether that is the bottom', () => {
+  const s = new Store(':memory:');
+  const p = s.add(text('父'), { now: 1_800_000_000_000 });
+  const kids = [0, 1, 2].map((i) => s.add(text(`子${i}`), { parent: p.id, now: 1_800_000_000_001 + i }));
+  s.add(text('后面'), { now: 1_800_000_000_010 });
+  const below = pageAfter(s, kids[0]!.id, 2);
+  assert.deepEqual(below.rows.map((r) => [r.depth, r.text]), [[1, '子1'], [1, '子2']]);
+  assert.deepEqual(Object.keys(below.rows[0]!).sort(), ['createdAt', 'depth', 'id', 'rev', 'text']);
+  assert.deepEqual([below.parent, below.atBottom], [p.id, false]);
+  const rest = pageAfter(s, kids[2]!.id, 10);
+  assert.deepEqual([rest.parent, rest.rows.map((r) => r.text), rest.atBottom], [null, ['后面'], true]);
+  assert.deepEqual(pageAfter(s, null, 1).rows.map((r) => r.text), ['父'], 'null: from the top of the page');
 });

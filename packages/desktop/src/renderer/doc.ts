@@ -8,7 +8,7 @@ import type { PageRow } from '../rows.ts';
 export type DocJSON = { type: string; attrs?: Record<string, unknown>; content?: DocJSON[]; text?: string };
 
 const line = (text: string): DocJSON => ({ type: 'line', content: text ? [{ type: 'text', text }] : [] });
-const block = (blockId: string | null, createdAt: number | null, text: string): DocJSON =>
+export const block = (blockId: string | null, createdAt: number | null, text: string): DocJSON =>
   ({ type: 'block', attrs: { blockId, createdAt }, content: [line(text)] });
 
 // A block whose line is further up, not loaded: it holds only the blocks under
@@ -85,6 +85,19 @@ export function readRows(doc: PMNode): (EditorRow & { pos: number })[] {
 export function stubChain(doc: PMNode): string[] {
   const out: string[] = [];
   for (let n: PMNode | null = doc.firstChild; n?.type.name === 'stub'; n = n.firstChild) out.push(n.attrs.blockId as string);
+  return out;
+}
+
+/**
+ * The ids along the bottom edge of the document, outermost first: the last
+ * row on the page and the blocks it sits in (stubs too). While the rows below
+ * are not loaded, these must stay as they are (load.ts, keepEdges).
+ */
+export function tailChain(doc: PMNode): string[] {
+  const out: string[] = [];
+  for (let n: PMNode | null = doc.lastChild; n && (n.type.name === 'block' || n.type.name === 'stub'); n = n.lastChild) {
+    out.push(n.attrs.blockId as string);
+  }
   return out;
 }
 

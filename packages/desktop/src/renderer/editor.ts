@@ -6,7 +6,8 @@ import { Plugin, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import type { DocJSON } from './doc.ts';
-import { keepStubs } from './load.ts';
+import { keepEdges } from './load.ts';
+import { selectMore } from './select.ts';
 
 const p2 = (n: number) => String(n).padStart(2, '0');
 export const dayOf = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
@@ -74,6 +75,8 @@ const Block = Node.create({
         }
         return this.editor.commands.splitListItem('block');
       },
+      // A bit more each time: the line, its block, the block around it (select.ts).
+      'Mod-a': () => selectMore(this.editor.state, this.editor.view.dispatch),
       // At the start of a block: join its text onto the line just above it.
       Backspace: () => {
         const { $from, empty } = this.editor.state.selection;
@@ -87,7 +90,7 @@ const Block = Node.create({
 // A block whose own line is further up the page, not loaded yet: it holds
 // only the loaded blocks under it, so they keep their depth. Only ever first
 // in the document or first in another stub (load.ts), never made by pasting.
-// No line, so the caret never goes into one; keepStubs stops edits removing it.
+// No line, so the caret never goes into one; keepEdges stops edits removing it.
 const Stub = Node.create({
   name: 'stub',
   content: 'block+ | (stub block*)',
@@ -99,7 +102,7 @@ const Stub = Node.create({
   }),
   parseHTML: () => [],
   renderHTML: ({ HTMLAttributes }) => ['div', { ...HTMLAttributes, class: 'block stub' }, 0],
-  addProseMirrorPlugins: () => [keepStubs],
+  addProseMirrorPlugins: () => [keepEdges],
 });
 
 const History = Extension.create({

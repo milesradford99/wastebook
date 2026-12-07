@@ -1,33 +1,80 @@
-// Loading the rows above what the page holds, as you scroll up. The page
-// holds a stretch at the bottom of the stream. The blocks its first row sits
-// in are stubs: blocks whose own line is further up, not loaded. A chunk is
-// the rows just above, read from the database; putting it in place opens the
-// stubs it reaches (their line and earlier children arrive) and may leave new
-// stubs above it.
+// The window onto the page (ADR 0002): it holds a stretch of the stream around
+// what you are looking at, and slides as you scroll. Above, the blocks the
+// first row sits in are stubs: blocks whose own line is further up, not
+// loaded. Below, rows after the last one may not be loaded either. Scrolling
+// near an edge reads the next chunk from the database and puts it in place
+// (opening stubs above, filling in below); scrolling far from an edge takes
+// the rows out again, so the editor only ever holds a few screens.
 import type { Editor } from '@tiptap/core';
 import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
-import { Plugin, type Transaction } from '@tiptap/pm/state';
+import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
 import { ReplaceAroundStep } from '@tiptap/pm/transform';
-import type { PageChunk } from '../rows.ts';
-import { readRows, rowsToDoc, stubChain, type EditorRow } from './doc.ts';
+import type { PageBelow, PageChunk } from '../rows.ts';
+import { block, readRows, rowsToDoc, stubChain, tailChain, type DocJSON, type EditorRow } from './doc.ts';
 import type { Saved } from './save-plan.ts';
 
 /** Transaction meta: this change is a chunk being loaded, not an edit. */
 export const LOADING = 'wastebook-load';
 
+/** Transaction meta on a loading transaction: whether rows below the page are now not loaded. */
+export const BOTTOM_OPEN = 'wastebook-bottom-open';
+const edgesKey = new PluginKey<{ bottomOpen: boolean }>('edges');
+
 /**
- * No edit may remove a stub. Deleting it would delete, in the database, the
- * rows under it that the page has not loaded and you have not seen. Only
- * loading opens a stub. Stubs have no line, so the caret never gets inside
- * one; what is left is a selection that covers one, like select all + delete.
+ * No edit may remove what the page needs to know where it sits in the stream.
+ * Above: the stubs. Deleting one would delete, in the database, the rows under
+ * it that the page has not loaded and you have not seen. Below, while rows
+ * there are not loaded: the last row and the blocks it sits in, which may
+ * hold unloaded rows too; and nothing may go after the last row, or it would
+ * look as if it came right after it while in the database it would go after
+ * the unloaded rows; nor a second copy of any of them. Only loading and
+ * unloading change these. Stubs have no
+ * line, and the bottom edge is screens away, so what is left is a selection
+ * that covers them, like select all + delete.
  */
-export const keepStubs = new Plugin({
+export const keepEdges = new Plugin<{ bottomOpen: boolean }>({
+  key: edgesKey,
+  state: {
+    init: () => ({ bottomOpen: false }), // the page opens at the bottom
+    apply: (tr, v) => { const open = tr.getMeta(BOTTOM_OPEN) as boolean | undefined; return open === undefined ? v : { bottomOpen: open }; },
+  },
   filterTransaction: (tr, state) => {
     if (!tr.docChanged || tr.getMeta(LOADING) === true) return true;
-    const before = stubChain(state.doc);
-    return before.length === 0 || stubChain(tr.doc).join() === before.join();
+    const stubs = stubChain(state.doc);
+    if (stubs.length && stubChain(tr.doc).join() !== stubs.join()) return false;
+    if (edgesKey.getState(state)!.bottomOpen) {
+      const tail = tailChain(tr.doc);
+      if (tail.join() !== tailChain(state.doc).join()) return false;
+      // The same blocks, and only once each: a second copy of one (undo can
+      // bring a block back with its id) would be saved as a new block placed
+      // after the unloaded rows, while the page shows it before them.
+      const count = new Map(tail.map((id) => [id, 0]));
+      tr.doc.descendants((n) => {
+        const id = n.attrs.blockId as string | null;
+        if (id !== null && count.has(id)) count.set(id, count.get(id)! + 1);
+        return n.type.name !== 'line';
+      });
+      if ([...count.values()].some((c) => c !== 1)) return false;
+    }
+    return true;
   },
 });
+
+const asLoading = (tr: Transaction): void => {
+  tr.setMeta(LOADING, true);
+  tr.setMeta('addToHistory', false); // undo is for your edits; loading and unloading are not
+};
+
+/** Where block `id` is in the document (a block or a stub), or -1. */
+function find(doc: PMNode, id: string): number {
+  let at = -1;
+  doc.descendants((n, pos) => {
+    if (at >= 0 || n.type.name === 'line') return false;
+    if (n.attrs.blockId === id) at = pos;
+    return at < 0;
+  });
+  return at;
+}
 
 /**
  * Where to read up from: the first row on the page that is saved and is not a
@@ -38,6 +85,12 @@ export const keepStubs = new Plugin({
 export function anchorOf(rows: EditorRow[], saved: Saved): string | null {
   for (const r of rows) if (!r.stub && r.blockId !== null && saved.blocks.get(r.blockId)?.deleted === false) return r.blockId;
   return null;
+}
+
+/** Where to read down from: the last row on the page. While rows below are not loaded, keepEdges keeps it a saved block. */
+export function lastAnchor(rows: EditorRow[]): string | null {
+  const last = rows.at(-1);
+  return last && !last.stub ? last.blockId : null;
 }
 
 /**
@@ -93,63 +146,260 @@ export function insertChunk(tr: Transaction, chunk: PageChunk): boolean {
   }
   const top = front(add, spine.length === 0);
   if (top.length) tr.insert(0, Fragment.fromArray(top));
-  tr.setMeta(LOADING, true);
-  tr.setMeta('addToHistory', false); // undo is for your edits; loading is not one
+  asLoading(tr);
   return true;
 }
 
-type Autosave = { flush(): void; took(chunk: PageChunk): void; saved(): Saved };
+/**
+ * Put `chunk` (the rows just below what the page holds) in place, in `tr`.
+ * Its first row goes under one of the blocks along the bottom edge (or at the
+ * top level); each row after that under the row it follows, or back out at
+ * the block it belongs to. Everything goes in after what the page holds, so
+ * nothing on the page moves. Returns false, changing nothing, if the chunk
+ * does not fit: its first row does not belong under the bottom edge, or a
+ * block in it is already on the page.
+ */
+export function insertBelow(tr: Transaction, chunk: PageBelow): boolean {
+  const schema = tr.doc.type.schema;
+  const edge = tailChain(tr.doc); // edge[k]: the block at depth k along the bottom
+  if (chunk.rows.length) {
+    const d = chunk.rows[0]!.depth;
+    if (d > edge.length || (d === 0 ? null : edge[d - 1]) !== chunk.parent) return false;
+    const onPage = new Set<string>();
+    tr.doc.descendants((n) => { if (n.attrs.blockId) onPage.add(n.attrs.blockId as string); return n.type.name !== 'line'; });
+    if (chunk.rows.some((r) => onPage.has(r.id))) return false;
+  }
+  // Each row goes either at the end of a block along the edge (a number: its
+  // depth, -1 for the top level) or inside a row of this chunk.
+  const atEdge = new Map<number, DocJSON[]>();
+  const open: (number | DocJSON)[] = edge.map((_, k) => k);
+  for (const r of chunk.rows) {
+    const parent = r.depth === 0 ? -1 : open[r.depth - 1];
+    if (parent === undefined) return false;
+    const node = block(r.id, r.createdAt, r.text);
+    if (typeof parent === 'number') { const l = atEdge.get(parent) ?? []; l.push(node); atEdge.set(parent, l); }
+    else parent.content!.push(node);
+    open[r.depth] = node;
+    open.length = r.depth + 1;
+  }
+  // Where each block along the edge ends is looked up again after every insert, so any order works.
+  for (let k = edge.length - 1; k >= -1; k--) {
+    const nodes = atEdge.get(k);
+    if (!nodes) continue;
+    let end = tr.doc.content.size;
+    if (k >= 0) { const at = find(tr.doc, edge[k]!); end = at + tr.doc.nodeAt(at)!.nodeSize - 1; }
+    tr.insert(end, Fragment.fromArray(nodes.map((n) => schema.nodeFromJSON(n))));
+  }
+  asLoading(tr);
+  tr.setMeta(BOTTOM_OPEN, !chunk.atBottom);
+  return true;
+}
 
 /**
- * Load the rows above whenever the top of what is loaded is less than a
- * screen away, until the top of the page. The line at the top of the window
- * stays where it is on the screen. Resolves once the first round of loading
- * (if the page is shorter than the window) is done.
+ * Take the rows above block `id` off the page, in `tr`. The blocks it sits in
+ * stay, as stubs: their line and the rows under them before it go, and each
+ * remembers its line, for the path at the top. What stays is not touched, so
+ * the caret, undo history and marks map through. Returns false if `id` is not
+ * a block on the page or nothing is above it.
  */
-export function startLoading(
+export function unloadAbove(tr: Transaction, id: string): boolean {
+  const at0 = find(tr.doc, id);
+  if (at0 < 0 || tr.doc.nodeAt(at0)!.type.name !== 'block') return false;
+  const stub = tr.doc.type.schema.nodes.stub!;
+  const depth = tr.doc.resolve(at0).depth;
+  // Outermost first: each holder keeps only the path down to `id` and what comes after it.
+  for (let k = 0; k <= depth; k++) {
+    const at = find(tr.doc, id);
+    const $at = tr.doc.resolve(at);
+    const pathStart = k === depth ? at : $at.before(k + 1);
+    if (k === 0) { if (pathStart > 0) tr.delete(0, pathStart); continue; }
+    const start = $at.before(k);
+    const holder = $at.node(k);
+    if (holder.type.name === 'stub') { if (pathStart > start + 1) tr.delete(start + 1, pathStart); continue; }
+    const end = start + holder.nodeSize;
+    const s = stub.create({ blockId: holder.attrs.blockId, createdAt: holder.attrs.createdAt, text: holder.firstChild!.textContent });
+    tr.step(new ReplaceAroundStep(start, end, pathStart, end - 1, new Slice(Fragment.from(s), 0, 0), 1, false));
+  }
+  if (!tr.docChanged) return false;
+  asLoading(tr);
+  return true;
+}
+
+/**
+ * Take the rows below block `id` off the page, in `tr`: the rows under it,
+ * and every row after it. Returns false if `id` is not a block on the page or
+ * nothing is below it.
+ */
+export function unloadBelow(tr: Transaction, id: string): boolean {
+  const at = find(tr.doc, id);
+  if (at < 0 || tr.doc.nodeAt(at)!.type.name !== 'block') return false;
+  const node = tr.doc.nodeAt(at)!;
+  const $at = tr.doc.resolve(at);
+  const cuts: [number, number][] = []; // in document order
+  let after = at + 1 + node.firstChild!.nodeSize; // the end of its line
+  let end = at + node.nodeSize - 1;
+  if (end > after) cuts.push([after, end]);
+  after = at + node.nodeSize;
+  for (let k = $at.depth; k >= 1; k--) {
+    end = $at.before(k) + $at.node(k).nodeSize - 1;
+    if (end > after) cuts.push([after, end]);
+    after = end + 1;
+  }
+  if (tr.doc.content.size > after) cuts.push([after, tr.doc.content.size]);
+  if (cuts.length === 0) return false;
+  for (const [from, to] of cuts.reverse()) tr.delete(from, to); // last first: earlier positions stay put
+  asLoading(tr);
+  tr.setMeta(BOTTOM_OPEN, true);
+  return true;
+}
+
+type Autosave = {
+  flush(): void;
+  took(chunk: PageChunk): void;
+  tookBelow(chunk: PageBelow, edge: string[]): void;
+  forget(ids: Set<string>): void;
+  clean(): boolean;
+  saved(): Saved;
+};
+
+/** Screens kept above and below what you are looking at, once the window trims itself. */
+export const KEEP_SCREENS = 2;
+/** Load the next chunk when an edge of what is loaded is less than this many screens away. */
+export const LOAD_SCREENS = 1;
+/** Trim a side once it holds more than this many screens. */
+export const TRIM_SCREENS = 4;
+
+/**
+ * Keep the window centred on what you are looking at: load near an edge
+ * (until the top or the bottom of the page), trim a side that has grown far
+ * from it. The line at the top of the window stays where it is on the screen
+ * through all of it. Resolves once the first round (if the page is shorter
+ * than the window) is done.
+ */
+export function startWindow(
   editor: Editor,
-  api: { before(id: string | null): Promise<PageChunk> },
+  api: { before(id: string | null): Promise<PageChunk>; after(id: string | null): Promise<PageBelow> },
   autosave: Autosave,
-  atTop: boolean,
+  atTop0: boolean,
   notice: HTMLElement,
 ): Promise<void> {
   const { view } = editor;
+  const edges = { atTop: atTop0, atBottom: true };
   let busy = false;
+  const mark = () => {
+    if (edges.atTop) document.body.dataset.top = '1'; else delete document.body.dataset.top;
+    if (edges.atBottom) document.body.dataset.bottom = '1'; else delete document.body.dataset.bottom;
+  };
   const composed = () => new Promise<void>((done) => view.dom.addEventListener('compositionend', () => done(), { once: true }));
+  const lines = () => [...view.dom.querySelectorAll<HTMLElement>('.block:not(.stub) > .line')];
+  const idOf = (line: HTMLElement) => (line.parentElement as HTMLElement).dataset.blockId ?? null;
 
-  const load = async (): Promise<void> => {
-    while (!atTop && window.scrollY < window.innerHeight) {
-      busy = true;
-      document.body.dataset.loading = '1';
-      try {
-        if (view.composing) await composed(); // putting rows in mid-composition would break the word being typed
-        autosave.flush(); // the database must hold the page as it is: the chunk is read relative to it
-        const chunk = await api.before(anchorOf(readRows(view.state.doc), autosave.saved()));
-        if (view.composing) await composed();
-        // Keep the first line on the page where it is on the screen: measure it, put the chunk in, scroll by what it moved.
-        const first = readRows(view.state.doc).find((r) => !r.stub);
-        const line = () => (first ? (view.nodeDOM(first.pos) as HTMLElement | null) : null);
-        const before = line()?.getBoundingClientRect().top;
-        const tr = view.state.tr;
-        if (!insertChunk(tr, chunk)) {
-          notice.textContent = '往上的内容和库里对不上了（可能在别处改过），没有接着加载。关掉窗口重新打开就好。';
-          atTop = true;
-          break;
-        }
-        view.dispatch(tr);
-        autosave.took(chunk);
-        atTop = chunk.atTop;
-        const moved = first ? (view.nodeDOM(tr.mapping.map(first.pos)) as HTMLElement | null) : null;
-        if (before !== undefined && moved) window.scrollBy(0, moved.getBoundingClientRect().top - before);
-      } catch (e) {
-        notice.textContent = `往上加载出错：${(e as Error).message}`;
-        atTop = true;
-      } finally {
-        busy = false;
-        delete document.body.dataset.loading;
+  // Change the document without moving what is on the screen: measure the
+  // first line in view, change, scroll by what it moved.
+  const steady = (change: (tr: Transaction) => boolean): Transaction | null => {
+    const first = lines().find((l) => l.getBoundingClientRect().bottom > 0);
+    const id = first ? idOf(first) : null;
+    const before = first?.getBoundingClientRect().top;
+    const tr = view.state.tr;
+    if (!change(tr)) return null;
+    const head = tr.mapping.mapResult(view.state.selection.head);
+    view.dispatch(tr);
+    // The caret went with rows that left the page: let go of it, so typing
+    // does not land somewhere else. Both the focus and the selection in the
+    // page: an input method can type into a selection without focus.
+    if (head.deleted) { view.dom.blur(); getSelection()?.removeAllRanges(); }
+    const moved = id ? view.dom.querySelector<HTMLElement>(`[data-block-id="${id}"] > .line`) : null;
+    if (before !== undefined && moved) window.scrollBy(0, moved.getBoundingClientRect().top - before);
+    return tr;
+  };
+  const waitComposing = async () => { if (view.composing) await composed(); }; // changing the document mid-composition breaks the word being typed
+
+  const loadAbove = async (): Promise<boolean> => {
+    await waitComposing();
+    autosave.flush(); // the database must hold the page as it is: the chunk is read relative to it
+    const chunk = await api.before(anchorOf(readRows(view.state.doc), autosave.saved()));
+    await waitComposing();
+    if (!steady((tr) => insertChunk(tr, chunk))) return misfit();
+    autosave.took(chunk);
+    edges.atTop = chunk.atTop;
+    return true;
+  };
+  const loadBelow = async (): Promise<boolean> => {
+    await waitComposing();
+    autosave.flush();
+    const from = lastAnchor(readRows(view.state.doc));
+    if (from === null) return misfit();
+    const chunk = await api.after(from);
+    await waitComposing();
+    const edge = tailChain(view.state.doc);
+    if (!steady((tr) => insertBelow(tr, chunk))) return misfit();
+    autosave.tookBelow(chunk, edge);
+    edges.atBottom = chunk.atBottom;
+    return true;
+  };
+  const misfit = (): false => {
+    notice.textContent = '前后的内容和库里对不上了（可能在别处改过），没有接着加载。关掉窗口重新打开就好。';
+    edges.atTop = edges.atBottom = true; // stop loading
+    return false;
+  };
+  // Trim: only when everything is saved. A row that leaves the page with an
+  // unsaved change would lose it, and the page could no longer tell that row
+  // from one you deleted.
+  const trim = (side: 'above' | 'below', id: string): boolean => {
+    if (view.composing) return false;
+    autosave.flush();
+    if (!autosave.clean()) return false;
+    const before = new Set(readRows(view.state.doc).map((r) => r.blockId));
+    const tr = steady((t) => (side === 'above' ? unloadAbove(t, id) : unloadBelow(t, id)));
+    if (!tr) return false;
+    const after = new Set(readRows(view.state.doc).map((r) => r.blockId));
+    autosave.forget(new Set([...before].filter((b): b is string => b !== null && !after.has(b))));
+    if (side === 'above') edges.atTop = false; else edges.atBottom = false;
+    return true;
+  };
+  // The first saved row whose line is still within `keep` pixels above the
+  // screen, and the last one within `keep` pixels below it.
+  const keepFrom = (keep: number): string | null => {
+    const all = lines();
+    const k = all.findIndex((l) => l.getBoundingClientRect().bottom > -keep);
+    for (let i = Math.max(k, 0); i < all.length; i++) if (idOf(all[i]!)) return i === 0 ? null : idOf(all[i]!);
+    return null;
+  };
+  const keepTo = (keep: number): string | null => {
+    const all = lines();
+    const limit = window.innerHeight + keep;
+    let k = all.length - 1;
+    while (k > 0 && all[k]!.getBoundingClientRect().top > limit) k--;
+    for (let i = k; i >= 0; i--) if (idOf(all[i]!)) return i === all.length - 1 ? null : idOf(all[i]!);
+    return null;
+  };
+
+  const slide = async (): Promise<void> => {
+    busy = true;
+    document.body.dataset.loading = '1';
+    try {
+      for (let round = 0; round < 50; round++) {
+        const h = window.innerHeight;
+        const all = lines();
+        const above = window.scrollY;
+        const below = all.length ? all[all.length - 1]!.getBoundingClientRect().bottom - h : 0;
+        let did = false;
+        if (!edges.atTop && above < LOAD_SCREENS * h) did = await loadAbove();
+        else if (!edges.atBottom && below < LOAD_SCREENS * h) did = await loadBelow();
+        else if (above > TRIM_SCREENS * h) { const id = keepFrom(KEEP_SCREENS * h); did = id !== null && trim('above', id); }
+        else if (below > TRIM_SCREENS * h) { const id = keepTo(KEEP_SCREENS * h); did = id !== null && trim('below', id); }
+        if (!did) break;
       }
+    } catch (e) {
+      notice.textContent = `加载出错：${(e as Error).message}`;
+      edges.atTop = edges.atBottom = true;
+    } finally {
+      mark();
+      busy = false;
+      delete document.body.dataset.loading;
     }
   };
-  window.addEventListener('scroll', () => { if (!busy) void load(); }, { passive: true });
-  return load();
+  mark();
+  window.addEventListener('scroll', () => { if (!busy) void slide(); }, { passive: true });
+  return slide();
 }

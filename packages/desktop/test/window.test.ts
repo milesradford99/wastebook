@@ -17,7 +17,9 @@ type Crumb = { depth: number; time: string; text: string };
 type Seen = { days: string[]; rows: Row[]; stubs: string[]; path: Crumb[]; pathBottom: number; topRow: string | null; images: number; scrollY: number; atBottom: boolean; notice: string;
   focusedAtOpen: boolean; page: { require: string; process: string; api: string[] };
   scrolls: { id: string; before: number; after: number }[];
-  sweep: { stops: number; misses: unknown[] }; // per sweep action: stops where the path left out a block the row below it sits in // per scrollTo action: a line's place on screen, before and after loading
+  sweep: { stops: number; misses: unknown[] };
+  maxBlocks: number; edges: { edge: string; rounds: number; first: string; last: string }[];
+  focused: boolean; selection: { block?: string; text?: string }; // per sweep action: stops where the path left out a block the row below it sits in // per scrollTo action: a line's place on screen, before and after loading
   db: string[] }; // the database, read by a second connection just before the window closes
 
 let built = false;
@@ -68,7 +70,7 @@ test('the window shows the bottom of the page in an editor, nested, and the page
   assert.equal(seen.atBottom, true, 'opens at the bottom, where you left off');
   assert.equal(seen.focusedAtOpen, true, 'ready to type at once');
   assert.equal(seen.notice, '', 'nothing to warn about');
-  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'save'] });
+  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save'] });
 });
 
 test('typing goes into the line; Enter at the end starts a new block below', { skip }, async () => {
@@ -199,8 +201,9 @@ test('scrolling up loads the rows above, and the line you were looking at stays 
   const [held] = near.scrolls;
   assert.ok(Math.abs(held!.after - held!.before) < 2, `partway down, too (${held!.before} → ${held!.after})`);
 
-  const all = await open(db, [{ scrollTo: 0 }, { scrollTo: 0 }, { scrollTo: 0 }]);
-  assert.deepEqual(view(all.rows), all.db, 'all of it, once at the top');
+  const all = await open(db, [{ edge: 'top' }]);
+  assert.deepEqual(view(all.rows), all.db.slice(0, all.rows.length), 'at the top: the top of the page, in order (the bottom has left the window, step 14)');
+  assert.equal(all.rows[0]!.text, '第 0 句');
 });
 
 test('a block with many lines under it: the window opens inside it, and scrolling up fills it in', { skip }, async () => {
@@ -219,9 +222,10 @@ test('a block with many lines under it: the window opens inside it, and scrollin
   assert.equal(opened.db.length, 3 + 1 + 250 + 1, 'select all and delete did nothing: it would have deleted rows that are not on the page');
   assert.equal(opened.rows.length, 100);
 
-  const all = await open(db, [{ scrollTo: 0 }, { scrollTo: 0 }, { scrollTo: 0 }]);
+  const all = await open(db, [{ edge: 'top' }]);
   assert.deepEqual(all.stubs, []);
-  assert.deepEqual(view(all.rows), all.db);
+  assert.deepEqual(view(all.rows), all.db.slice(0, all.rows.length));
+  assert.ok(all.rows.some((r) => r.text === '一个很长的块'));
 });
 
 test('what you type into rows loaded by scrolling up is saved like anything else', { skip }, async () => {
@@ -287,4 +291,80 @@ test('opened inside a block whose line is not loaded yet: the path shows that li
   const all = await open(db, [{ scrollTo: 0 }, { scrollTo: 0 }, { scrollTo: 0 }]);
   assert.deepEqual(all.stubs, []);
   assert.deepEqual(all.path, [], 'scrolled to the top: its line is in view itself');
+});
+
+test('scrolling up through thousands of rows and back down: the editor never holds more than a few screens, and every row is there as you pass', { skip }, async () => {
+  const { db, store } = scratch();
+  for (let i = 0; i < 3000; i++) {
+    const b = store.add(text(`第 ${i} 句`), { now: at(1, 0, 0) + i * 60_000 });
+    if (i % 100 === 50) for (let k = 0; k < 5; k++) store.add(text(`第 ${i} 句下面 ${k}`), { parent: b.id, now: at(1, 0, 0) + i * 60_000 + k });
+  }
+  store.close();
+  const seen = await open(db, [{ edge: 'top' }, { edge: 'bottom' }]);
+  const [up, down] = seen.edges;
+  assert.deepEqual([up!.first, down!.last], ['第 0 句', '第 2999 句'], 'reached the top, then the bottom again');
+  assert.ok(seen.maxBlocks <= 600, `at most a few screens at a time (most held: ${seen.maxBlocks} blocks, of 3150)`);
+  const jumps = seen.scrolls.filter((s) => Math.abs(s.after - s.before) >= 2);
+  assert.deepEqual(jumps, [], 'the line in view never moved on the screen, loading or unloading');
+  assert.deepEqual(seen.db.length, 3150, 'nothing was deleted or added on the way');
+  assert.equal(seen.notice, '');
+});
+
+test('what you typed at the bottom is saved before it leaves the window; the caret lets go of it, and it is there when you come back', { skip }, async () => {
+  const { db, store } = scratch();
+  for (let i = 0; i < 1000; i++) store.add(text(`第 ${i} 句`), { now: at(1, 0, 0) + i * 60_000 });
+  store.close();
+  const away = await open(db, [{ caret: 99, at: 'end' }, { type: '，刚写的' }, { edge: 'top' }, { type: '不该出现的字' }]);
+  assert.equal(away.focused, false, 'the line with the caret left the window: typing goes nowhere until you click');
+  assert.ok(away.db.includes('第 999 句，刚写的'), 'saved before it left');
+  assert.equal(away.db.some((l) => l.includes('不该出现的字')), false);
+  const back = await open(db, [{ edge: 'top' }, { edge: 'bottom' }]);
+  assert.equal(back.rows.at(-1)!.text, '第 999 句，刚写的');
+});
+
+test('⌘A selects a bit more each time: the line, then its block with everything under it, then the block around it; delete takes only that', { skip }, async () => {
+  const fresh = () => {
+    const { db, store } = scratch();
+    store.add(text('前面'), { now: at(6, 8, 0) });
+    const a = store.add(text('项目'), { now: at(6, 9, 0) });
+    const a1 = store.add(text('第二层'), { parent: a.id, now: at(6, 9, 1) });
+    store.add(text('最里面的一行'), { parent: a1.id, now: at(6, 9, 2) });
+    store.add(text('第二层的弟弟'), { parent: a.id, now: at(6, 9, 3) });
+    store.add(text('后面'), { now: at(6, 10, 0) });
+    store.close();
+    return db;
+  };
+  const press = { key: 'a' as const, meta: true };
+  const caret = { caret: 3, at: 2 };
+  assert.deepEqual((await open(fresh(), [caret, press])).selection, { text: '最里面的一行' });
+  assert.deepEqual((await open(fresh(), [caret, press, press])).selection, { block: '最里面的一行' });
+  assert.deepEqual((await open(fresh(), [caret, press, press, press])).selection, { block: '第二层' });
+  const gone = await open(fresh(), [caret, press, press, press, { key: 'Backspace' }, { wait: 900 }]);
+  assert.deepEqual(gone.db, ['前面', '项目', '  第二层的弟弟', '后面']);
+});
+
+test('a block not saved (changed elsewhere, marked 未存) never leaves the window: your change in it would be lost', { skip }, async () => {
+  const { db, store } = scratch();
+  for (let i = 0; i < 1000; i++) store.add(text(`第 ${i} 句`), { now: at(1, 0, 0) + i * 60_000 });
+  store.close();
+  const seen = await open(db, [
+    { external: { block: 999, text: '命令行里改的' } },
+    { caret: 99, at: 'end' }, { type: '，窗口里写的' }, { wait: 900 }, // refused: marked 未存
+    { edge: 'top' },
+  ]);
+  const last = seen.rows.at(-1)!;
+  assert.deepEqual([last.text, last.unsaved], ['第 999 句，窗口里写的', true], 'still in the window, still marked');
+  assert.equal(seen.rows[0]!.text, '第 0 句', 'scrolling up still loads; it just does not unload');
+});
+
+test('scrolling down from the top a screen at a time: rows above leave the window, and the line in view stays where it is', { skip }, async () => {
+  const { db, store } = scratch();
+  for (let i = 0; i < 1500; i++) store.add(text(`第 ${i} 句`), { now: at(1, 0, 0) + i * 60_000 });
+  store.close();
+  const seen = await open(db, [{ edge: 'top' }, { stepDown: 700, times: 40 }]);
+  const down = seen.scrolls.slice(-40);
+  const jumps = down.filter((s) => !(Math.abs(s.after - s.before) < 2));
+  assert.deepEqual(jumps, [], 'never moved, though rows above left the window on the way');
+  assert.ok(seen.stubs.length === 0 && seen.rows[0]!.text !== '第 0 句', `the top left the window (first row now: ${seen.rows[0]!.text})`);
+  assert.ok(seen.maxBlocks <= 600, `most held: ${seen.maxBlocks}`);
 });

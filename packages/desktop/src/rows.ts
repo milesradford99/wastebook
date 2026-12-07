@@ -17,6 +17,13 @@ export type PageRow = {
  */
 export type PageChunk = { context: PageRow[]; rows: PageRow[]; atTop: boolean };
 
+/**
+ * A stretch of the page below what the window holds: `rows` in page order;
+ * `parent`, the block the first row sits in (null: top level), which the
+ * window already holds; `atBottom`, nothing is below the last row.
+ */
+export type PageBelow = { parent: string | null; rows: PageRow[]; atBottom: boolean };
+
 /** A block id, or `new:<n>` for a block the same batch adds (n = its row on the page). */
 export type Ref = string;
 export type WirePlace = { after: Ref } | { before: Ref } | { parent: Ref | null };

@@ -5,6 +5,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('wastebook', {
   /** The rows just above block `id` (null: the bottom of the page): { context, rows, atTop }, rows as { id, depth, text, createdAt, rev }. */
   before: (id) => ipcRenderer.invoke('page:before', id),
+  /** The rows just below block `id`: { parent, rows, atBottom }. */
+  after: (id) => ipcRenderer.invoke('page:after', id),
   /** Write the page's changes: { ops: [...] } in, what was done out. Waits for the answer. */
   save: (batch) => ipcRenderer.sendSync('page:save', batch),
 });

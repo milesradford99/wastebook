@@ -7,12 +7,13 @@ import assert from 'node:assert/strict';
 import { getSchema } from '@tiptap/core';
 import { EditorState } from '@tiptap/pm/state';
 import { Store, text, plainText } from '@wastebook/core';
-import { pageBefore } from '../src/page.ts';
+import { pageAfter, pageBefore } from '../src/page.ts';
 import { applySave, parseBatch } from '../src/save.ts';
-import { savedFrom, planSave, afterSave, withChunk, type DocRow } from '../src/renderer/save-plan.ts';
+import { savedFrom, planSave, afterSave, withChunk, withBelow, forget, type DocRow } from '../src/renderer/save-plan.ts';
 import { extensions } from '../src/renderer/editor.ts';
 import { readRows, type DocJSON } from '../src/renderer/doc.ts';
-import { insertChunk, anchorOf } from '../src/renderer/load.ts';
+import { insertChunk, anchorOf, insertBelow, unloadAbove, unloadBelow, lastAnchor } from '../src/renderer/load.ts';
+import { tailChain } from '../src/renderer/doc.ts';
 import type { PageChunk } from '../src/rows.ts';
 
 const schema = getSchema(extensions);
@@ -28,6 +29,12 @@ function docOf(rows: DocRow[]): DocJSON {
     open.length = r.depth + 1;
   }
   return doc;
+}
+// What the editor does to its document (unloading, loading below), done to rows.
+function viaEditor(rows: DocRow[], f: (tr: import('@tiptap/pm/state').Transaction) => boolean): { rows: DocRow[]; tail: string[] } {
+  const tr = EditorState.create({ schema, doc: schema.nodeFromJSON(docOf(rows)) }).tr;
+  assert.equal(f(tr), true);
+  return { rows: readRows(tr.doc).map(({ pos: _, ...r }) => r), tail: tailChain(tr.doc) };
 }
 // What the editor does with a chunk: rows to document, insertChunk, and back.
 function merged(chunk: PageChunk, rows: DocRow[]): DocRow[] {
@@ -49,9 +56,43 @@ function session(store: Store, limit = 1000) {
   let rows: DocRow[] = [...first.context.map(stubRow), ...first.rows.map((r) => ({ blockId: r.id, depth: r.depth, text: r.text }))];
   let aboveFrom = first.atTop ? null : first.rows[0]!.id; // above = the page above this block
   let above: PageChunk | null = aboveFrom === null ? null : pageBefore(store, aboveFrom, 1_000_000);
-  const full = () => (above ? merged(above, rows) : rows);
+  let belowFrom: string | null = null; // below = the page below this block (null: the page holds the bottom)
+  let below: DocRow[] = [];
+  // A row whose id the page does not know (it left the page by unloading, and
+  // undo brought it back) is a new block to the page, as planSave treats it.
+  const asPage = () => rows.map((r) => (r.blockId !== null && !r.stub && !saved.blocks.has(r.blockId) ? { ...r, blockId: null } : r));
+  const full = () => [...(above ? merged(above, asPage()) : asPage()), ...below];
+  const reread = () => {
+    // Where the parts not loaded start, worked out the way the page does: from the first and last saved rows.
+    if (aboveFrom !== null) aboveFrom = anchorOf(rows, saved) ?? aboveFrom;
+    if (belowFrom !== null) belowFrom = lastAnchor(rows) ?? belowFrom;
+    above = aboveFrom === null ? null : pageBefore(store, aboveFrom, 1_000_000);
+    below = belowFrom === null ? [] : pageAfter(store, belowFrom, 1_000_000).rows.map((r) => ({ blockId: r.id, depth: r.depth, text: r.text }));
+  };
+  // Unloading needs everything saved first, like the page: otherwise it is skipped.
+  // `pick` chooses the row to keep up to, once saved: saving can change ids (a copied row gets its own).
+  const unload = (pick: () => string | null, side: 'above' | 'below'): boolean => {
+    session.save();
+    if (planSave(saved, rows).batch.ops.length) return false;
+    const id = pick();
+    if (id === null) return false;
+    const cut = (tr: import('@tiptap/pm/state').Transaction) => (side === 'above' ? unloadAbove(tr, id) : unloadBelow(tr, id));
+    // An empty new line is never saved (step 12), so unloading may drop it:
+    // compare what the database should show for the page (pageView).
+    const savedPart = () => pageView(store, full());
+    const before = savedPart();
+    const out = viaEditor(rows, cut);
+    const kept = new Set(out.rows.map((r) => r.blockId));
+    saved = forget(saved, new Set(rows.map((r) => r.blockId).filter((id): id is string => id !== null && !kept.has(id))));
+    rows = out.rows;
+    if (side === 'above') aboveFrom = rows.find((r) => !r.stub)!.blockId;
+    else belowFrom = rows.at(-1)!.blockId;
+    reread();
+    assert.deepEqual(savedPart(), before, 'unloading changes nothing about the page, only how much of it is shown');
+    return true;
+  };
   let expected = pageView(store, full());
-  return {
+  const session = {
     get expected() { return expected; },
     get rows() { return rows; },
     set rows(next: DocRow[]) { rows = next; },
@@ -74,14 +115,45 @@ function session(store: Store, limit = 1000) {
       rows = merged(chunk, rows);
       saved = withChunk(saved, chunk);
       aboveFrom = chunk.atTop ? null : chunk.rows[0]!.id;
-      above = aboveFrom === null ? null : pageBefore(store, aboveFrom, 1_000_000);
+      reread();
       assert.deepEqual(full(), before, 'loading changes nothing about the page, only how much of it is shown');
       return chunk;
     },
+    /** Scroll down: save, then load the next `n` rows below. */
+    loadBelow(n: number) {
+      if (belowFrom === null) return;
+      this.save();
+      const before = full();
+      const chunk = pageAfter(store, lastAnchor(rows), n);
+      const out = viaEditor(rows, (tr) => insertBelow(tr, chunk));
+      saved = withBelow(saved, chunk, tailChain(EditorState.create({ schema, doc: schema.nodeFromJSON(docOf(rows)) }).doc));
+      rows = out.rows;
+      belowFrom = chunk.atBottom ? null : rows.at(-1)!.blockId;
+      reread();
+      assert.deepEqual(full(), before, 'loading below changes nothing about the page either');
+    },
+    /** Scroll far down: the rows above the k-th one (not a stub) leave the page. */
+    unloadAbove(k: number) {
+      return unload(() => {
+        const shown = rows.filter((r) => !r.stub && r.blockId !== null);
+        const keep = shown[Math.min(k, shown.length - 1)];
+        return keep && keep.blockId !== rows.find((r) => !r.stub)!.blockId ? keep.blockId : null;
+      }, 'above');
+    },
+    /** Scroll far up: the rows below the k-th one leave the page. */
+    unloadBelow(k: number) {
+      return unload(() => {
+        const shown = rows.filter((r) => !r.stub && r.blockId !== null);
+        const keep = shown[Math.min(k, shown.length - 1)];
+        return keep && keep.blockId !== rows.at(-1)!.blockId ? keep.blockId : null;
+      }, 'below');
+    },
+    get bottomOpen() { return belowFrom !== null; },
     /** Something else wrote to the rows above the page: read them again. */
-    reread() { if (aboveFrom !== null) above = pageBefore(store, aboveFrom, 1_000_000); },
+    reread() { reread(); },
     pending() { return planSave(saved, rows).batch.ops; },
   };
+  return session;
 }
 
 // What the database holds for the page, and what saving the page should leave
@@ -342,14 +414,21 @@ function generator(seed: number) {
 }
 const subtreeEnd = (rows: DocRow[], i: number) => { let j = i + 1; while (j < rows.length && rows[j]!.depth > rows[i]!.depth) j++; return j; };
 // The editor's schema keeps stubs on top, one inside the other, each holding at
-// least one row, and no edit can touch them (see keepStubs). Edits that would
+// least one row, and no edit can touch them (see keepEdges). Edits that would
 // break that are not made.
 function stubsKept(rows: DocRow[], n: number): boolean {
   for (let j = 0; j < n; j++) if (!rows[j]?.stub || rows[j]!.depth !== j) return false;
   if (n > 0 && (rows[n]?.depth !== n)) return false;
   return rows.slice(n).every((r) => !r.stub);
 }
-function randomEdit(rows0: DocRow[], rnd: (n: number) => number, mem: { word: number; removed: DocRow[][] }): DocRow[] {
+// With rows below not loaded, the last row and the blocks it sits in stay, and nothing goes after it (keepEdges).
+function tailOf(rows: DocRow[]): (string | null)[] {
+  const out: (string | null)[] = [];
+  let depth = Infinity;
+  for (let i = rows.length - 1; i >= 0 && depth > 0; i--) if (rows[i]!.depth < depth) { depth = rows[i]!.depth; out.unshift(rows[i]!.blockId); }
+  return out;
+}
+function randomEdit(rows0: DocRow[], rnd: (n: number) => number, mem: { word: number; removed: DocRow[][] }, bottomOpen = false): DocRow[] {
   const rows = [...rows0];
   const stubs = rows.findIndex((r) => !r.stub);
   const i = stubs + rnd(rows.length - stubs);
@@ -382,6 +461,11 @@ function randomEdit(rows0: DocRow[], rnd: (n: number) => number, mem: { word: nu
     rows.splice(subtreeEnd(rows, i), 0, ...back.map((b) => ({ ...b, depth: b.depth - shift })));
   }
   if (rows.length === 0) rows.push(row(''));
+  if (bottomOpen) {
+    const tail = tailOf(rows);
+    if (tail.join() !== tailOf(rows0).join()) return rows0;
+    if (tail.some((id) => rows.filter((r) => r.blockId === id).length !== 1)) return rows0; // and only once each
+  }
   return stubsKept(rows, stubs) ? rows : rows0;
 }
 
@@ -426,6 +510,37 @@ test('random editing on a page that opened partway down, loading more as it goes
       if (roll === 0) w.load(1 + rnd(8));
       else w.rows = randomEdit(w.rows, rnd, mem);
       if (roll === 1) { w.save(); check(store, w, `(round ${round}, step ${step})`); }
+    }
+    w.save();
+    check(store, w, `(round ${round}, end)`);
+  }
+});
+
+test('unloading is not deleting: rows that leave the page stay in the database, and saving writes nothing', () => {
+  const store = deepSeeded();
+  const all = dbView(store);
+  const w = session(store);
+  assert.equal(w.unloadBelow(8), true);
+  assert.equal(w.unloadAbove(3), true);
+  assert.deepEqual(w.pending(), []);
+  w.save();
+  assert.deepEqual(dbView(store), all);
+});
+
+test('random editing while the window slides (loading and unloading above and below): the database always shows the whole page as edited', () => {
+  const rnd = generator(4242);
+  for (let round = 0; round < 200; round++) {
+    const store = deepSeeded();
+    const w = session(store, 3 + rnd(20));
+    const mem = { word: 0, removed: [] as DocRow[][] };
+    for (let step = 0; step < 40; step++) {
+      const roll = rnd(10);
+      if (roll === 0) w.load(1 + rnd(8));
+      else if (roll === 1) w.loadBelow(1 + rnd(8));
+      else if (roll === 2) w.unloadAbove(1 + rnd(6));
+      else if (roll === 3) w.unloadBelow(rnd(8));
+      else w.rows = randomEdit(w.rows, rnd, mem, w.bottomOpen);
+      if (roll === 4) { w.save(); check(store, w, `(round ${round}, step ${step})`); }
     }
     w.save();
     check(store, w, `(round ${round}, end)`);

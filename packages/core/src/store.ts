@@ -316,6 +316,11 @@ export const PREV_SIBLING_SQL = `SELECT * FROM blocks WHERE space_id = ? AND par
   AND (order_key, id) < (?, ?) ORDER BY order_key DESC, id DESC LIMIT 1`;
 export const LAST_CHILD_SQL = `SELECT * FROM blocks WHERE space_id = ? AND parent_id IS ? AND deleted_at IS NULL
   ORDER BY order_key DESC, id DESC LIMIT 1`;
+// One step down the page (see `rowsAfter`): the same index, read the other way.
+export const NEXT_SIBLING_SQL = `SELECT * FROM blocks WHERE space_id = ? AND parent_id IS ? AND deleted_at IS NULL
+  AND (order_key, id) > (?, ?) ORDER BY order_key, id LIMIT 1`;
+export const FIRST_CHILD_SQL = `SELECT * FROM blocks WHERE space_id = ? AND parent_id IS ? AND deleted_at IS NULL
+  ORDER BY order_key, id LIMIT 1`;
 
 export class Store {
   readonly db: DatabaseSync;
@@ -505,6 +510,53 @@ export class Store {
     }
     context.forEach((c, d) => { c.depth = d; });
     return { context, rows, atTop: at === null };
+  }
+
+  /**
+   * The `limit` rows of the page just below block `id` (null: from the top of
+   * the page, the first row included), in page order, each with its depth.
+   * `parent` is the block the first of those rows sits in (null: top level):
+   * the row before it, or one of the blocks that row sits in. `atBottom`:
+   * nothing is below the last row.
+   *
+   * Walks down one row at a time, keeping the blocks the current row sits in:
+   * the row below a block is its first child, or else the next sibling of the
+   * nearest block on that path that has one. Each step is one lookup in the
+   * live-siblings index per level climbed (positions compared as
+   * `(order_key, id) > (?, ?)`, see `rowsBefore`).
+   */
+  rowsAfter(id: string | null, limit: number): { parent: string | null; rows: OutlineRow[]; atBottom: boolean } {
+    const nextSibling = this.db.prepare(NEXT_SIBLING_SQL);
+    const firstChild = this.db.prepare(FIRST_CHILD_SQL);
+    const byId = this.db.prepare('SELECT * FROM blocks WHERE space_id = ? AND id = ?');
+    // path: the current row, with the blocks it sits in above it, top level first.
+    const below = (path: Row[]): boolean => {
+      const kid = firstChild.get(this.spaceId, path[path.length - 1]!.id as string) as Row | undefined;
+      if (kid) { path.push(kid); return true; }
+      while (path.length) {
+        const r = path.pop()!;
+        const sib = nextSibling.get(this.spaceId, r.parent_id as string | null, r.order_key as string, r.id as string) as Row | undefined;
+        if (sib) { path.push(sib); return true; }
+      }
+      return false;
+    };
+
+    const path: Row[] = [];
+    let more: boolean;
+    if (id === null) {
+      const first = firstChild.get(this.spaceId, null) as Row | undefined;
+      if (first) path.push(first);
+      more = first !== undefined;
+    } else {
+      const self = byId.get(this.spaceId, id) as Row | undefined;
+      if (!self || self.deleted_at !== null) throw new NotFoundError(`block ${id}`);
+      this.mustBeInSight(self.parent_id as string | null, id);
+      for (let r: Row | undefined = self; r; r = r.parent_id === null ? undefined : byId.get(this.spaceId, r.parent_id as string) as Row) path.unshift(r);
+      more = below(path);
+    }
+    const rows: OutlineRow[] = [];
+    for (; more && rows.length < limit; more = below(path)) rows.push({ block: toBlock(path[path.length - 1]!), depth: path.length - 1 });
+    return { parent: rows.length ? rows[0]!.block.parentId : null, rows, atBottom: !more };
   }
 
   /**

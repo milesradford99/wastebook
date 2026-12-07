@@ -33,10 +33,20 @@
 ## Loading (step 13)
 
 - The window holds a stretch at the bottom of the page and reads further up in chunks of `CHUNK_ROWS` (100) rows, by rows, not by top-level blocks: `Store.rowsBefore(id, limit)` walks up one row at a time (the row above a block is the deepest last block under its previous sibling, else its parent). Each step is one lookup in `blocks_live_siblings`; compare positions as `(order_key, id) < (?, ?)`, never with `OR` (the index then finds only the parent). A test checks the query plan.
-- Blocks the first loaded row sits in, whose own line is not loaded, are `stub` nodes: no line, only the loaded blocks under them. They are only ever first in the document or first in another stub. `keepStubs` (renderer/load.ts) rejects any edit that removes one: saving would delete the unloaded rows inside it. Do not weaken it.
+- Blocks the first loaded row sits in, whose own line is not loaded, are `stub` nodes: no line, only the loaded blocks under them. They are only ever first in the document or first in another stub. `keepEdges` (renderer/load.ts) rejects any edit that removes one: saving would delete the unloaded rows inside it. Do not weaken it.
 - `insertChunk` puts a chunk in place without touching what the page holds (inserts before it; a stub that gets its line becomes a block by `ReplaceAroundStep`), so the caret, undo history and marks map through. Loading is not in undo history. The page saves before each load and reads up from `anchorOf`: the first saved, non-stub row.
 - `withChunk` adds a loaded chunk to what the page knows is saved; for a stub it opens, the chunk's text and rev replace what was known.
 - A stub keeps its own line's text in its `text` attribute (from the chunk's `context`), never shown in place. `renderer/path.ts` shows it, and the lines of any blocks whose line has scrolled away, in a fixed bar at the top: the blocks the row just below the bar sits in (`pathAt` in doc.ts), outermost first. The bar is `position: fixed` so it never shifts the page. Its crumbs have class `crumb`, never `stub` (that selector means stub nodes). The window test sweeps the page down and up checking that the path holds every block the row below it sits in.
+
+## Sliding window (step 14)
+
+- `startWindow` (renderer/load.ts) keeps the editor centred on the viewport: it loads a chunk when an edge of what is loaded is under `LOAD_SCREENS` (1) away, and trims a side holding more than `TRIM_SCREENS` (4) screens down to `KEEP_SCREENS` (2). Reading down is `Store.rowsAfter(id, limit)` (first child, else the next sibling of the nearest block on the path; same index, `(order_key, id) > (?, ?)`), sent as `PageBelow` through `page:after`.
+- Unloading above (`unloadAbove`) turns the blocks the first kept row sits in into stubs (one `ReplaceAroundStep` each, outermost first); unloading below (`unloadBelow`) deletes after the last kept row. Both are loading transactions: not in undo history, no save scheduled. Undo items whose rows left the page are dropped by mapping; that is the accepted limit (ADR 0002).
+- Unloading is not deleting. Trim only when the page is clean (`autosave.clean()`: after a flush, `planSave` finds nothing), and `forget` the blocks that left, or the next save takes them for deletions. A block marked 未存 therefore pins the window (it grows instead). Do not unload with unsaved changes.
+- While rows below are not loaded (`BOTTOM_OPEN` meta, plugin state in `keepEdges`), the bottom edge (`tailChain`: the last row and the blocks it sits in) must stay the same, each block once. Otherwise a block placed after the last row would be saved after the unloaded rows. `insertBelow` appends at the ends of the blocks along that edge.
+- When the caret's row leaves the page, the editor lets go of it (blur and clear the DOM selection), so typing cannot land elsewhere.
+- `body[data-top]` / `body[data-bottom]` say whether the window holds the top / bottom of the page (the smoke script's `edge` action waits on them).
+- ⌘A is `selectMore` (renderer/select.ts): the line's text, then its block, then the block around it, up to the top level. Never the browser's select all.
 
 ## Editor (Tiptap, ADR 0002)
 

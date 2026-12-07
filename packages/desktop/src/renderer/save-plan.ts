@@ -2,7 +2,7 @@
 // the database, and list the changes that make the database match, in page
 // order. Pure functions with no DOM, so tests run them in plain Node against a
 // real Store.
-import type { PageChunk, PageRow, Ref, SaveBatch, SaveOp, SaveResult, WirePlace } from '../rows.ts';
+import type { PageBelow, PageChunk, PageRow, Ref, SaveBatch, SaveOp, SaveResult, WirePlace } from '../rows.ts';
 import type { EditorRow } from './doc.ts';
 
 /** A row as the editor holds it. A block with no id has not been saved yet; a stub is a block whose line is not loaded. */
@@ -51,6 +51,39 @@ export function withChunk(saved: Saved, chunk: PageChunk): Saved {
     const known = new Set(old);
     kids.set(p, [...list.filter((id) => !known.has(id)), ...old]);
   }
+  return { blocks, kids };
+}
+
+/**
+ * Add a chunk loaded from below what the page holds. `chain` is the bottom
+ * edge of the page before it went in (`tailChain`): the last row and the
+ * blocks it sits in, outermost first. Its rows come after the ones already
+ * loaded under the same parent.
+ */
+export function withBelow(saved: Saved, chunk: PageBelow, chain: string[]): Saved {
+  const blocks = new Map(saved.blocks);
+  const kids = new Map([...saved.kids].map(([p, l]) => [p, [...l]]));
+  const open: string[] = [...chain];
+  for (const r of chunk.rows) {
+    const parent = r.depth === 0 ? null : open[r.depth - 1]!;
+    open[r.depth] = r.id;
+    open.length = r.depth + 1;
+    blocks.set(r.id, { parent, text: r.text, rev: r.rev, deleted: false });
+    const list = listOf(kids, parent);
+    if (!list.includes(r.id)) list.push(r.id);
+  }
+  return { blocks, kids };
+}
+
+/**
+ * Blocks that left the page by unloading: the page no longer knows them, so
+ * the next save leaves them alone. Without this, a save would take them for
+ * blocks you deleted.
+ */
+export function forget(saved: Saved, gone: Set<string>): Saved {
+  const blocks = new Map([...saved.blocks].filter(([id]) => !gone.has(id)));
+  const kids = new Map<string | null, string[]>();
+  for (const [p, list] of saved.kids) if (p === null || !gone.has(p)) kids.set(p, list.filter((id) => !gone.has(id)));
   return { blocks, kids };
 }
 

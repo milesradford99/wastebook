@@ -12,6 +12,8 @@ type Action =
   | { type: string } // text, as if typed
   | { key: 'Enter' | 'Backspace' | 'z' | 'a'; meta?: boolean }
   | { scrollTo: number } // scroll to this many pixels from the top, and wait for any loading it starts to finish
+  | { stepDown: number; times: number } // scroll down this many pixels, `times` times; each time, check the line in view after loading settles
+  | { edge: 'top' | 'bottom' } // keep scrolling to the top (or bottom) until the page has no more to load there
   | { sweep: number } // scroll from the top to the bottom and back, this many pixels at a time; at each stop, check the path (see below)
   | { wait: number } // ms, e.g. to let the autosave run
   | { external: { block: number; text: string } }; // another writer edits the n-th row's block in the database
@@ -37,6 +39,9 @@ app.whenReady().then(async () => {
 
   const scrolls: { id: string; before: number; after: number }[] = [];
   const misses: unknown[] = [];
+  let maxBlocks = 0; // the most blocks (stubs too) the editor held at any point after loading settled
+  const edges: { edge: string; rounds: number; first: string; last: string }[] = [];
+  const count = async () => { maxBlocks = Math.max(maxBlocks, await js(`document.querySelectorAll('.block').length`)); };
   let stops = 0;
   const settled = async () => { // no loading now, nor 100ms later
     for (let quiet = 0; quiet < 2; quiet++) { await sleep(50); if (await js(`document.body.dataset.loading === '1'`)) quiet = -1; }
@@ -52,8 +57,49 @@ app.whenReady().then(async () => {
         return { id: line.parentElement.dataset.blockId, before: line.getBoundingClientRect().top };
       })()`);
       await settled();
+      await count();
       const after = await js(`document.querySelector('[data-block-id="${first.id}"] > .line').getBoundingClientRect().top`);
       scrolls.push({ ...first, after });
+      continue;
+    }
+    if ('stepDown' in a) {
+      for (let i = 0; i < a.times; i++) {
+        const first = await js(`(() => {
+          window.scrollBy(0, ${a.stepDown});
+          const line = [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => l.getBoundingClientRect().bottom > 0);
+          return line ? { id: line.parentElement.dataset.blockId, before: line.getBoundingClientRect().top } : null;
+        })()`);
+        await settled();
+        await count();
+        if (first?.id) {
+          const after = await js(`document.querySelector('[data-block-id="${first.id}"] > .line')?.getBoundingClientRect().top ?? null`);
+          scrolls.push({ ...first, after: after ?? Number.NaN });
+        }
+      }
+      continue;
+    }
+    if ('edge' in a) {
+      // Scroll to the edge, note the line in view and where it is, wait for
+      // loading, check where that line is now; again, until nothing is left to load.
+      const flag = a.edge === 'top' ? 'top' : 'bottom';
+      let rounds = 0;
+      for (; rounds < 400; rounds++) {
+        const first = await js(`(() => {
+          window.scrollTo(0, ${a.edge === 'top' ? 0 : 'document.documentElement.scrollHeight'});
+          const line = [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => l.getBoundingClientRect().bottom > 0);
+          return line ? { id: line.parentElement.dataset.blockId, before: line.getBoundingClientRect().top } : null;
+        })()`);
+        await settled();
+        await count();
+        if (first?.id) {
+          const after = await js(`document.querySelector('[data-block-id="${first.id}"] > .line')?.getBoundingClientRect().top ?? null`);
+          if (after !== null) scrolls.push({ ...first, after });
+        }
+        const done = await js(`document.body.dataset.${flag} === '1' && Math.abs(window.scrollY - ${a.edge === 'top' ? 0 : 'Math.max(0, document.documentElement.scrollHeight - window.innerHeight)'}) < 2`);
+        if (done) break;
+      }
+      const ends = await js(`(() => { const l = [...document.querySelectorAll('.block:not(.stub) > .line')]; return { first: l[0]?.textContent ?? '', last: l.at(-1)?.textContent ?? '' }; })()`);
+      edges.push({ edge: a.edge, rounds, ...ends });
       continue;
     }
     if ('sweep' in a) {
@@ -147,12 +193,18 @@ app.whenReady().then(async () => {
     topRow: (() => { const y = document.querySelector('.path')?.getBoundingClientRect().bottom ?? 0;
       return [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => l.getBoundingClientRect().bottom > y)?.textContent ?? null; })(),
     images: document.querySelectorAll('img').length,
+    focused: document.activeElement?.classList.contains('ProseMirror') ?? false,
+    selection: (() => {
+      const node = document.querySelector('.ProseMirror-selectednode');
+      if (node) return { block: node.querySelector(':scope > .line').textContent };
+      return { text: getSelection()?.toString() ?? '' };
+    })(),
     scrollY: window.scrollY,
     atBottom: Math.abs(window.scrollY + window.innerHeight - document.documentElement.scrollHeight) < 2,
     notice: document.querySelector('.notice')?.textContent ?? '',
     page: { require: typeof require, process: typeof process, api: Object.keys(window.wastebook) },
   })`);
-  console.log('SMOKE ' + JSON.stringify({ ...seen, focusedAtOpen, scrolls, sweep: { stops, misses }, db: dbView(process.env.WASTEBOOK_DB!) }));
+  console.log('SMOKE ' + JSON.stringify({ ...seen, focusedAtOpen, scrolls, sweep: { stops, misses }, maxBlocks, edges, db: dbView(process.env.WASTEBOOK_DB!) }));
   app.quit();
 }).catch((e: Error) => {
   console.error(`SMOKE-FAILED ${e.message}`);

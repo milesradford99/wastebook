@@ -1,16 +1,17 @@
 // The page: loads the bottom of the stream into the editor, puts the caret at
-// the end, ready to type, saves as you go, loads more as you scroll up, and
+// the end, ready to type, saves as you go, slides the window as you scroll
+// (loading near an edge, unloading far from it), and
 // shows the blocks the top row sits in at the top of the window.
-import type { PageChunk, SaveBatch, SaveResult } from '../rows.ts';
+import type { PageBelow, PageChunk, SaveBatch, SaveResult } from '../rows.ts';
 import { startAutosave, Unsaved } from './autosave.ts';
 import { rowsToDoc } from './doc.ts';
 import { createEditor } from './editor.ts';
-import { startLoading } from './load.ts';
+import { startWindow } from './load.ts';
 import { startPath } from './path.ts';
 
 declare global {
   interface Window {
-    wastebook: { before(id: string | null): Promise<PageChunk>; save(batch: SaveBatch): SaveResult };
+    wastebook: { before(id: string | null): Promise<PageChunk>; after(id: string | null): Promise<PageBelow>; save(batch: SaveBatch): SaveResult };
   }
 }
 
@@ -28,7 +29,7 @@ async function start(): Promise<void> {
     // callback runs after Tiptap's) so "ready" means the caret is really there.
     await new Promise<void>((done) => requestAnimationFrame(() => done()));
     window.scrollTo(0, document.documentElement.scrollHeight); // open where you left off: the bottom
-    await startLoading(editor, window.wastebook, autosave, chunk.atTop, notice); // more, if that is not a screenful
+    await startWindow(editor, window.wastebook, autosave, chunk.atTop, notice); // more, if that is not a screenful
   } catch (e) {
     const p = document.createElement('p');
     p.className = 'note';
