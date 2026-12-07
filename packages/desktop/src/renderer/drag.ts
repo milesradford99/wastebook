@@ -1,5 +1,5 @@
-// Dragging a block with the mouse (step 15e). Press on a block's time (left
-// of its line, where Logseq has its bullet) and drag: a line shows where it
+// Dragging a block with the mouse (step 15e). Press on a block's bullet (left
+// of its line, as in Logseq; until step 16a the time was there) and drag: a line shows where it
 // will go. Over the top half of a row it goes before that row; over the
 // bottom half, after it, or into it as its first child if the pointer is
 // further right (or the row already shows blocks under it, so the gap below
@@ -73,7 +73,7 @@ export const Dragging = Extension.create({
       },
       props: {
         decorations: (state) => dragKey.getState(state),
-        // A press on a block's time is ours alone. It must be taken here,
+        // A press on a block's bullet is ours alone. It must be taken here,
         // where it runs before the editor's own mouse handling (which then
         // skips a press that is answered true or has its default prevented),
         // not in a listener added to the editor's element, which runs after
@@ -86,7 +86,7 @@ export const Dragging = Extension.create({
   ],
 });
 
-/** Pixels the pointer must move before a press on a time becomes a drag. */
+/** Pixels the pointer must move before a press on a bullet becomes a drag. */
 const START_PX = 4;
 /** Within this many pixels of the top or bottom of the window, dragging scrolls it. */
 const EDGE_PX = 48;
@@ -102,14 +102,14 @@ export const dragging = { on: false };
 
 let dropLine: HTMLElement | null = null; // where it will go; outside the editor, never part of the page
 
-/** A press on a block's time starts a drag (true: the press is handled). Anything else is the editor's. */
+/** A press left of a block's line (its bullet column) starts a drag (true: the press is handled). Anything else is the editor's. */
 function press(view: EditorView, e: MouseEvent): boolean {
   const el = e.target as HTMLElement;
   if (e.button !== 0 || view.composing || !el.classList.contains('block') || el.classList.contains('stub')) return false;
   const own = el.querySelector<HTMLElement>(':scope > .line');
   if (!own) return false;
   const r = own.getBoundingClientRect();
-  if (e.clientX >= r.left || e.clientY < r.top || e.clientY > r.bottom) return false; // not on its time
+  if (e.clientX >= r.left || e.clientY < r.top || e.clientY > r.bottom) return false; // not on its bullet column
   e.preventDefault(); // no text selection, and the caret stays where it is
   const src0 = view.posAtDOM(el, 0) - 1;
   if (view.state.doc.nodeAt(src0)?.type.name === 'block') drag(view, src0, e.clientX, e.clientY);

@@ -84,7 +84,7 @@
 
 ## Dragging (step 15e)
 
-- A block is dragged by its time (renderer/drag.ts). The press is taken in the `Dragging` plugin's `handleDOMEvents.mousedown`, which runs before the editor's own mouse handling. Never move it to a listener on the editor's element: that runs after, and a press that ends without a drop (a click, Escape) would select the whole block, so the next key replaces it.
+- A block is dragged by its bullet (renderer/drag.ts; by its time until step 16a): a press in the column left of its line. The press is taken in the `Dragging` plugin's `handleDOMEvents.mousedown`, which runs before the editor's own mouse handling. Never move it to a listener on the editor's element: that runs after, and a press that ends without a drop (a click, Escape) would select the whole block, so the next key replaces it.
 - Never use the browser's drag and drop for blocks: it goes through HTML, which carries no block ids, so the block would be saved as deleted plus a new one. `moveBlock` moves the node itself; a save then sends one `move`.
 - `dropAt` refuses a drop into the block itself or under it, and one that leaves it in place. `keepEdges` and `keepFolded` still refuse what they refuse.
 - The block being dragged is found through a node decoration, which maps through loading. While `dragging.on`, the window loads but never trims (load.ts): the block may be screens away.
@@ -95,6 +95,7 @@
 - The `line` node is `whitespace: 'pre'`. Without it the editor turns a typed-back `'\n'` into a space. Shift+Enter is always handled by the editor (the browser's own inserts a `<br>`).
 - ⌘⇧V is the app menu's `pasteAndMatchStyle` (app.ts). ProseMirror marks a paste made with Shift held as `plain`, and `clipboardTextParser` (editor.ts) then puts the whole text into the current line. Any other paste is the editor's own until step 16b.
 - In Electron, clipboard shortcuts are carried out by the app menu. Scripted keys (`sendInputEvent`) never reach it, and on macOS `MenuItem.click()` does nothing for these roles: the smoke script finds the menu item for the shortcut and runs its role (`wc.paste()`, `wc.pasteAndMatchStyle()`). Do not replace that with calling `wc.paste()` directly: then a wrong accelerator in the menu would pass.
+- How a block looks (page.css, step 16a, after Logseq): a bullet (`.block::before`) in a left column `--pad` wide, the line, then the blocks under it with a guide line down from the bullet; a nested block moves left by half a column so every level is 1.5em further in (drag.ts and the path bar count on that). The creation time is `.block::after`, at the right and faint; `未存` takes its place. The caret's line gets the decoration class `editing` (a background drawn by `.line.editing::before`, behind the bullet and time too). Do not change the line's own box for that: drag.ts, path.ts and the smoke script place the pointer from line rects.
 - Tiptap has built-in extensions (`paste`, `keymap`, `commands`, ...). Name ours so they do not clash: a duplicate name is only a console warning, and which one wins is not defined. The window tests fail on page warnings in the 16a test; keep that check.
 
 ## Editor (Tiptap, ADR 0002)

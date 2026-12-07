@@ -162,6 +162,25 @@ const PastePlain = Extension.create({
   ],
 });
 
+// The block being edited: its line gets the class 'editing' (page.css draws
+// a soft background behind it, so you can see where the block starts and
+// ends). Only while the selection is inside one line; a decoration, never saved.
+const EditingBlock = Extension.create({
+  name: 'editingBlock',
+  addProseMirrorPlugins: () => [
+    new Plugin({
+      props: {
+        decorations(state) {
+          const { $from, $to } = state.selection;
+          if ($from.parent.type.name !== 'line' || $to.parent !== $from.parent) return DecorationSet.empty;
+          const at = $from.before();
+          return DecorationSet.create(state.doc, [Decoration.node(at, at + $from.parent.nodeSize, { class: 'editing' })]);
+        },
+      },
+    }),
+  ],
+});
+
 const History = Extension.create({
   name: 'history',
   addProseMirrorPlugins: () => [history()],
@@ -201,7 +220,7 @@ const DayHeaders = Extension.create({
 });
 
 /** The editor's schema and behaviour, without a window: tests build the schema from this with `getSchema`. */
-export const extensions = [Doc, Text, Line, Block, Stub, PastePlain, History, DayHeaders, FoldToggles, Dragging];
+export const extensions = [Doc, Text, Line, Block, Stub, PastePlain, EditingBlock, History, DayHeaders, FoldToggles, Dragging];
 
 export function createEditor(element: HTMLElement, content: DocJSON, more: Extension[] = []): Editor {
   return new Editor({

@@ -24,13 +24,13 @@ type Action =
   | { externalFold: number } // another writer folds the n-th row's block in the database (`wb fold`)
   | { toggle: number } // point at the n-th row's line, then click its fold toggle in the gutter, as a person would
   | { measure: true } // note where the page's column sits across the window (see `lefts`)
-  // Press on the n-th row's time and drag it, with the real mouse, to `where`
+  // Press on the n-th row's bullet and drag it, with the real mouse, to `where`
   // the row `to` is (counted before the drag starts; or a string: the row
   // with that text, wherever it is by then). `viaTop`: first hold the
   // pointer at the top edge of the window this many ms (it should scroll).
   // `cancel`: press Escape before letting go.
   | { drag: { from: number; to: number | string; where: 'before' | 'after' | 'child'; viaTop?: number; cancel?: boolean } }
-  | { pressTime: number }; // press and release on the n-th row's time without moving: a click, not a drag
+  | { pressBullet: number }; // press and release on the n-th row's bullet without moving: a click, not a drag
 
 // The database as the page shows it, read through a separate connection.
 function dbView(path: string): string[] {
@@ -173,11 +173,11 @@ app.whenReady().then(async () => {
       await sleep(a.wait);
       continue;
     }
-    if ('pressTime' in a) {
+    if ('pressBullet' in a) {
       const p = await js(`(() => {
-        const b = document.querySelectorAll('.block:not(.stub)')[${a.pressTime}];
+        const b = document.querySelectorAll('.block:not(.stub)')[${a.pressBullet}];
         const r = b.querySelector(':scope > .line').getBoundingClientRect();
-        return { x: Math.round(b.getBoundingClientRect().left + 12), y: Math.round(r.top + r.height / 2) };
+        return { x: Math.round(r.left - 0.75 * parseFloat(getComputedStyle(b).fontSize)), y: Math.round(r.top + 0.8 * parseFloat(getComputedStyle(b).fontSize)) }; // the bullet's centre
       })()`);
       wc.sendInputEvent({ type: 'mouseDown', x: p.x, y: p.y, button: 'left', clickCount: 1 });
       wc.sendInputEvent({ type: 'mouseUp', x: p.x, y: p.y, button: 'left', clickCount: 1 });
@@ -192,7 +192,7 @@ app.whenReady().then(async () => {
         const line = b.querySelector(':scope > .line');
         line.scrollIntoView({ block: 'center' });
         const r = line.getBoundingClientRect();
-        return { x: Math.round(b.getBoundingClientRect().left + 12), y: Math.round(r.top + r.height / 2) };
+        return { x: Math.round(r.left - 0.75 * parseFloat(getComputedStyle(b).fontSize)), y: Math.round(r.top + 0.8 * parseFloat(getComputedStyle(b).fontSize)) }; // the bullet's centre
       })()`);
       const held = ['leftbuttondown'] as ('leftbuttondown')[];
       wc.sendInputEvent({ type: 'mouseMove', x: handle.x, y: handle.y });
@@ -326,6 +326,7 @@ app.whenReady().then(async () => {
       return { depth, id: b.dataset.blockId || null, time: b.dataset.time || '', text: b.querySelector(':scope > .line').textContent, unsaved: b.classList.contains('unsaved') };
     }),
     stubs: [...document.querySelectorAll('.stub')].map((b) => b.dataset.blockId),
+    editing: [...document.querySelectorAll('.line.editing')].map((l) => l.textContent), // the lines drawn as being edited
     folded: [...document.querySelectorAll('.block[data-folded]')].map((b) => {
       const line = b.querySelector(':scope > .line');
       return { text: line.textContent, holds: b.querySelectorAll('.block').length };

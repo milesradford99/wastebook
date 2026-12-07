@@ -14,7 +14,7 @@ const skip = process.platform === 'linux' && !process.env.DISPLAY ? 'no display'
 
 type Row = { depth: number; id: string | null; time: string; text: string; unsaved: boolean };
 type Crumb = { depth: number; time: string; text: string };
-type Seen = { days: string[]; rows: Row[]; stubs: string[]; folded: { text: string; holds: number }[]; toggles: { text: string; toggle: string; shown: boolean }[]; path: Crumb[]; pathBottom: number; topRow: string | null; images: number; scrollY: number; atBottom: boolean; notice: string;
+type Seen = { days: string[]; rows: Row[]; stubs: string[]; editing: string[]; folded: { text: string; holds: number }[]; toggles: { text: string; toggle: string; shown: boolean }[]; path: Crumb[]; pathBottom: number; topRow: string | null; images: number; scrollY: number; atBottom: boolean; notice: string;
   focusedAtOpen: boolean; page: { require: string; process: string; api: string[] };
   scrolls: { id: string; before: number; after: number }[];
   sweep: { stops: number; misses: unknown[] };
@@ -550,7 +550,7 @@ test('a short page that grows past the window when a block unfolds (and shrinks 
   assert.deepEqual([a!.left, b!.left, c!.left], [a!.left, a!.left, a!.left], `the column stays put (scrollbar ${a!.scrollbar} → ${b!.scrollbar} → ${c!.scrollbar} px)`);
 });
 
-test('drag a block by its time, with the mouse: before a row, or in it as its first child; Escape lets go without moving; undo puts it back', { skip }, async () => {
+test('drag a block by its bullet, with the mouse: before a row, or in it as its first child; Escape lets go without moving; undo puts it back', { skip }, async () => {
   const { db, store } = scratch();
   for (const [i, t] of ['甲', '乙', '丙'].entries()) store.add(text(t), { now: at(7, 9, i) });
   const d = store.add(text('丁'), { now: at(7, 9, 3) });
@@ -561,7 +561,7 @@ test('drag a block by its time, with the mouse: before a row, or in it as its fi
     { drag: { from: 0, to: 2, where: 'child' } }, // 甲 into 丙
     { drag: { from: 3, to: 0, where: 'before' } }, // 丁, with 丁一, to the top
     { drag: { from: 2, to: 0, where: 'before', cancel: true } }, // 乙, but Escape: nothing moves
-    { pressTime: 0 }, // a click on 丁's time, no drag: nothing happens (it must not select 丁)
+    { pressBullet: 0 }, // a click on 丁's bullet, no drag: nothing happens (it must not select 丁)
     { type: '！' }, // the caret is still in 甲, wherever 甲 went
     { wait: 800 },
   ]);
@@ -617,6 +617,7 @@ test('Shift+Enter breaks the line inside the block; ⌘⇧V pastes several lines
   assert.deepEqual(seen.db, want, 'saved as one block each, the breaks in the text');
   assert.deepEqual(seen.rows.map((r) => r.unsaved), [false, false, false]);
   assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
+  assert.deepEqual(seen.editing, ['写在别处的两行\n\n第二行'], 'the block the caret is in, and only it, is drawn as being edited');
 });
 
 test('⌘V of several lines still makes the second line a child block (step 16b changes this)', { skip }, async () => {
