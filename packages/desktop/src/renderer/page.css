@@ -104,7 +104,7 @@ h2 {
   background: var(--editing);
   pointer-events: none; /* it reaches over the bullet: a press there must still reach the block, to drag it (drag.ts) */
 }
-/* Dragging (drag.ts): press on a block's time and drag. */
+/* Dragging (drag.ts): press on a block's bullet and drag. */
 .block:not(.stub)::before { cursor: grab; }
 .block:not(.stub):has(> .line:hover)::before { background: var(--ink); }
 body.dragging, body.dragging * { cursor: grabbing !important; }
