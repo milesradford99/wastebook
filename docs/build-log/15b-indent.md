@@ -69,21 +69,21 @@
 git switch step-15b-indent
 ```
 
-先造一个临时库，不碰你的数据：
+窗口我已经用临时库 `.local/demo/15b.db` 开好了（不碰你的数据）。关掉以后要重开：
 
 ```bash
-node --input-type=module -e "import {Store,text} from './packages/core/src/index.ts';const s=new Store('/tmp/wb-15b.db');for(const t of ['今天要做的事','回邮件','改第 15 步','买菜'])s.add(text(t));s.close()"
+WASTEBOOK_DB=.local/demo/15b.db npm run dev
 ```
-```bash
-WASTEBOOK_DB=/tmp/wb-15b.db npm run dev
-```
+
+库里有"今天要做的事、回邮件、改第 15 步、买菜"四句，还有一个"读书笔记"，下面挂着第一到第三章。
 
 请试：
 1. 点在"回邮件"里按 Tab：它到了"今天要做的事"下面。再点"改第 15 步"按 Tab，也过去了。
 2. 在"改第 15 步"里按 ⌥⇧↑：它和"回邮件"换了位置。
 3. 点"回邮件"按 Shift+Tab：它回到顶层，排在"今天要做的事"后面，下面没有别的兄弟，所以它也没有子块。
-4. 关掉窗口再打开：结构还在。
-5. **只有你能验的**：用拼音输入法打字，组字还没上屏时按 Tab 或 ⌥⇧↑，不应该缩进或挪动。
+4. 点"第二章"按 Shift+Tab：它出到顶层，"第三章"跟着变成它的子块，屏幕上的顺序不变（验收卡问题 1）。
+5. 关掉窗口再打开：结构还在。
+6. **只有你能验的**：用拼音输入法打字，组字还没上屏时按 Tab 或 ⌥⇧↑，不应该缩进或挪动。
 
 ## 测试证据
 
