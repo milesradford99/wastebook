@@ -3,9 +3,10 @@
 // Pure functions: no DOM, so tests run them in plain Node.
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { MARKS, type BlockType, type Mark, type PageBelow, type PageRow, type Run } from '../rows.ts';
+import { BLOCK_ID, linkOk } from './links.ts';
 
 /** ProseMirror's JSON for a node: what editor.getJSON() returns and setContent takes. */
-export type DocJSON = { type: string; attrs?: Record<string, unknown>; content?: DocJSON[]; text?: string; marks?: { type: string }[] };
+export type DocJSON = { type: string; attrs?: Record<string, unknown>; content?: DocJSON[]; text?: string; marks?: { type: string; attrs?: Record<string, unknown> }[] };
 
 /**
  * The editor's name for each stored mark (step 16d). The stored names are
@@ -15,10 +16,18 @@ export type DocJSON = { type: string; attrs?: Record<string, unknown>; content?:
 export const MARK_NAMES: Record<Mark, string> = { b: 'bold', i: 'italic', s: 'strike', code: 'code' };
 const MARK_OF = new Map<string, Mark>(MARKS.map((m) => [MARK_NAMES[m], m]));
 
-const textNode = (r: Run): DocJSON =>
-  (r.m?.length ? { type: 'text', text: r.t, marks: r.m.map((m) => ({ type: MARK_NAMES[m] })) } : { type: 'text', text: r.t }) as DocJSON;
+/** The editor's name for a link (step 17): a mark with the address as its `href`. */
+export const LINK = 'link';
+/** The editor's name for a reference to another block (step 17): an inline node, `refId` and `text` (the words when it was made). */
+export const BLOCK_REF = 'blockRef';
+
+const textNode = (r: Run): DocJSON => {
+  if (r.r !== undefined) return { type: BLOCK_REF, attrs: { refId: r.r, text: r.t } };
+  const marks = [...(r.m ?? []).map((m) => ({ type: MARK_NAMES[m] })), ...(r.h !== undefined ? [{ type: LINK, attrs: { href: r.h } }] : [])];
+  return marks.length ? { type: 'text', text: r.t, marks } : { type: 'text', text: r.t };
+};
 const line = (text: string, runs?: Run[]): DocJSON =>
-  ({ type: 'line', content: runs ? runs.filter((r) => r.t).map(textNode) : text ? [{ type: 'text', text }] : [] });
+  ({ type: 'line', content: runs ? runs.filter((r) => r.t || r.r !== undefined).map(textNode) : text ? [{ type: 'text', text }] : [] });
 export const block = (blockId: string | null, createdAt: number | null, text: string, collapsed = false, blockType: BlockType | null = null, runs?: Run[]): DocJSON =>
   ({ type: 'block', attrs: { blockId, createdAt, collapsed, blockType }, content: [line(text, runs)] });
 
@@ -27,19 +36,21 @@ export const rowBlock = (r: PageRow): DocJSON => block(r.id, r.createdAt, r.text
 
 /**
  * Runs in their one form (as core/content.ts stores them): no empty runs,
- * no two runs side by side with the same marks, marks in the order of MARKS.
- * Undefined when no run has a mark: the text says it all.
+ * no two runs side by side with the same marks and link, marks in the order
+ * of MARKS; a reference is a run of its own, kept even with no words.
+ * Undefined when no run has a mark, a link or a reference: the text says it all.
  */
-export function canonRuns(runs: readonly { t: string; m?: readonly string[] }[]): Run[] | undefined {
+export function canonRuns(runs: readonly { t: string; m?: readonly string[]; h?: string; r?: string }[]): Run[] | undefined {
   const out: Run[] = [];
   for (const r of runs) {
+    if (r.r !== undefined) { out.push({ t: r.t, r: r.r }); continue; }
     if (!r.t) continue;
     const m = MARKS.filter((k) => r.m?.includes(k));
     const last = out.at(-1);
-    if (last && (last.m ?? []).join() === m.join()) { last.t += r.t; continue; }
-    out.push(m.length ? { t: r.t, m } : { t: r.t });
+    if (last && last.r === undefined && last.h === r.h && (last.m ?? []).join() === m.join()) { last.t += r.t; continue; }
+    out.push({ t: r.t, ...(m.length ? { m } : {}), ...(r.h !== undefined ? { h: r.h } : {}) });
   }
-  return out.some((r) => r.m) ? out : undefined;
+  return out.some((r) => r.m || r.h !== undefined || r.r !== undefined) ? out : undefined;
 }
 
 /** Whether two contents mark the same stretches the same way (undefined: no marks). */
@@ -47,24 +58,40 @@ export const sameRuns = (a: Run[] | undefined, b: Run[] | undefined): boolean =>
 
 /**
  * Runs sent for a block whose text is `text`, checked and in their one form;
- * null if they are not runs of that text with known marks.
+ * null if they are not runs of that text with known marks, links that
+ * `linkOk` takes, and references to block ids (with no marks or link).
  */
 export function parseRuns(v: unknown, text: string): Run[] | undefined | null {
   if (!Array.isArray(v) || v.length > 100_000) return null;
   for (const r of v as unknown[]) {
     if (typeof r !== 'object' || r === null || Array.isArray(r)) return null;
     const o = r as Record<string, unknown>;
-    if (typeof o.t !== 'string' || Object.keys(o).some((k) => k !== 't' && k !== 'm')) return null;
+    if (typeof o.t !== 'string' || Object.keys(o).some((k) => k !== 't' && k !== 'm' && k !== 'h' && k !== 'r')) return null;
     if (o.m !== undefined && (!Array.isArray(o.m) || !o.m.every((m) => (MARKS as readonly unknown[]).includes(m)))) return null;
+    if (o.h !== undefined && !linkOk(o.h)) return null;
+    if (o.r !== undefined && (typeof o.r !== 'string' || !BLOCK_ID.test(o.r) || o.m !== undefined || o.h !== undefined)) return null;
   }
   const runs = v as Run[];
   if (runs.map((r) => r.t).join('') !== text) return null;
   return canonRuns(runs);
 }
 
-/** The runs of a line's text nodes (JSON or live), by the editor's mark names. */
-const runsOfNodes = (nodes: { text: string; marks: string[] }[]): Run[] | undefined =>
-  canonRuns(nodes.map((n) => ({ t: n.text, m: n.marks.map((k) => MARK_OF.get(k)).filter((m): m is Mark => m !== undefined) })));
+/** A line's inline content, read the same way from JSON or a live node: text with its marks, or a reference. */
+type Inline = { text: string; marks: { type: string; href?: string }[]; ref?: string };
+
+/** The runs of a line's inline nodes, by the editor's mark names. */
+const runsOfNodes = (nodes: Inline[]): Run[] | undefined =>
+  canonRuns(nodes.map((n) => {
+    if (n.ref !== undefined) return { t: n.text, r: n.ref };
+    const href = n.marks.find((k) => k.type === LINK)?.href;
+    return { t: n.text, m: n.marks.map((k) => MARK_OF.get(k.type)).filter((m): m is Mark => m !== undefined), ...(href !== undefined ? { h: href } : {}) };
+  }));
+
+/** One inline node as `Inline`: a reference's words are those it was made with. */
+const inlineOf = (n: { type: string; text?: string | undefined; attrs?: Record<string, unknown>; marks?: { type: string; attrs?: Record<string, unknown> }[] }): Inline =>
+  n.type === BLOCK_REF
+    ? { text: (n.attrs?.text as string | undefined) ?? '', marks: [], ref: n.attrs?.refId as string }
+    : { text: n.text ?? '', marks: (n.marks ?? []).map((m) => (m.type === LINK ? { type: LINK, href: m.attrs?.href as string } : { type: m.type })) };
 const runsOf = (o: { runs?: Run[] }): { runs?: Run[] } => (o.runs ? { runs: o.runs } : {});
 
 /**
@@ -146,7 +173,7 @@ export function docToRows(doc: DocJSON): EditorRow[] {
         continue;
       }
       const [first, ...children] = b.content ?? [];
-      const nodes = (first?.content ?? []).map((t) => ({ text: t.text ?? '', marks: ((t as { marks?: { type: string }[] }).marks ?? []).map((m) => m.type) }));
+      const nodes = (first?.content ?? []).map(inlineOf);
       const text = nodes.map((n) => n.text).join('');
       const runs = runsOfNodes(nodes);
       out.push({ blockId, depth, text, ...runsOf(runs ? { runs } : {}), ...typeOf(b.attrs) });
@@ -166,10 +193,10 @@ export function readRows(doc: PMNode): (EditorRow & { pos: number })[] {
     const blockId = (node.attrs.blockId as string | null) ?? null;
     const depth = doc.resolve(pos).depth;
     if (name === 'stub') { rows.push({ blockId, depth, text: '', stub: true, pos }); return true; }
-    const nodes: { text: string; marks: string[] }[] = [];
-    node.firstChild?.forEach((t) => { nodes.push({ text: t.text ?? '', marks: t.marks.map((m) => m.type.name) }); });
+    const nodes: Inline[] = [];
+    node.firstChild?.forEach((t) => { nodes.push(inlineOf({ type: t.type.name, text: t.text, attrs: t.attrs, marks: t.marks.map((m) => ({ type: m.type.name, attrs: m.attrs })) })); });
     const runs = runsOfNodes(nodes);
-    rows.push({ blockId, depth, text: node.firstChild?.textContent ?? '', ...(runs ? { runs } : {}), ...typeOf(node.attrs), pos });
+    rows.push({ blockId, depth, text: nodes.map((n) => n.text).join(''), ...(runs ? { runs } : {}), ...typeOf(node.attrs), pos });
     return true;
   });
   return rows;

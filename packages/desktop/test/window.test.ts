@@ -22,6 +22,7 @@ type Seen = { days: string[]; rows: Row[]; types: string[]; marked: string[]; st
   focused: boolean; selection: { block?: string; text?: string }; // per sweep action: stops where the path left out a block the row below it sits in // per scrollTo action: a line's place on screen, before and after loading
   url: string; urlAtEnd: string; reloads: number; logs: string[]; // where the page came from (and was at the end); how many times it reloaded; what it logged
   lefts: { left: number; scrollbar: number }[]; // per measure action: where the page's column starts, and how wide the scrollbar is
+  refs: string[][]; links: (string | null)[][]; cited: string[]; picker: string[] | null; opened: string[]; // step 17: what references show, link addresses, how many refer to each row, the open box, links opened
   db: string[] }; // the database, read by a second connection just before the window closes
 
 let built = false;
@@ -72,7 +73,7 @@ test('the window shows the bottom of the page in an editor, nested, and the page
   assert.equal(seen.atBottom, true, 'opens at the bottom, where you left off');
   assert.equal(seen.focusedAtOpen, true, 'ready to type at once');
   assert.equal(seen.notice, '', 'nothing to warn about');
-  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'fold'] });
+  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around'] });
 });
 
 test('typing goes into the line; Enter at the end starts a new block below', { skip }, async () => {
@@ -406,7 +407,7 @@ test('in development the window loads the page from Vite\'s server; when the pag
     assert.equal(seen.urlAtEnd, url, 'and went nowhere else, not even elsewhere on the dev server');
     assert.equal(seen.rows.at(-1)!.text, '第 4 句，刷新前刚打的', 'after the reload, it is on the page: it was saved as the page went');
     assert.equal(seen.db.at(-1), '第 4 句，刷新前刚打的');
-    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'fold'], 'the same narrow surface as the built page');
+    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around'], 'the same narrow surface as the built page');
     assert.deepEqual(seen.logs.filter((l) => /Content.Security.Policy|Refused/i.test(l)), [], 'nothing the CSP had to refuse');
   } finally {
     await server.close();
@@ -776,4 +777,80 @@ test('typing **bold**, *italic*, ~~struck~~ or `code` marks the words and the ma
   assert.deepEqual(seen.db, want, 'saved as marks on the runs');
   assert.deepEqual(seen.rows.map((r) => r.unsaved), [false, false, false, false]);
   assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
+});
+
+test('typing an address and a space, or [words](address), makes a link; an address pasted over words links them; only ⌘-click opens one, outside the app', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('看 '), { now: at(7, 9, 0) });
+  store.add(text('读'), { now: at(7, 9, 1) });
+  store.add(text('选中这几个字'), { now: at(7, 9, 2) });
+  store.add(text('不是链接'), { now: at(7, 9, 3) });
+  store.close();
+  const seen = await open(db, [
+    { caret: 0, at: 'end' }, { type: 'https://example.com/a' }, { type: ' ' }, { type: '和' },
+    { caret: 1, at: 'end' }, { type: '[文档](https://example.com/b' }, { type: ')' },
+    { caret: 2, at: 'end' }, { key: 'Left', shift: true }, { key: 'Left', shift: true }, { key: 'Left', shift: true },
+    { clipboard: 'https://example.com/c' }, { key: 'v', meta: true },
+    { caret: 3, at: 'end' }, { type: ' [x](javascript:alert(1)' }, { type: ')' }, { type: ' file:///etc/passwd' }, { type: ' ' },
+    { wait: 800 },
+    { clickLink: { row: 0, meta: false } }, // a plain click: the caret goes there, nothing opens
+    { clickLink: { row: 1, meta: true } },
+  ]);
+  assert.deepEqual(seen.links, [['https://example.com/a'], ['https://example.com/b'], ['https://example.com/c'], []]);
+  assert.deepEqual(seen.db, ['看 [https://example.com/a](https://example.com/a) 和', '读[文档](https://example.com/b)', '选中这[几个字](https://example.com/c)',
+    '不是链接 [x](javascript:alert(1)) file:///etc/passwd '], 'saved as links on the runs; anything but http, https or mailto stays text');
+  assert.deepEqual(seen.opened, ['https://example.com/b'], 'only the ⌘-click opened, through the main process');
+  assert.equal(seen.urlAtEnd, seen.url, 'the window never left the page');
+  assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
+});
+
+test('(( and a few words offer blocks; Enter puts a reference in; it shows the block\'s words as they are now; the block shows that one block refers to it', { skip }, async () => {
+  const fresh = () => {
+    const { db, store } = scratch();
+    store.add(text('周五前给王总回复报价'), { now: at(7, 9, 0) });
+    store.add(text('别的事'), { now: at(7, 9, 1) });
+    store.add(text('在这里引用'), { now: at(7, 9, 2) });
+    store.close();
+    return db;
+  };
+  // The box, open.
+  const box = await open(fresh(), [{ caret: 2, at: 'end' }, { type: '：' }, { type: '（（' }, { type: '王总回复' }, { wait: 400 }]);
+  assert.deepEqual(box.picker, ['周五前给王总回复报价']);
+  // Chosen; then the block it points at is edited on the page.
+  const seen = await open(fresh(), [
+    { caret: 2, at: 'end' }, { type: '：' }, { type: '((' }, { type: '王总回复' }, { wait: 400 }, { key: 'Enter' }, { type: ' 好' },
+    { wait: 800 },
+    { caret: 0, at: 'end' }, { type: '！' },
+    { caret: 1, at: 'end' }, { type: ' ((别' }, { wait: 300 }, { key: 'Escape' }, // Escape: the text stays as typed
+    { wait: 1200 },
+  ]);
+  assert.deepEqual(seen.refs, [[], [], ['周五前给王总回复报价！']], 'the words as they are now, typed a moment ago');
+  assert.equal(seen.picker, null);
+  assert.deepEqual(seen.db, ['周五前给王总回复报价！', '别的事 ((别', '在这里引用：((周五前给王总回复报价)) 好'], 'saved with the words it had when it was made');
+  assert.deepEqual(seen.cited, ['1', '', '']);
+  assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
+});
+
+test('clicking a reference to a block far up the page jumps there, unfolding what it sits in; ⌘[ comes back; the number on a block lists who refers to it', { skip }, async () => {
+  const { db, store } = scratch();
+  const project = store.add(text('项目'), { now: at(1, 9, 0) });
+  const target = store.add(text('周五前给王总回复报价'), { parent: project.id, now: at(1, 9, 1) });
+  store.add(text('项目里的另一件'), { parent: project.id, now: at(1, 9, 2) });
+  store.fold(project.id, true);
+  for (let i = 0; i < 300; i++) store.add(text(`中间的第 ${i} 句`), { now: at(3, 8, 0) + i * 1000 });
+  store.add({ v: 1, runs: [{ t: '见 ' }, { t: '周五前给王总回复报价', r: target.id }] }, { now: at(7, 9, 0) });
+  store.close();
+  const there = await open(db, [{ wait: 300 }, { clickRef: { row: '见 周五前给王总回复报价' } }, { wait: 400 }]);
+  assert.deepEqual(there.editing, ['周五前给王总回复报价'], 'the caret is on its line');
+  assert.ok(view(there.rows).slice(0, 3).join('|') === '项目|  周五前给王总回复报价|  项目里的另一件', 'with what it sits in, unfolded');
+  assert.deepEqual(there.folded, []);
+  assert.equal(there.cited[1], '1');
+  assert.equal(there.notice, '');
+  const back = await open(db, [{ wait: 300 }, { clickRef: { row: '见 周五前给王总回复报价' } }, { key: '[', meta: true }, { wait: 300 }]);
+  assert.deepEqual(back.editing, ['见 周五前给王总回复报价'], '⌘[: back where the jump started');
+  const list = await open(db, [{ wait: 300 }, { clickRef: { row: '见 周五前给王总回复报价' } }, { wait: 500 }, { clickCited: '周五前给王总回复报价' }, { wait: 200 }]);
+  assert.deepEqual(list.picker, ['见 周五前给王总回复报价']);
+  const picked = await open(db, [{ wait: 300 }, { clickRef: { row: '见 周五前给王总回复报价' } }, { wait: 500 }, { clickCited: '周五前给王总回复报价' }, { wait: 200 }, { pick: 0 }]);
+  assert.deepEqual(picked.editing, ['见 周五前给王总回复报价']);
+  for (const s of [there, back, list, picked]) assert.deepEqual(s.logs.filter((l) => /^(error|warning)/.test(l)), []);
 });

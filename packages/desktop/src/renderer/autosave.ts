@@ -12,7 +12,9 @@ import { afterSave, forget, planSave, savedFrom, withBelow, withChunk, type Save
 
 export const SAVE_DELAY_MS = 500;
 const unsavedKey = new PluginKey<DecorationSet>('unsaved');
-const fromSave = 'wastebook-save'; // transaction meta: this change came from a save, so do not save it again
+/** Transaction meta: this change came from a save, so do not save it again. */
+export const SAVED = 'wastebook-save';
+const fromSave = SAVED;
 
 /** Marks blocks whose change was refused, as decorations: never part of the document, never saved. */
 export const Unsaved = Extension.create({
@@ -38,6 +40,8 @@ export type Autosave = {
   tookBelow(chunk: PageBelow, edge: string[]): void;
   /** These blocks left the page by unloading: not deleted, just no longer the page's business. */
   forget(ids: Set<string>): void;
+  /** The page now holds only this (a jump, step 17): what is saved is what it says. */
+  reset(chunk: PageChunk): void;
   /** Nothing on the page differs from the database (after a save: nothing was refused, nothing is waiting). */
   clean(): boolean;
   saved(): Saved;
@@ -101,6 +105,7 @@ export function startAutosave(
     took: (chunk) => { saved = withChunk(saved, chunk); },
     tookBelow: (chunk, edge) => { saved = withBelow(saved, chunk, edge); },
     forget: (ids) => { saved = forget(saved, ids); },
+    reset: (chunk) => { saved = savedFrom([...chunk.context, ...chunk.rows]); },
     clean: () => planSave(saved, readRows(editor.view.state.doc)).batch.ops.length === 0,
     saved: () => saved,
   };

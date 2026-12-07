@@ -15,14 +15,19 @@ export type BlockType = { kind: 'heading'; level: 1 | 2 | 3 } | { kind: 'todo'; 
  */
 export const MARKS = ['b', 'i', 's', 'code'] as const;
 export type Mark = (typeof MARKS)[number];
-/** A stretch of a block's text and its marks, as stored: `m` left out when there are none. */
-export type Run = { t: string; m?: Mark[] };
+/**
+ * A stretch of a block's text and its marks, as stored: `m` left out when
+ * there are none. `h`: it links to this address (step 17). `r`: it is a
+ * reference to that block, and `t` is that block's words when the reference
+ * was made (no marks, no link on it).
+ */
+export type Run = { t: string; m?: Mark[]; h?: string; r?: string };
 
 export type PageRow = {
   id: string;
   depth: number; // 0 = top level
   text: string; // the words, marks or not
-  runs?: Run[]; // present only when some of the text has marks (step 16d); its texts joined are `text`
+  runs?: Run[]; // present only when some of the text has marks, a link or a reference (steps 16d, 17); its texts joined are `text`
   type?: BlockType; // absent: plain text
   createdAt: number; // Unix ms
   rev: number; // what a save of this block checks against
@@ -55,6 +60,24 @@ export type FoldRequest = { id: string; collapsed: boolean; fit: boolean };
  * or out of sight; `big`: `fit` was asked and it does not fit; nothing was written.
  */
 export type FoldResult = { ok: true; below: PageBelow | null } | { ok: false; reason: 'gone' | 'big' };
+
+/**
+ * A block a reference points at, as it is now (step 17): its words, or
+ * `gone` if it is deleted, inside a deleted block, or not in this database.
+ */
+export type RefTarget = { id: string; text: string; gone?: true };
+
+/** A block found by search, or one that refers to another (step 17). */
+export type Found = { id: string; text: string; createdAt: number };
+
+/**
+ * The page around block `id`, to jump there (step 17): the rows above it, the
+ * block, the rows below; `context`, the blocks the first row sits in;
+ * whether that reaches the top and the bottom of the page. Folded blocks it
+ * sits in are unfolded first. `ok: false`: it is deleted, inside a deleted
+ * block, or not in this database.
+ */
+export type Around = { ok: true; context: PageRow[]; rows: PageRow[]; atTop: boolean; atBottom: boolean } | { ok: false };
 
 /** A block id, or `new:<n>` for a block the same batch adds (n = its row on the page). */
 export type Ref = string;

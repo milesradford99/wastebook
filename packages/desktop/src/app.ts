@@ -1,11 +1,11 @@
 // The desktop shell: the main process owns the database; the window only asks
 // for data, and sends its changes, through what preload.cjs exposes (ADR 0003).
-import { app, BrowserWindow, ipcMain, Menu } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, shell } from 'electron';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store } from '@wastebook/core';
-import { CHUNK_ROWS, foldRequest, pageAfter, pageBefore, parseAnchor, parseFold } from './page.ts';
+import { CHUNK_ROWS, foldRequest, openLink, pageAfter, pageAround, pageBefore, parseAnchor, parseFold, parseId, parseIds, refCounts, referrersOf, refTargets, searchBlocks } from './page.ts';
 import { applySave, parseBatch } from './save.ts';
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
@@ -14,7 +14,10 @@ export type OpenOptions = {
   show?: boolean;
   /** Vite's dev server (`npm run dev`, checked by `parseDevUrl`): load the page from it, not from build/. */
   devUrl?: string | null;
+  /** How a link the page asks to open is opened: the system's browser (or mail app) by default; the window tests record it instead. */
+  openExternal?: (url: string) => void | Promise<void>;
 };
+
 
 // Electron's default menu, except that "Paste and Match Style" is ⌘⇧V (as
 // in Notion and Logseq) instead of ⌥⇧⌘V: it pastes several lines as one
@@ -51,6 +54,23 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
   ipcMain.on('page:save', (e, batch: unknown) => {
     try {
       e.returnValue = applySave(store, parseBatch(batch));
+    } catch (err) {
+      e.returnValue = { ok: false, error: (err as Error).message };
+    }
+  });
+
+  // Step 17: links and references. Reading only, except `page:around`.
+  ipcMain.handle('link:open', (_e, url: unknown) => openLink(url, opts.openExternal ?? ((u) => shell.openExternal(u))));
+  ipcMain.handle('page:targets', (_e, ids: unknown) => refTargets(store, parseIds(ids)));
+  ipcMain.handle('page:search', (_e, q: unknown) => searchBlocks(store, q));
+  ipcMain.handle('page:referrers', (_e, id: unknown) => referrersOf(store, parseId(id)));
+  ipcMain.handle('page:counts', (_e, ids: unknown) => refCounts(store, parseIds(ids)));
+  // Synchronous, like fold: it may unfold the blocks the target sits in, and
+  // the page replaces what it holds with the answer, so nothing may be typed
+  // meanwhile.
+  ipcMain.on('page:around', (e, id: unknown) => {
+    try {
+      e.returnValue = pageAround(store, parseId(id));
     } catch (err) {
       e.returnValue = { ok: false, error: (err as Error).message };
     }

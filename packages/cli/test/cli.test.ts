@@ -165,3 +165,14 @@ test('tail and log show bold, italic, struck and code text the way Markdown writ
   wb('edit', line.ref, '没有格式了');
   assert.equal(parse(wb('tail').trim()).text, '没有格式了');
 });
+
+test('tail shows a link as [words](address), a bare address as itself, and a reference as ((its words))', async () => {
+  const { Store, text } = await import('@wastebook/core');
+  const db = join(mkdtempSync(join(tmpdir(), 'wb-')), 'cli.db');
+  const s = new Store(db);
+  const old = s.add(text('周五前回复报价'));
+  s.add({ v: 1, runs: [{ t: '看 ' }, { t: '这篇', m: ['b'], h: 'https://example.com/a' }, { t: ' 和 ' }, { t: 'https://example.com/b', h: 'https://example.com/b' }, { t: '，还有 ' }, { t: '周五前回复报价', r: old.id }] });
+  s.close();
+  const wb = (...args: string[]) => execFileSync(process.execPath, [main, ...args], { env: { ...process.env, WASTEBOOK_DB: db }, encoding: 'utf8' });
+  assert.equal(parse(wb('tail').trim().split('\n')[1]!).text, '看 [**这篇**](https://example.com/a) 和 https://example.com/b，还有 ((周五前回复报价))');
+});

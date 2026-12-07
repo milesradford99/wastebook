@@ -7,7 +7,8 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { parseType, type DocJSON } from './doc.ts';
 import type { BlockType } from '../rows.ts';
-import { Marks } from './marks.ts';
+import { Link, Marks } from './marks.ts';
+import { BlockRef, Cited, RefSearch } from './refs.ts';
 import { BlockKinds, clearTypeAtStart, clearTypeWhenEmpty, setType, typeAfterEnter } from './kinds.ts';
 import { keepEdges } from './load.ts';
 import { Dragging } from './drag.ts';
@@ -26,7 +27,7 @@ const Doc = Node.create({ name: 'doc', topNode: true, content: 'block+ | (stub b
 const Text = Node.create({ name: 'text', group: 'inline' });
 const Line = Node.create({
   name: 'line',
-  content: 'text*',
+  content: 'inline*', // text, and references to other blocks (step 17, refs.ts)
   // Keep spaces and '\n' as written (Shift+Enter). Without this, whenever the
   // editor reads typed text back from the page it turns a '\n' into a space.
   whitespace: 'pre',
@@ -239,7 +240,7 @@ const DayHeaders = Extension.create({
 });
 
 /** The editor's schema and behaviour, without a window: tests build the schema from this with `getSchema`. */
-export const extensions = [Doc, Text, Line, Block, Stub, PasteText, EditingBlock, History, DayHeaders, FoldToggles, Dragging, BlockKinds, ...Marks];
+export const extensions = [Doc, Text, Line, Block, Stub, PasteText, EditingBlock, History, DayHeaders, FoldToggles, Dragging, BlockKinds, ...Marks, Link, BlockRef, RefSearch, Cited];
 
 export function createEditor(element: HTMLElement, content: DocJSON, more: Extension[] = []): Editor {
   return new Editor({

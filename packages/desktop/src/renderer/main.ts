@@ -2,17 +2,31 @@
 // the end, ready to type, saves as you go, slides the window as you scroll
 // (loading near an edge, unloading far from it), and
 // shows the blocks the top row sits in at the top of the window.
-import type { FoldRequest, FoldResult, PageBelow, PageChunk, SaveBatch, SaveResult } from '../rows.ts';
-import { startAutosave, Unsaved } from './autosave.ts';
+import type { Around, FoldRequest, FoldResult, Found, PageBelow, PageChunk, RefTarget, SaveBatch, SaveResult } from '../rows.ts';
+import { SAVED, startAutosave, Unsaved } from './autosave.ts';
 import { rowsToDoc } from './doc.ts';
 import { createEditor } from './editor.ts';
 import { folding } from './fold.ts';
 import { startWindow } from './load.ts';
 import { startPath } from './path.ts';
+import { linkOpener } from './marks.ts';
+import { forgetTargets, refs, startCited } from './refs.ts';
 
 declare global {
   interface Window {
-    wastebook: { before(id: string | null): Promise<PageChunk>; after(id: string | null): Promise<PageBelow>; save(batch: SaveBatch): SaveResult; fold(req: FoldRequest): FoldResult };
+    wastebook: {
+      before(id: string | null): Promise<PageChunk>;
+      after(id: string | null): Promise<PageBelow>;
+      save(batch: SaveBatch): SaveResult;
+      fold(req: FoldRequest): FoldResult;
+      // Step 17: links and references.
+      openLink(url: string): Promise<boolean>;
+      targets(ids: string[]): Promise<RefTarget[]>;
+      search(query: string): Promise<Found[]>;
+      referrers(id: string): Promise<Found[]>;
+      counts(ids: string[]): Promise<[string, number][]>;
+      around(id: string): Around;
+    };
   }
 }
 
@@ -21,7 +35,10 @@ const notice = document.querySelector<HTMLElement>('.notice')!;
 
 async function start(): Promise<void> {
   try {
-    const chunk = await window.wastebook.before(null);
+    const api = window.wastebook;
+    refs.api = api; // before the editor: its references ask for their blocks' words as they are drawn
+    linkOpener.run = (href) => { void api.openLink(href); };
+    const chunk = await api.before(null);
     const editor = createEditor(page, rowsToDoc(chunk.rows, chunk.context), [Unsaved]);
     const autosave = startAutosave(editor, chunk, window.wastebook, notice);
     startPath(editor, document.querySelector<HTMLElement>('.path')!, notice);
@@ -32,6 +49,9 @@ async function start(): Promise<void> {
     window.scrollTo(0, document.documentElement.scrollHeight); // open where you left off: the bottom
     const win = startWindow(editor, window.wastebook, autosave, chunk.atTop, notice);
     folding.run = win.fold; // the fold toggles and keys (fold.ts)
+    refs.jump = (id) => { forgetTargets(); return win.jump(id); }; // a click on a reference, or on a block that refers to one (refs.ts)
+    refs.back = win.back; // ⌘[
+    startCited(editor, SAVED); // how many blocks refer to each block on the page
     await win.ready; // more, if that is not a screenful
   } catch (e) {
     const p = document.createElement('p');
@@ -41,5 +61,10 @@ async function start(): Promise<void> {
   }
   document.body.dataset.ready = '1';
 }
+
+// While ⌘ (Ctrl off macOS) is held, links look clickable: ⌘-click opens one (marks.ts).
+const modHeld = (e: KeyboardEvent | MouseEvent) => { if (e.metaKey || e.ctrlKey) document.body.dataset.mod = '1'; else delete document.body.dataset.mod; };
+for (const type of ['keydown', 'keyup', 'mousemove'] as const) window.addEventListener(type, modHeld);
+window.addEventListener('blur', () => { delete document.body.dataset.mod; });
 
 void start();

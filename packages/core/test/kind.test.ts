@@ -119,10 +119,11 @@ test('a database from step 16b upgrades in place: every block becomes text, noth
   const db = new DatabaseSync(path);
   db.exec('BEGIN');
   db.exec('DROP TRIGGER blocks_rev_steps');
+  db.exec('DROP TRIGGER block_refs_insert; DROP TRIGGER block_refs_update; DROP TABLE block_refs'); // step 17 came later
   db.exec('ALTER TABLE blocks DROP COLUMN props');
   db.exec('ALTER TABLE blocks DROP COLUMN kind');
   db.exec(`CREATE TRIGGER blocks_rev_steps BEFORE UPDATE ON blocks WHEN 0 BEGIN SELECT 1; END`);
-  db.exec(`PRAGMA user_version = ${SCHEMA_VERSION - 1}`);
+  db.exec('PRAGMA user_version = 8');
   db.exec('COMMIT');
   db.close();
   const after = new Store(path);

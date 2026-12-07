@@ -11,7 +11,10 @@
 //
 // Code takes no other marks, and the markers do nothing inside it, so
 // '**' in a code span stays as written.
-import { Mark, markInputRule } from '@tiptap/core';
+import { InputRule, Mark, markInputRule } from '@tiptap/core';
+import { Plugin } from '@tiptap/pm/state';
+import { LINK } from './doc.ts';
+import { linkBeforeEnd, linkOk } from './links.ts';
 
 // Opening marker not right after another of its kind (or, for '*' and '_',
 // after a Latin letter or a digit: a Chinese character is fine); no space just inside either marker; the closing
@@ -61,3 +64,74 @@ export const Code = Mark.create({
 
 /** The marks, in the order of MARKS (rows.ts): the schema ranks marks in this order. */
 export const Marks = [Bold, Italic, Strike, Code];
+
+// Links (step 17). A link is a mark too: `link`, with its address as `href`
+// (saved as the run's `h`). Only an http, https or mailto address (`linkOk`);
+// anything else is never made into a link, and pasted HTML with one is read
+// as plain text.
+//
+// Made three ways: type an address and then a space or Chinese punctuation
+// (it becomes a link, as in Logseq and Notion); type '[words](address)' (the
+// words become a link to it, as in Markdown); or select words and paste an
+// address over them (paste.ts). ⌘-click (Ctrl-click off macOS) opens it in
+// the system's browser, through the main process, which checks it again. A
+// plain click only places the caret, so the words can still be edited.
+// Typing at the end of a link does not extend it (inclusive: false).
+const MD_LINK = /\[([^[\]\n]+)\]\(([^()\s]+)\)$/;
+
+/** Set once the window is up (main.ts): opens a link outside the app. Until then, and in Node tests, nothing opens. */
+export const linkOpener: { run: ((href: string) => void) | null } = { run: null };
+
+export const Link = Mark.create({
+  name: LINK,
+  inclusive: false,
+  addAttributes: () => ({
+    href: {
+      default: null,
+      parseHTML: (el) => el.getAttribute('href'),
+      renderHTML: (a) => ({ href: a.href as string, title: a.href as string }),
+    },
+  }),
+  parseHTML: () => [{ tag: 'a[href]', getAttrs: (el) => (linkOk((el as HTMLElement).getAttribute('href')) ? null : false) }],
+  renderHTML: ({ HTMLAttributes }) => ['a', { ...HTMLAttributes, rel: 'noopener noreferrer' }, 0],
+  addInputRules() {
+    return [
+      new InputRule({
+        find: MD_LINK,
+        handler: ({ state, range, match }) => {
+          const [, words, href] = match;
+          if (!words || !linkOk(href)) return null;
+          state.tr.replaceWith(range.from, range.to, state.schema.text(words, [this.type.create({ href })]));
+          state.tr.removeStoredMark(this.type);
+        },
+      }),
+      new InputRule({
+        // Called with the line's words up to the caret and what was just typed.
+        find: (text) => {
+          const at = linkBeforeEnd(text);
+          return at ? { index: at.from, text: text.slice(at.from), data: at } : null;
+        },
+        handler: ({ state, range, match }) => {
+          const { href } = match.data as { href: string };
+          state.tr.addMark(range.from, range.from + href.length, this.type.create({ href }));
+        },
+      }),
+    ];
+  },
+  addProseMirrorPlugins: () => [
+    new Plugin({
+      props: {
+        // ⌘-click on a link opens it; the click does nothing else.
+        handleClick: (_view, _pos, event) => {
+          if (!(event.metaKey || event.ctrlKey)) return false;
+          const href = (event.target as HTMLElement | null)?.closest?.('a')?.getAttribute('href');
+          if (!linkOk(href)) return false;
+          linkOpener.run?.(href);
+          return true;
+        },
+        // The browser itself never follows a link in the page (app.ts refuses it too).
+        handleDOMEvents: { click: (_view, event) => { if ((event.target as HTMLElement | null)?.closest?.('a')) event.preventDefault(); return false; } },
+      },
+    }),
+  ],
+});

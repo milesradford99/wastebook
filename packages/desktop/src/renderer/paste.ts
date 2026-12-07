@@ -26,6 +26,10 @@
 // block takes its kind, as typing the marker there would do); anywhere else
 // it starts a block of its own at the caret, as if Enter were pressed there.
 //
+// Links (step 17): an address in the pasted text becomes a link (links.ts,
+// `findLinks`), as typing one does. An address pasted over selected words in
+// one line makes those words a link to it.
+//
 // Rich text from other apps (a web page, Notes, VS Code) is pasted from its
 // plain text: blocks have no formatting yet (step 16d), and the plain text
 // keeps the line breaks as shown. What this editor copied itself (its HTML
@@ -37,6 +41,21 @@ import type { EditorView } from '@tiptap/pm/view';
 import { folding, foldedHoldsBlocks } from './fold.ts';
 import { markerAt, setType } from './kinds.ts';
 import type { BlockType } from '../rows.ts';
+import { LINK } from './doc.ts';
+import { findLinks, linkOk } from './links.ts';
+
+/** A line's words as text nodes, any address in them a link. */
+export function linkedText(schema: Schema, t: string): PMNode[] {
+  const out: PMNode[] = [];
+  let at = 0;
+  for (const l of findLinks(t)) {
+    if (l.from > at) out.push(schema.text(t.slice(at, l.from)));
+    out.push(schema.text(t.slice(l.from, l.to), [schema.marks[LINK]!.create({ href: l.href })]));
+    at = l.to;
+  }
+  if (at < t.length) out.push(schema.text(t.slice(at)));
+  return out;
+}
 
 /** A pasted line: its text, its level, and the type its marker asked for (the marker as written in `marker`, '' if none). */
 export type PastedLine = { text: string; level: number; type: BlockType | null; marker: string };
@@ -100,14 +119,14 @@ export function outlineOf(text: string): PastedLine[] {
 function sliceOf(schema: Schema, lines: PastedLine[]): Slice {
   if (lines.length === 0) return Slice.empty;
   const textOf = (i: number) => (i === 0 ? lines[0]!.marker : '') + lines[i]!.text;
-  if (lines.length === 1) return new Slice(Fragment.from(textOf(0) ? schema.text(textOf(0)) : []), 0, 0);
+  if (lines.length === 1) return new Slice(Fragment.from(linkedText(schema, textOf(0))), 0, 0);
   const block = (i: number): [PMNode, number] => {
     const under: PMNode[] = [];
     let j = i + 1;
     while (j < lines.length && lines[j]!.level > lines[i]!.level) { const [n, next] = block(j); under.push(n); j = next; }
     const t = textOf(i);
     const attrs = i > 0 && lines[i]!.type ? { blockType: lines[i]!.type } : null;
-    return [schema.nodes.block!.create(attrs, [schema.nodes.line!.create(null, t ? schema.text(t) : null), ...under]), j];
+    return [schema.nodes.block!.create(attrs, [schema.nodes.line!.create(null, linkedText(schema, t)), ...under]), j];
   };
   const top: PMNode[] = [];
   for (let i = 0; i < lines.length;) { const [n, next] = block(i); top.push(n); i = next; }
@@ -139,7 +158,7 @@ export function pasteTr(state: EditorState, text: string): Transaction {
 /** ⌘⇧V: the whole text into the caret's line. */
 const plainSlice = (schema: Schema, text: string) => {
   const t = text.replace(/\r\n?/g, '\n');
-  return new Slice(t ? Fragment.from(schema.text(t)) : Fragment.empty, 0, 0);
+  return new Slice(Fragment.from(linkedText(schema, t)), 0, 0);
 };
 
 // How ProseMirror read the paste under way: from its plain text as ⌘⇧V
@@ -171,12 +190,22 @@ export const PasteText = Extension.create({
           const text = event.clipboardData?.getData('text/plain') ?? '';
           // ⌘⇧V, or blocks this editor copied (HTML with data-pm-slice): ProseMirror's slice as it is.
           const ours = how === 'plain' || (how === null && (html.includes('data-pm-slice') || text === ''));
+          // An address pasted over words selected in one line: those words link to it.
+          if (!ours && linkOver(view.state, text.trim())) { view.dispatch(linkOver(view.state, text.trim())!.setMeta('paste', true).setMeta('uiEvent', 'paste')); return true; }
           return paste(view, ours ? (s) => s.tr.replaceSelection(slice) : (s) => pasteTr(s, text), ours);
         },
       },
     }),
   ],
 });
+
+/** The words selected in one line made a link to `href`, if `href` is an address and there are such words; else null. */
+export function linkOver(state: EditorState, href: string): Transaction | null {
+  const { $from, $to, empty } = state.selection;
+  if (empty || !linkOk(href) || $from.parent !== $to.parent || $from.parent.type.name !== 'line') return null;
+  const link = state.schema.marks[LINK]!;
+  return state.tr.removeMark($from.pos, $to.pos, link).addMark($from.pos, $to.pos, link.create({ href }));
+}
 
 /**
  * Put what `make` builds in place, as ProseMirror's own paste does. If

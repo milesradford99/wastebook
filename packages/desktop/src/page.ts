@@ -1,7 +1,7 @@
 // What the window is given to show: plain values only, so nothing but data
 // crosses from the main process to the page.
-import { NotFoundError, hasMarks, plainText, type Block, type Kind, type OutlineRow, type Props, type Store } from '@wastebook/core';
-import type { BlockType, FoldRequest, FoldResult, PageBelow, PageChunk, PageRow } from './rows.ts';
+import { BLOCK_ID, NotFoundError, linkOk, hasMarks, plainText, type Block, type Kind, type OutlineRow, type Props, type Store } from '@wastebook/core';
+import type { Around, BlockType, FoldRequest, FoldResult, Found, PageBelow, PageChunk, PageRow, RefTarget } from './rows.ts';
 import { subtreeOf } from './renderer/doc.ts'; // pure, no imports at run time: shared with the page
 
 export type { PageBelow, PageChunk, PageRow };
@@ -31,7 +31,7 @@ const toRow = ({ block, depth }: OutlineRow): PageRow => {
     id: block.id,
     depth,
     text: plainText(block.content),
-    ...(hasMarks(block.content) ? { runs: block.content.runs } : {}), // step 16d: only when there are marks
+    ...(hasMarks(block.content) ? { runs: block.content.runs } : {}), // steps 16d, 17: only when there are marks, links or references
     ...(type ? { type } : {}),
     createdAt: block.createdAt,
     rev: block.rev,
@@ -90,4 +90,90 @@ export function parseAnchor(v: unknown): string | null {
   if (v === null) return null;
   if (typeof v === 'string' && v.length > 0 && v.length <= 64) return v;
   throw new Error('expected a block id or null');
+}
+
+/** What the page sends as a list of block ids (step 17): at most `max`, each shaped like one. Anything else is refused. */
+export function parseIds(v: unknown, max = 1000): string[] {
+  if (!Array.isArray(v) || v.length > max || !v.every((x) => typeof x === 'string' && BLOCK_ID.test(x))) throw new Error('expected a list of block ids');
+  return v as string[];
+}
+
+/** What the page sends as one block id (step 17). */
+export function parseId(v: unknown): string {
+  if (typeof v !== 'string' || !BLOCK_ID.test(v)) throw new Error('expected a block id');
+  return v;
+}
+
+/** A block is in sight: it exists, it is not deleted, and nothing it sits in is. */
+const inSight = (store: Store, b: Block | undefined): b is Block =>
+  b !== undefined && b.deletedAt === null && store.ancestors(b.id).every((a) => a.deletedAt === null);
+
+/** The blocks these references point at, as they are now (step 17). */
+export function refTargets(store: Store, ids: string[]): RefTarget[] {
+  return ids.map((id) => {
+    const b = store.get(id);
+    return inSight(store, b) ? { id, text: plainText(b.content) } : { id, text: '', gone: true as const };
+  });
+}
+
+const found = (b: Block): Found => ({ id: b.id, text: plainText(b.content), createdAt: b.createdAt });
+
+/** How many blocks the `((` box offers at most (step 17). */
+export const SEARCH_ROWS = 8;
+
+/** Blocks for the `((` box (step 17): `Store.search`, newest first. A query over 200 characters is refused. */
+export function searchBlocks(store: Store, query: unknown, limit = SEARCH_ROWS): Found[] {
+  if (typeof query !== 'string' || query.length > 200) throw new Error('expected a search query');
+  return store.search(query, limit).map(found);
+}
+
+/** The blocks that refer to block `id` (step 17), newest first. */
+export function referrersOf(store: Store, id: string, limit = 50): Found[] {
+  return store.referrers(id, limit).map(found);
+}
+
+/** How many blocks refer to each of these (step 17); blocks nothing refers to are left out. */
+export function refCounts(store: Store, ids: string[]): [string, number][] {
+  return [...store.refCounts(ids)];
+}
+
+/**
+ * The page around block `id`, to jump there (step 17): `limit` rows at most,
+ * half above it. Folded blocks it sits in are unfolded first (each its own
+ * fold op, as if unfolded by hand), so it is on the page.
+ */
+export function pageAround(store: Store, id: string, limit: number = CHUNK_ROWS): Around {
+  try {
+    return store.transaction(() => {
+      const self = store.get(id);
+      if (!inSight(store, self)) throw new NotFoundError(`block ${id}`);
+      const up = store.ancestors(id);
+      for (const a of up) if (a.collapsed) store.fold(a.id, false);
+      const half = Math.floor(limit / 2);
+      const before = store.rowsBefore(id, half);
+      const after = store.rowsAfter(id, limit - half - 1);
+      return {
+        ok: true as const,
+        context: before.context.map(toRow),
+        rows: [...before.rows, { block: store.get(id)!, depth: up.length }, ...after.rows].map(toRow),
+        atTop: before.atTop,
+        atBottom: after.atBottom,
+      };
+    });
+  } catch (e) {
+    if (e instanceof NotFoundError) return { ok: false };
+    throw e;
+  }
+}
+
+/**
+ * Open a link from the page (step 17) outside the app: only an http, https or
+ * mailto address (`linkOk`, the same check the content had when it was
+ * stored), checked again here because the page is not trusted. Never in this
+ * window, never another app's scheme. True if it was opened.
+ */
+export async function openLink(url: unknown, open: (url: string) => void | Promise<void>): Promise<boolean> {
+  if (!linkOk(url)) return false;
+  await open(url);
+  return true;
 }

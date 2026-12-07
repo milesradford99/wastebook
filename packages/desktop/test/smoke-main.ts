@@ -11,7 +11,7 @@ import { pageBefore } from '../src/page.ts';
 type Action =
   | { caret: number; at: number | 'start' | 'end' } // put the caret in the n-th block's line ('start' clicks there)
   | { type: string } // text, as if typed
-  | { key: 'Enter' | 'Backspace' | 'Tab' | 'Up' | 'Down' | 'Left' | 'Right' | 'z' | 'a' | 'b' | 'c' | 'e' | 'v'; meta?: boolean; shift?: boolean; alt?: boolean }
+  | { key: 'Enter' | 'Backspace' | 'Tab' | 'Up' | 'Down' | 'Left' | 'Right' | 'Escape' | 'z' | 'a' | 'b' | 'c' | 'e' | 'v' | '['; meta?: boolean; shift?: boolean; alt?: boolean }
   | { clipboard: string; html?: string } // put this on the clipboard (plain text, and HTML as another app would add it), for a ⌘V or ⌘⇧V that follows
   | { scrollTo: number } // scroll to this many pixels from the top, and wait for any loading it starts to finish
   | { stepDown: number; times: number } // scroll down this many pixels, `times` times; each time, check the line in view after loading settles
@@ -31,7 +31,15 @@ type Action =
   // `cancel`: press Escape before letting go.
   | { drag: { from: number; to: number | string; where: 'before' | 'after' | 'child'; viaTop?: number; cancel?: boolean } }
   | { pressBullet: number } // press and release on the n-th row's bullet without moving: a click, not a drag
-  | { check: number }; // click the box in front of the n-th row's to-do (step 16c)
+  | { check: number } // click the box in front of the n-th row's to-do (step 16c)
+  // Step 17: a real click on the k-th reference in the row with this text
+  // (or the n-th row); a click on its k-th link, with ⌘ (Ctrl off macOS)
+  // held or not; a click on the number of blocks that refer to the row; a
+  // click on the k-th item of the box that is open.
+  | { clickRef: { row: number | string; k?: number } }
+  | { clickLink: { row: number | string; k?: number; meta: boolean } }
+  | { clickCited: number | string }
+  | { pick: number };
 
 // A block's kind as Markdown would start its line (step 16c): '## ', '[ ] ', '[x] ', '> ', or nothing for text.
 const mark = (r: { type?: { kind: string; level?: number; done?: boolean } }): string =>
@@ -39,8 +47,13 @@ const mark = (r: { type?: { kind: string; level?: number; done?: boolean } }): s
 
 // A row's text with its marks (step 16d) the way Markdown writes them.
 const WRAP: Record<string, string> = { b: '**', i: '*', s: '~~', code: '`' };
-const md = (r: { text: string; runs?: { t: string; m?: string[] }[] }): string =>
-  (r.runs ?? [{ t: r.text }]).map((x) => (x.m ?? []).map((m) => WRAP[m]).join('') + x.t + [...(x.m ?? [])].reverse().map((m) => WRAP[m]).join('')).join('');
+// A link (step 17) as [words](address), a reference as ((words)).
+const md = (r: { text: string; runs?: { t: string; m?: string[]; h?: string; r?: string }[] }): string =>
+  (r.runs ?? [{ t: r.text }]).map((x) => {
+    if (x.r !== undefined) return `((${x.t}))`;
+    const w = (x.m ?? []).map((m) => WRAP[m]).join('') + x.t + [...(x.m ?? [])].reverse().map((m) => WRAP[m]).join('');
+    return x.h !== undefined ? `[${w}](${x.h})` : w;
+  }).join('');
 
 // The database as the page shows it, read through a separate connection.
 function dbView(path: string): string[] {
@@ -60,7 +73,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // Anything that throws ends the run at once with the reason, instead of
 // leaving the window open until the test's timeout.
 app.whenReady().then(async () => {
-  const win = await openWindow(process.env.WASTEBOOK_DB!, { show: false, devUrl: parseDevUrl(process.env.WASTEBOOK_DEV_URL) });
+  const opened: string[] = []; // links the page asked to open (step 17): recorded, never opened
+  const win = await openWindow(process.env.WASTEBOOK_DB!, { show: false, devUrl: parseDevUrl(process.env.WASTEBOOK_DEV_URL), openExternal: (u) => { opened.push(u); } });
   const wc = win.webContents;
   const url = wc.getURL();
   let reloads = 0;
@@ -275,6 +289,34 @@ app.whenReady().then(async () => {
       await sleep(60);
       continue;
     }
+    if ('clickRef' in a || 'clickLink' in a || 'clickCited' in a || 'pick' in a) {
+      // Where to click: the middle of the thing, scrolled into view. A row is
+      // its index among the rows, or the row whose line has this text.
+      const find = 'clickRef' in a ? { row: a.clickRef.row, sel: '.ref', k: a.clickRef.k ?? 0 }
+        : 'clickLink' in a ? { row: a.clickLink.row, sel: 'a', k: a.clickLink.k ?? 0 }
+        : 'clickCited' in a ? { row: a.clickCited, sel: ':scope > .cited', k: 0 }
+        : { row: null, sel: '.picker:not([hidden]) .item', k: a.pick };
+      const at = await js(`(() => {
+        const want = ${JSON.stringify(find)};
+        const rows = [...document.querySelectorAll('.block:not(.stub)')];
+        const b = want.row === null ? document : typeof want.row === 'number' ? rows[want.row] : rows.find((x) => x.querySelector(':scope > .line').textContent === want.row);
+        if (!b) throw new Error('no row ' + want.row);
+        const scope = want.row === null || want.sel.startsWith(':scope') ? b : b.querySelector(':scope > .line');
+        const el = scope.querySelectorAll(want.sel)[want.k];
+        if (!el) throw new Error('nothing to click: ' + want.sel + ' #' + want.k + ' in row ' + want.row);
+        el.scrollIntoView({ block: 'nearest' });
+        const r = el.getBoundingClientRect();
+        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+      })()`);
+      const mod = process.platform === 'darwin' ? 'meta' : 'control';
+      const modifiers = 'clickLink' in a && a.clickLink.meta ? [mod as 'meta' | 'control'] : [];
+      wc.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y, modifiers });
+      wc.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1, modifiers });
+      wc.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1, modifiers });
+      await sleep(150);
+      await settled();
+      continue;
+    }
     if ('externalFold' in a) {
       const s = new Store(process.env.WASTEBOOK_DB!);
       s.fold(pageBefore(s, null, 1_000_000).rows[a.externalFold]!.id, true);
@@ -405,6 +447,13 @@ app.whenReady().then(async () => {
     topRow: (() => { const y = document.querySelector('.path')?.getBoundingClientRect().bottom ?? 0;
       return [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => l.getBoundingClientRect().bottom > y)?.textContent ?? null; })(),
     images: document.querySelectorAll('img').length,
+    // Step 17: per row, the words each reference shows (struck: '~~' around
+    // them), the address of each link, and how many blocks refer to it; the
+    // box that is open, if any: its items' words, or its hint.
+    refs: [...document.querySelectorAll('.block:not(.stub) > .line')].map((l) => [...l.querySelectorAll('.ref')].map((r) => (r.classList.contains('gone') ? '~~' + r.textContent + '~~' : r.textContent))),
+    links: [...document.querySelectorAll('.block:not(.stub) > .line')].map((l) => [...l.querySelectorAll('a')].map((x) => x.getAttribute('href'))),
+    cited: [...document.querySelectorAll('.block:not(.stub)')].map((b) => b.querySelector(':scope > .cited')?.textContent ?? ''),
+    picker: (() => { const p = document.querySelector('.picker:not([hidden])'); return p ? [...p.querySelectorAll('.words, .hint')].map((x) => x.textContent) : null; })(),
     focused: document.activeElement?.classList.contains('ProseMirror') ?? false,
     selection: (() => {
       const node = document.querySelector('.ProseMirror-selectednode');
@@ -416,7 +465,7 @@ app.whenReady().then(async () => {
     notice: document.querySelector('.notice')?.textContent ?? '',
     page: { require: typeof require, process: typeof process, api: Object.keys(window.wastebook) },
   })`);
-  console.log('SMOKE ' + JSON.stringify({ ...seen, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
+  console.log('SMOKE ' + JSON.stringify({ ...seen, opened, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
   app.quit();
 }).catch((e: Error) => {
   console.error(`SMOKE-FAILED ${e.message}`);

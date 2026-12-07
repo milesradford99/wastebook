@@ -273,3 +273,71 @@ body { background: Canvas; }
   background: var(--note-bg);
   color: color-mix(in srgb, var(--ink) 85%, var(--warn));
 }
+
+/* Links (step 17, marks.ts): in the accent colour, underlined faintly. A
+   plain click edits the words, so the pointer is the text caret; with ⌘ held
+   (body[data-mod]) it is a hand, and ⌘-click opens the link. */
+.line a { color: var(--accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 35%, transparent); text-underline-offset: 2px; cursor: text; }
+body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--accent); }
+
+/* A reference to another block (refs.ts): its words now, on a soft
+   background, so it reads as part of the sentence but not as your own
+   typing. A click goes there. A block deleted since: its old words, struck. */
+.line .ref {
+  padding: 0 0.25em;
+  border-radius: 4px;
+  background: var(--note-bg);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--accent) 40%, transparent);
+  cursor: pointer;
+  white-space: pre-wrap;
+}
+.line .ref:hover { box-shadow: inset 0 -1px 0 var(--accent); }
+.line .ref.gone { color: var(--muted); text-decoration: line-through; }
+
+/* How many blocks refer to this one: a small number left of the time. */
+.block > .cited {
+  position: absolute;
+  right: 3.3em;
+  top: calc((var(--lh) - 18px) / 2);
+  min-width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--note-bg);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  user-select: none;
+  z-index: 1;
+}
+.block > .cited:hover { color: var(--accent); }
+/* The line keeps clear of the number too. */
+.block:has(> .cited) > .line { padding-right: 5.5em; }
+
+/* A box of blocks to choose from (refs.ts): the (( search, and the blocks that refer to one. */
+.picker {
+  position: fixed;
+  z-index: 3;
+  width: 360px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: Canvas;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.12);
+  font-size: 13px;
+}
+.picker .item { display: flex; gap: 8px; align-items: baseline; padding: 5px 8px; border-radius: 5px; cursor: pointer; }
+.picker .item.chosen, .picker .item:hover { background: var(--selected); }
+.picker .words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker .when { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.picker .hint { padding: 5px 8px; color: var(--muted); }
+
+/* Where a jump landed (load.ts): its line glows for a moment. */
+.line.flash::before { content: ''; position: absolute; inset: 0 -4px; z-index: -1; border-radius: 4px; background: var(--selected); animation: flash 1.2s ease-out forwards; }
+@keyframes flash { to { opacity: 0; } }

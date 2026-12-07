@@ -10,7 +10,7 @@ import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey, TextSelection, type Transaction } from '@tiptap/pm/state';
 import { ReplaceAroundStep } from '@tiptap/pm/transform';
 import { dragging } from './drag.ts';
-import type { FoldRequest, FoldResult, PageBelow, PageChunk, PageRow } from '../rows.ts';
+import type { Around, FoldRequest, FoldResult, PageBelow, PageChunk, PageRow } from '../rows.ts';
 import { readRows, rowBlock, rowsToDoc, stubChain, subtreeOf, tailChain, type DocJSON, type EditorRow } from './doc.ts';
 import type { Saved } from './save-plan.ts';
 
@@ -340,6 +340,7 @@ type Autosave = {
   took(chunk: PageChunk): void;
   tookBelow(chunk: PageBelow, edge: string[]): void;
   forget(ids: Set<string>): void;
+  reset(chunk: PageChunk): void;
   clean(): boolean;
   saved(): Saved;
 };
@@ -360,11 +361,11 @@ export const TRIM_SCREENS = 4;
  */
 export function startWindow(
   editor: Editor,
-  api: { before(id: string | null): Promise<PageChunk>; after(id: string | null): Promise<PageBelow>; fold(req: FoldRequest): FoldResult },
+  api: { before(id: string | null): Promise<PageChunk>; after(id: string | null): Promise<PageBelow>; fold(req: FoldRequest): FoldResult; around(id: string): Around },
   autosave: Autosave,
   atTop0: boolean,
   notice: HTMLElement,
-): { ready: Promise<void>; fold: FoldRun } {
+): { ready: Promise<void>; fold: FoldRun; jump(id: string): boolean; back(): boolean } {
   const { view } = editor;
   const edges = { atTop: atTop0, atBottom: true };
   let busy = false;
@@ -536,9 +537,58 @@ export function startWindow(
     return true;
   };
 
+  // Jump to block `id` (step 17: a reference, or the list of blocks that
+  // refer to one). If its line is on the page, the caret goes there. If not,
+  // the page is replaced with the stretch around it (`page:around`, which
+  // unfolds any folded block it sits in): like unloading everything, that
+  // needs a clean page, and the page then knows only what came in. Not in
+  // undo history: undo items for rows that left are dropped by mapping, as
+  // with any unloading. ⌘[ goes back to where the last jump started.
+  let cameFrom: string | null = null;
+  const here = (): string | null => {
+    const { $from } = view.state.selection;
+    if ($from.parent.type.name === 'line' && view.hasFocus()) {
+      const id = $from.node(-1).attrs.blockId as string | null;
+      if (id !== null && autosave.saved().blocks.has(id)) return id;
+    }
+    const first = lines().find((l) => l.getBoundingClientRect().bottom > 0);
+    return first ? idOf(first) : null;
+  };
+  const jump = (id: string): boolean => {
+    if (busy || view.composing) return false;
+    const from = here();
+    const at = find(view.state.doc, id);
+    if (at < 0 || view.state.doc.nodeAt(at)!.type.name !== 'block') {
+      autosave.flush();
+      if (!autosave.clean()) { notice.textContent = '有块没存上，先不跳：跳过去时窗口要换成那一块附近的内容，没存上的改动会丢。'; return false; }
+      const r = api.around(id);
+      if (!r.ok) { notice.textContent = '要去的那一块已经删掉了，或者在删掉的块里。'; return false; }
+      const tr = view.state.tr;
+      tr.replaceWith(0, tr.doc.content.size, view.state.schema.nodeFromJSON(rowsToDoc(r.rows, r.context)).content);
+      asLoading(tr);
+      tr.setMeta(BOTTOM_OPEN, !r.atBottom);
+      view.dispatch(tr);
+      autosave.reset({ context: r.context, rows: r.rows, atTop: r.atTop });
+      edges.atTop = r.atTop;
+      edges.atBottom = r.atBottom;
+      mark();
+    }
+    cameFrom = from === id ? cameFrom : from;
+    const pos = find(view.state.doc, id);
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos + 2)));
+    view.focus();
+    const line = view.dom.querySelector<HTMLElement>(`[data-block-id="${id}"] > .line`);
+    line?.scrollIntoView({ block: 'center' });
+    line?.classList.add('flash');
+    setTimeout(() => line?.classList.remove('flash'), 1200);
+    void slide(); // fill in above and below
+    return true;
+  };
+  const back = (): boolean => (cameFrom === null ? false : jump(cameFrom));
+
   mark();
   window.addEventListener('scroll', () => { if (!busy) void slide(); }, { passive: true });
-  return { ready: slide(), fold };
+  return { ready: slide(), fold, jump, back };
 }
 
 /** Fold (`collapse`) or unfold the block at `pos`; true if it was done. See startWindow. */

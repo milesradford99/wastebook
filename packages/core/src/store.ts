@@ -352,6 +352,34 @@ const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
        AND NEW.created_at IS OLD.created_at AND NEW.deleted_at IS OLD.deleted_at
      THEN OLD.rev ELSE OLD.rev + 1 END)
    BEGIN SELECT RAISE(ABORT, 'blocks: rev must increase by exactly 1 (a fold alone keeps it)'); END;`,
+
+  // 10 (step 17): which block refers to which. A reference lives in the
+  // content (a run with `r`, content.ts); this table only lists them, so
+  // "who refers to this block" is one index lookup instead of reading every
+  // block. It is derived (ADR 0001): local, not synced, not in the op log,
+  // and rebuilt from content by the last statement here. Triggers keep it in
+  // step with every write to content, so no writer can forget it. The block
+  // referred to may not be in this database (not synced yet, say): no
+  // foreign key. A rebuild of blocks must write these triggers out again.
+  `CREATE TABLE block_refs (
+     dst_id  TEXT NOT NULL,     -- the block referred to
+     src_rid INTEGER NOT NULL,  -- the block whose content refers to it (blocks.rid)
+     PRIMARY KEY (dst_id, src_rid)
+   ) WITHOUT ROWID;
+   CREATE INDEX block_refs_src ON block_refs(src_rid);
+   CREATE TRIGGER block_refs_insert AFTER INSERT ON blocks
+   BEGIN
+     INSERT OR IGNORE INTO block_refs (dst_id, src_rid)
+       SELECT json_extract(value, '$.r'), NEW.rid FROM json_each(NEW.content, '$.runs') WHERE json_extract(value, '$.r') IS NOT NULL;
+   END;
+   CREATE TRIGGER block_refs_update AFTER UPDATE OF content ON blocks
+   BEGIN
+     DELETE FROM block_refs WHERE src_rid = OLD.rid;
+     INSERT OR IGNORE INTO block_refs (dst_id, src_rid)
+       SELECT json_extract(value, '$.r'), NEW.rid FROM json_each(NEW.content, '$.runs') WHERE json_extract(value, '$.r') IS NOT NULL;
+   END;
+   INSERT OR IGNORE INTO block_refs (dst_id, src_rid)
+     SELECT json_extract(j.value, '$.r'), b.rid FROM blocks b, json_each(b.content, '$.runs') j WHERE json_extract(j.value, '$.r') IS NOT NULL;`,
 ];
 
 /** The schema version a fully upgraded database has. */
@@ -695,6 +723,56 @@ export class Store {
     return out;
   }
 
+  /**
+   * Live blocks whose content refers to block `id` (step 17), most recently
+   * written first, at most `limit`. Blocks inside a deleted block are out of
+   * sight, so they are left out, as in search.
+   */
+  referrers(id: string, limit: number): Block[] {
+    const rows = this.db
+      .prepare(`SELECT b.* FROM block_refs r JOIN blocks b ON b.rid = r.src_rid
+                WHERE r.dst_id = ? AND b.space_id = ? AND b.deleted_at IS NULL ORDER BY b.rid DESC`)
+      .iterate(id, this.spaceId) as Iterable<Row>;
+    const out: Block[] = [];
+    for (const r of rows) {
+      if (!this.inSight(r)) continue;
+      out.push(toBlock(r));
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  /**
+   * How many live blocks in sight refer to each of these blocks (step 17), in
+   * one query. Blocks nothing refers to are left out.
+   */
+  refCounts(ids: string[]): Map<string, number> {
+    const out = new Map<string, number>();
+    if (ids.length === 0) return out;
+    const rows = this.db
+      .prepare(`SELECT r.dst_id AS dst, b.parent_id AS parent_id, b.id AS id FROM block_refs r JOIN blocks b ON b.rid = r.src_rid
+                WHERE r.dst_id IN (SELECT value FROM json_each(?)) AND b.space_id = ? AND b.deleted_at IS NULL`)
+      .all(JSON.stringify(ids), this.spaceId) as Row[];
+    for (const r of rows) if (this.inSight(r)) out.set(r.dst as string, (out.get(r.dst as string) ?? 0) + 1);
+    return out;
+  }
+
+  /**
+   * The blocks block `id` sits in, outermost first (not the block itself);
+   * empty for a top-level block. Throws NotFoundError if it does not exist.
+   */
+  ancestors(id: string): Block[] {
+    const self = this.get(id);
+    if (!self) throw new NotFoundError(`block ${id}`);
+    const out: Block[] = [];
+    for (let p = self.parentId; p !== null;) {
+      const b = this.get(p)!;
+      out.unshift(b);
+      p = b.parentId;
+    }
+    return out;
+  }
+
   get(id: string): Block | undefined {
     const row = this.db.prepare('SELECT * FROM blocks WHERE space_id = ? AND id = ?').get(this.spaceId, id) as Row | undefined;
     return row ? toBlock(row) : undefined;
@@ -834,6 +912,12 @@ export class Store {
       .prepare('SELECT order_key FROM blocks WHERE space_id = ? AND parent_id IS ? ORDER BY order_key DESC, id DESC LIMIT 1')
       .get(this.spaceId, parentId) as Row | undefined;
     return { parentId, orderKey: appendKey(last ? (last.order_key as string) : null, now) };
+  }
+
+  // A live row whose ancestors are all live too.
+  private inSight(r: Row): boolean {
+    const parent = r.parent_id as string | null;
+    return parent === null || !this.ancestry(parent).some((a) => a.deleted);
   }
 
   // A block whose parent (or grandparent...) is deleted is out of sight with

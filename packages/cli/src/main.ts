@@ -61,14 +61,18 @@ function marker(kind: Kind, props: Props): string {
 }
 
 // A block's text with its marks (step 16d), written the way Markdown would:
-// **bold**, *italic*, ~~struck~~, `code`. Only for showing.
+// **bold**, *italic*, ~~struck~~, `code`; a link (step 17) as [words](address),
+// a reference to another block as ((its words when the reference was made)).
+// Only for showing.
 const WRAP: Record<string, string> = { b: '**', i: '*', s: '~~', code: '`' };
 function markdown(c: Content): string {
   return c.runs.map((r) => {
+    if (r.r !== undefined) return `((${r.t}))`;
     const marks = r.m ?? [];
     const open = marks.map((m) => WRAP[m]).join('');
     const close = [...marks].reverse().map((m) => WRAP[m]).join('');
-    return open + r.t + close;
+    const words = open + r.t + close;
+    return r.h !== undefined ? (r.h === r.t ? r.h : `[${words}](${r.h})`) : words;
   }).join('');
 }
 

@@ -15,16 +15,22 @@ import { readRows, type DocJSON } from '../src/renderer/doc.ts';
 import { insertChunk, anchorOf, insertBelow, unloadAbove, unloadBelow, lastAnchor } from '../src/renderer/load.ts';
 import { tailChain } from '../src/renderer/doc.ts';
 import { MARKS, type BlockType, type Mark, type PageChunk, type PageRow, type Run } from '../src/rows.ts';
-import { canonRuns, MARK_NAMES } from '../src/renderer/doc.ts';
+import { BLOCK_REF, canonRuns, LINK, MARK_NAMES } from '../src/renderer/doc.ts';
 
 const schema = getSchema(extensions);
+// A run as the editor holds it: text with its marks and link, or a reference (step 17).
+const inline = (x: Run): DocJSON => {
+  if (x.r !== undefined) return { type: BLOCK_REF, attrs: { refId: x.r, text: x.t } };
+  const marks = [...(x.m ?? []).map((m) => ({ type: MARK_NAMES[m] })), ...(x.h !== undefined ? [{ type: LINK, attrs: { href: x.h } }] : [])];
+  return { type: 'text', text: x.t, ...(marks.length ? { marks } : {}) };
+};
 function docOf(rows: DocRow[]): DocJSON {
   const doc: DocJSON = { type: 'doc', content: [] };
   const open: DocJSON[] = [];
   for (const r of rows) {
     const attrs = { blockId: r.blockId, createdAt: null };
     const n: DocJSON = r.stub ? { type: 'stub', attrs, content: [] }
-      : { type: 'block', attrs: { ...attrs, blockType: r.type ?? null }, content: [{ type: 'line', content: runsOfRow(r).map((x) => ({ type: 'text', text: x.t, ...(x.m ? { marks: x.m.map((m) => ({ type: MARK_NAMES[m] })) } : {}) })) }] };
+      : { type: 'block', attrs: { ...attrs, blockType: r.type ?? null }, content: [{ type: 'line', content: runsOfRow(r).map(inline) }] };
     (r.depth === 0 ? doc : open[r.depth - 1]!).content!.push(n);
     open[r.depth] = n;
     open.length = r.depth + 1;
@@ -65,7 +71,12 @@ function sliceRuns(runs: Run[], a: number, b: number): Run[] {
 }
 // The text with its marks the way Markdown writes them, so a test sees both.
 const WRAP: Record<Mark, string> = { b: '**', i: '*', s: '~~', code: '`' };
-const md = (r: { text: string; runs?: Run[] }) => runsOfRow(r).map((x) => (x.m ?? []).map((m) => WRAP[m]).join('') + x.t + [...(x.m ?? [])].reverse().map((m) => WRAP[m]).join('')).join('');
+// A link as [words](address), a reference as ((words → id)) (step 17).
+const md = (r: { text: string; runs?: Run[] }) => runsOfRow(r).map((x) => {
+  if (x.r !== undefined) return `((${x.t}→${x.r.slice(-4)}))`;
+  const w = (x.m ?? []).map((m) => WRAP[m]).join('') + x.t + [...(x.m ?? [])].reverse().map((m) => WRAP[m]).join('');
+  return x.h !== undefined ? `[${w}](${x.h})` : w;
+}).join('');
 // A row's type as Markdown would start the line (step 16c), so a test can see it beside the text.
 const mark = (t: BlockType | undefined): string =>
   !t ? '' : t.kind === 'heading' ? '#'.repeat(t.level) + ' ' : t.kind === 'todo' ? (t.done ? '[x] ' : '[ ] ') : '> ';
@@ -540,7 +551,7 @@ function randomEdit(rows0: DocRow[], rnd: (n: number) => number, mem: { word: nu
   const stubs = rows.findIndex((r) => !r.stub);
   const i = stubs + rnd(rows.length - stubs);
   const r = rows[i]!;
-  const kind = rnd(13);
+  const kind = rnd(14);
   if (kind === 0) rows[i] = withRuns(r, [...runsOfRow(r), { t: `字${mem.word++}` }]); // type
   else if (kind === 1) { // Enter in the middle: the new block takes the children
     const k = rnd(r.text.length + 1);
@@ -578,11 +589,24 @@ function randomEdit(rows0: DocRow[], rnd: (n: number) => number, mem: { word: nu
     const on = rnd(2) === 0;
     const runs = runsOfRow(r);
     const mid = sliceRuns(runs, a, b).map((x) => {
+      if (x.r !== undefined) return x; // a reference takes no marks
       const ms = new Set(x.m ?? []);
       if (on) ms.add(m); else ms.delete(m);
-      return ms.size ? { t: x.t, m: [...ms] } : { t: x.t };
+      return { t: x.t, ...(ms.size ? { m: [...ms] } : {}), ...(x.h !== undefined ? { h: x.h } : {}) };
     });
     rows[i] = withRuns(r, [...sliceRuns(runs, 0, a), ...mid, ...sliceRuns(runs, b, r.text.length)]);
+  } else if (kind === 13 && !r.stub) { // a link on a stretch (or off it), or a reference to another block put in (step 17)
+    const runs = runsOfRow(r);
+    const target = rows.find((x, j) => j !== i && x.blockId !== null && !x.stub);
+    if (rnd(2) === 0 && r.text) {
+      const a = rnd(r.text.length), b = a + 1 + rnd(r.text.length - a);
+      const href = rnd(3) === 0 ? undefined : `https://example.com/${rnd(3)}`;
+      const mid = sliceRuns(runs, a, b).map((x) => (x.r !== undefined ? x : { t: x.t, ...(x.m ? { m: x.m } : {}), ...(href ? { h: href } : {}) }));
+      rows[i] = withRuns(r, [...sliceRuns(runs, 0, a), ...mid, ...sliceRuns(runs, b, r.text.length)]);
+    } else if (target) {
+      const k = rnd(r.text.length + 1);
+      rows[i] = withRuns(r, [...sliceRuns(runs, 0, k), { t: target.text, r: target.blockId! }, ...sliceRuns(runs, k, r.text.length)]);
+    }
   } else if (kind === 10) { // ⌥⇧↓: swap with the next sibling, subtrees and all
     const end = subtreeEnd(rows, i);
     if (end < rows.length && rows[end]!.depth === r.depth) {
