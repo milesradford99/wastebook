@@ -82,6 +82,13 @@
 - Unfolding puts what the block holds under it in place if it comes in one chunk (`subtreeOf(...).fits`). If not, the rows after the block leave the page and the bottom edge becomes open (`edges.atBottom = false`), so the window reads the rest as you scroll; that also needs a clean page.
 - `fit: true` makes `foldRequest` undo the unfold (no op written) if it does not fit. Use it whenever not fitting means doing nothing.
 
+## Dragging (step 15e)
+
+- A block is dragged by its time (renderer/drag.ts). The press is taken in the `Dragging` plugin's `handleDOMEvents.mousedown`, which runs before the editor's own mouse handling. Never move it to a listener on the editor's element: that runs after, and a press that ends without a drop (a click, Escape) would select the whole block, so the next key replaces it.
+- Never use the browser's drag and drop for blocks: it goes through HTML, which carries no block ids, so the block would be saved as deleted plus a new one. `moveBlock` moves the node itself; a save then sends one `move`.
+- `dropAt` refuses a drop into the block itself or under it, and one that leaves it in place. `keepEdges` and `keepFolded` still refuse what they refuse.
+- The block being dragged is found through a node decoration, which maps through loading. While `dragging.on`, the window loads but never trims (load.ts): the block may be screens away.
+
 ## Editor (Tiptap, ADR 0002)
 
 - One document. A `block` node holds its `line` first, then the blocks under it (`line block*`), mirroring `parent_id`. The document (and a stub) is `block+ | (stub block*)`: `block+` stays first, because ProseMirror fills gaps with the first type listed.

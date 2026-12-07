@@ -9,6 +9,7 @@ import type { Editor } from '@tiptap/core';
 import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey, TextSelection, type Transaction } from '@tiptap/pm/state';
 import { ReplaceAroundStep } from '@tiptap/pm/transform';
+import { dragging } from './drag.ts';
 import type { FoldRequest, FoldResult, PageBelow, PageChunk, PageRow } from '../rows.ts';
 import { block, readRows, rowsToDoc, stubChain, subtreeOf, tailChain, type DocJSON, type EditorRow } from './doc.ts';
 import type { Saved } from './save-plan.ts';
@@ -467,6 +468,7 @@ export function startWindow(
         let did = false;
         if (!edges.atTop && above < LOAD_SCREENS * h) did = await loadAbove();
         else if (!edges.atBottom && below < LOAD_SCREENS * h) did = await loadBelow();
+        else if (dragging.on) { /* never trim mid-drag: see drag.ts */ }
         else if (above > TRIM_SCREENS * h) { const id = keepFrom(KEEP_SCREENS * h); did = id !== null && trim('above', id); }
         else if (below > TRIM_SCREENS * h) { const id = keepTo(KEEP_SCREENS * h); did = id !== null && trim('below', id); }
         if (!did) break;

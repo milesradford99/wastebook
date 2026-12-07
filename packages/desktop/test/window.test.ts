@@ -549,3 +549,45 @@ test('a short page that grows past the window when a block unfolds (and shrinks 
   const [a, b, c] = seen.lefts;
   assert.deepEqual([a!.left, b!.left, c!.left], [a!.left, a!.left, a!.left], `the column stays put (scrollbar ${a!.scrollbar} → ${b!.scrollbar} → ${c!.scrollbar} px)`);
 });
+
+test('drag a block by its time, with the mouse: before a row, or in it as its first child; Escape lets go without moving; undo puts it back', { skip }, async () => {
+  const { db, store } = scratch();
+  for (const [i, t] of ['甲', '乙', '丙'].entries()) store.add(text(t), { now: at(7, 9, i) });
+  const d = store.add(text('丁'), { now: at(7, 9, 3) });
+  store.add(text('丁一'), { parent: d.id, now: at(7, 9, 4) });
+  store.close();
+  const seen = await open(db, [
+    { caret: 0, at: 1 },
+    { drag: { from: 0, to: 2, where: 'child' } }, // 甲 into 丙
+    { drag: { from: 3, to: 0, where: 'before' } }, // 丁, with 丁一, to the top
+    { drag: { from: 2, to: 0, where: 'before', cancel: true } }, // 乙, but Escape: nothing moves
+    { pressTime: 0 }, // a click on 丁's time, no drag: nothing happens (it must not select 丁)
+    { type: '！' }, // the caret is still in 甲, wherever 甲 went
+    { wait: 800 },
+  ]);
+  assert.deepEqual(view(seen.rows), ['丁', '  丁一', '乙', '丙', '  甲！']);
+  assert.deepEqual(seen.db, ['丁', '  丁一', '乙', '丙', '  甲！'], 'saved as shown');
+  assert.equal(seen.focused, true, 'the editor kept the focus');
+  const back = await open(db, [{ caret: 4, at: 'end' }, { drag: { from: 0, to: 2, where: 'after' } }, { key: 'z', meta: true }, { wait: 800 }]);
+  assert.deepEqual(view(back.rows), ['丁', '  丁一', '乙', '丙', '  甲！'], 'undo put 丁 back where it was');
+  assert.deepEqual(back.db, ['丁', '  丁一', '乙', '丙', '  甲！']);
+});
+
+test('dragging to the top edge of the window scrolls it, so a block can go anywhere on the page', { skip }, async () => {
+  const { db, store } = scratch();
+  for (let i = 0; i < 60; i++) store.add(text(`第 ${i} 句`), { now: at(7, 8, i) });
+  store.close();
+  const seen = await open(db, [{ drag: { from: 59, to: 0, where: 'before', viaTop: 3000 } }, { wait: 800 }]);
+  assert.deepEqual(view(seen.rows).slice(0, 2), ['第 59 句', '第 0 句']);
+  assert.deepEqual(seen.db.slice(0, 2), ['第 59 句', '第 0 句']);
+});
+
+test('a long drag, many screens up: rows load above as the window scrolls, the dragged block is never unloaded, and it lands at the top', { skip }, async () => {
+  const { db, store } = scratch();
+  store.transaction(() => { for (let i = 0; i < 250; i++) store.add(text(`第 ${i} 句`), { now: at(7, 8, 0) + i * 1000 }); });
+  store.close();
+  // Rows of 250 are about 6000px: the window opens holding the last 100 and must load the rest on the way up.
+  const seen = await open(db, [{ drag: { from: 99, to: '第 0 句', where: 'before', viaTop: 9000 } }, { wait: 800 }]);
+  assert.deepEqual(seen.db.slice(0, 2), ['第 249 句', '第 0 句']);
+  assert.equal(seen.db.length, 250, 'nothing lost, nothing added');
+});

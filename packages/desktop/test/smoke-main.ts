@@ -22,7 +22,14 @@ type Action =
   | { external: { block: number; text: string } } // another writer edits the n-th row's block in the database
   | { externalFold: number } // another writer folds the n-th row's block in the database (`wb fold`)
   | { toggle: number } // point at the n-th row's line, then click its fold toggle in the gutter, as a person would
-  | { measure: true }; // note where the page's column sits across the window (see `lefts`)
+  | { measure: true } // note where the page's column sits across the window (see `lefts`)
+  // Press on the n-th row's time and drag it, with the real mouse, to `where`
+  // the row `to` is (counted before the drag starts; or a string: the row
+  // with that text, wherever it is by then). `viaTop`: first hold the
+  // pointer at the top edge of the window this many ms (it should scroll).
+  // `cancel`: press Escape before letting go.
+  | { drag: { from: number; to: number | string; where: 'before' | 'after' | 'child'; viaTop?: number; cancel?: boolean } }
+  | { pressTime: number }; // press and release on the n-th row's time without moving: a click, not a drag
 
 // The database as the page shows it, read through a separate connection.
 function dbView(path: string): string[] {
@@ -153,6 +160,58 @@ app.whenReady().then(async () => {
     }
     if ('wait' in a) {
       await sleep(a.wait);
+      continue;
+    }
+    if ('pressTime' in a) {
+      const p = await js(`(() => {
+        const b = document.querySelectorAll('.block:not(.stub)')[${a.pressTime}];
+        const r = b.querySelector(':scope > .line').getBoundingClientRect();
+        return { x: Math.round(b.getBoundingClientRect().left + 12), y: Math.round(r.top + r.height / 2) };
+      })()`);
+      wc.sendInputEvent({ type: 'mouseDown', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+      wc.sendInputEvent({ type: 'mouseUp', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+      await sleep(60);
+      continue;
+    }
+    if ('drag' in a) {
+      const d = a.drag;
+      const ids = await js(`[...document.querySelectorAll('.block:not(.stub)')].map((b) => b.dataset.blockId)`);
+      const handle = await js(`(() => {
+        const b = document.querySelectorAll('.block:not(.stub)')[${d.from}];
+        const line = b.querySelector(':scope > .line');
+        line.scrollIntoView({ block: 'center' });
+        const r = line.getBoundingClientRect();
+        return { x: Math.round(b.getBoundingClientRect().left + 12), y: Math.round(r.top + r.height / 2) };
+      })()`);
+      const held = ['leftbuttondown'] as ('leftbuttondown')[];
+      wc.sendInputEvent({ type: 'mouseMove', x: handle.x, y: handle.y });
+      wc.sendInputEvent({ type: 'mouseDown', x: handle.x, y: handle.y, button: 'left', clickCount: 1 });
+      await sleep(30);
+      wc.sendInputEvent({ type: 'mouseMove', x: handle.x + 3, y: handle.y + 8, modifiers: held });
+      await sleep(30);
+      if (d.viaTop) {
+        wc.sendInputEvent({ type: 'mouseMove', x: handle.x + 40, y: 2, modifiers: held });
+        await sleep(d.viaTop);
+      }
+      const target = await js(`(() => {
+        const to = ${JSON.stringify(d.to)};
+        const b = typeof to === 'string'
+          ? [...document.querySelectorAll('.block:not(.stub)')].find((x) => x.querySelector(':scope > .line').textContent === to)
+          : document.querySelector('[data-block-id="' + ${JSON.stringify(ids)}[to] + '"]');
+        if (!b) throw new Error('drag target ' + to + ' is not on the page');
+        const r = b.querySelector(':scope > .line').getBoundingClientRect();
+        if (r.bottom < 0 || r.top > innerHeight) throw new Error('drag target row ${d.to} is not on the screen');
+        const where = ${JSON.stringify(d.where)};
+        return { x: Math.round(r.left + (where === 'child' ? 80 : 4)), y: Math.round(where === 'before' ? r.top + 4 : r.bottom - 4) };
+      })()`);
+      for (let k = 1; k <= 4; k++) { // a few steps on the way, as a hand would
+        wc.sendInputEvent({ type: 'mouseMove', x: Math.round(handle.x + ((target.x - handle.x) * k) / 4), y: Math.round(handle.y + 8 + ((target.y - handle.y - 8) * k) / 4), modifiers: held });
+        await sleep(20);
+      }
+      await sleep(40);
+      if (d.cancel) { wc.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' }); wc.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' }); await sleep(30); }
+      wc.sendInputEvent({ type: 'mouseUp', x: target.x, y: target.y, button: 'left', clickCount: 1 });
+      await sleep(80);
       continue;
     }
     if ('measure' in a) {
