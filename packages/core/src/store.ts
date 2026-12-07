@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { uuidv7 } from './ids.ts';
 import { appendKey, between } from './order-key.ts';
-import { plainText, type Content } from './content.ts';
+import { normalize, plainText, type Content } from './content.ts';
 import { checkKind, type Kind, type Props } from './kind.ts';
 
 export type Block = {
@@ -386,8 +386,9 @@ export class Store {
     this.db.close();
   }
 
-  add(content: Content, opts: AddOptions = {}): Block {
+  add(content0: Content, opts: AddOptions = {}): Block {
     const now = opts.now ?? Date.now();
+    const content = normalize(content0); // one stored form (step 16d); refuses marks nothing knows
     return this.tx(() => {
       // Reading the neighbours and writing happen in one transaction, so two
       // writers (say, the CLI and later the app) cannot pick the same gap.
@@ -430,7 +431,7 @@ export class Store {
    */
   update(id: string, baseRev: number, change: BlockChange, now: number = Date.now()): Block {
     const patch: BlockPatch = {};
-    if (change.content !== undefined) patch.content = change.content;
+    if (change.content !== undefined) patch.content = normalize(change.content);
     if (change.kind !== undefined) Object.assign(patch, checkKind(change.kind, change.props ?? {}));
     else if (change.props !== undefined) throw new Error('update: props go with a kind');
     if (Object.keys(patch).length === 0) throw new Error('update: nothing to change');

@@ -262,3 +262,14 @@ body { background: Canvas; }
 
 /* A whole block selected (⌘A, the second press and after: select.ts): it and everything under it. */
 .block.ProseMirror-selectednode { background: var(--selected); border-radius: 4px; }
+
+/* Inline formatting (step 16d, marks.ts). Code: a monospace face on a soft
+   background, a little smaller so a line keeps its height. */
+.line strong { font-weight: 650; }
+.line code {
+  font: 0.88em/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 0.1em 0.3em;
+  border-radius: 4px;
+  background: var(--note-bg);
+  color: color-mix(in srgb, var(--ink) 85%, var(--warn));
+}

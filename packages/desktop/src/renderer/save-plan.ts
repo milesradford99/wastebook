@@ -2,17 +2,17 @@
 // the database, and list the changes that make the database match, in page
 // order. Pure functions with no DOM, so tests run them in plain Node against a
 // real Store.
-import type { BlockType, PageBelow, PageChunk, PageRow, Ref, SaveBatch, SaveOp, SaveResult, WirePlace } from '../rows.ts';
-import { sameType, type EditorRow } from './doc.ts';
+import type { BlockType, PageBelow, PageChunk, PageRow, Ref, Run, SaveBatch, SaveOp, SaveResult, WirePlace } from '../rows.ts';
+import { sameRuns, sameType, type EditorRow } from './doc.ts';
 
 /** A row as the editor holds it. A block with no id has not been saved yet; a stub is a block whose line is not loaded. */
 export type DocRow = EditorRow;
 
-type SavedBlock = { parent: string | null; text: string; type: BlockType | null; rev: number; deleted: boolean };
+type SavedBlock = { parent: string | null; text: string; runs?: Run[]; type: BlockType | null; rev: number; deleted: boolean };
 
 /**
  * What the database holds for the blocks this page has loaded: each block's
- * parent, text, type (null: plain text) and rev, and the order of the loaded children under each
+ * parent, text (and its marks), type (null: plain text) and rev, and the order of the loaded children under each
  * parent (null = top level). Deleted blocks stay listed, so undo can restore them.
  */
 export type Saved = { blocks: Map<string, SavedBlock>; kids: Map<string | null, string[]> };
@@ -43,7 +43,7 @@ export function withChunk(saved: Saved, chunk: PageChunk): Saved {
     const parent = r.depth === 0 ? null : open[r.depth - 1]!;
     open[r.depth] = r.id;
     open.length = r.depth + 1;
-    blocks.set(r.id, { parent, text: r.text, type: r.type ?? null, rev: r.rev, deleted: false });
+    blocks.set(r.id, { parent, text: r.text, ...(r.runs ? { runs: r.runs } : {}), type: r.type ?? null, rev: r.rev, deleted: false });
     listOf(fresh, parent).push(r.id);
   }
   for (const [p, list] of fresh) {
@@ -68,7 +68,7 @@ export function withBelow(saved: Saved, chunk: PageBelow, chain: string[]): Save
     const parent = r.depth === 0 ? null : open[r.depth - 1]!;
     open[r.depth] = r.id;
     open.length = r.depth + 1;
-    blocks.set(r.id, { parent, text: r.text, type: r.type ?? null, rev: r.rev, deleted: false });
+    blocks.set(r.id, { parent, text: r.text, ...(r.runs ? { runs: r.runs } : {}), type: r.type ?? null, rev: r.rev, deleted: false });
     const list = listOf(kids, parent);
     if (!list.includes(r.id)) list.push(r.id);
   }
@@ -177,13 +177,17 @@ export function planSave(saved: Saved, rows: DocRow[]): Plan {
   rows.forEach((r, i) => {
     if (!keep[i] || r.stub) return; // a stub's line is not on the page: nothing to save
     const id = ids[i] ?? null;
-    if (id === null) return push({ kind: 'add', key: `new:${i}`, text: r.text, place: placeOf(i), ...(r.type ? { type: r.type } : {}) }, i);
+    if (id === null) return push({ kind: 'add', key: `new:${i}`, text: r.text, ...(r.runs ? { runs: r.runs } : {}), place: placeOf(i), ...(r.type ? { type: r.type } : {}) }, i);
     const s = saved.blocks.get(id)!;
     if (s.deleted || !stays.has(i)) push({ kind: 'move', id, rev: s.rev, place: placeOf(i) }, i);
-    // The text and the type (step 16c) change in one edit: one op, one rev.
-    const text = r.text !== s.text;
+    // The content (its words and marks, step 16d) and the type (step 16c)
+    // change in one edit: one op, one rev. Content goes whole: the text,
+    // and its runs if any of it has marks.
+    const text = r.text !== s.text || !sameRuns(r.runs, s.runs);
     const type = !sameType(r.type ?? null, s.type);
-    if (text || type) push({ kind: 'edit', id, rev: s.rev, ...(text ? { text: r.text } : {}), ...(type ? { type: r.type ?? null } : {}) }, i);
+    if (text || type) {
+      push({ kind: 'edit', id, rev: s.rev, ...(text ? { text: r.text, ...(r.runs ? { runs: r.runs } : {}) } : {}), ...(type ? { type: r.type ?? null } : {}) }, i);
+    }
   });
 
   // Blocks gone from the page. Last, so anything moved out from under them has
@@ -249,7 +253,7 @@ export function afterSave(saved: Saved, plan: Plan, result: SaveResult): AfterSa
     if (failed.has(i)) return;
     if (op.kind === 'add') {
       const id = newIds.get(op.key)!.id;
-      blocks.set(id, { parent: null, text: op.text, type: op.type ?? null, rev: 1, deleted: false });
+      blocks.set(id, { parent: null, text: op.text, ...(op.runs ? { runs: op.runs } : {}), type: op.type ?? null, rev: 1, deleted: false });
       place(id, op.place);
     } else if (op.kind === 'restore') {
       blocks.get(op.id)!.deleted = false; // listed again by the move that always follows a restore
@@ -258,7 +262,7 @@ export function afterSave(saved: Saved, plan: Plan, result: SaveResult): AfterSa
       place(op.id, op.place);
     } else if (op.kind === 'edit') {
       const b = blocks.get(op.id)!;
-      if (op.text !== undefined) b.text = op.text;
+      if (op.text !== undefined) { b.text = op.text; if (op.runs) b.runs = op.runs; else delete b.runs; }
       if (op.type !== undefined) b.type = op.type;
     } else {
       unlist(op.id);

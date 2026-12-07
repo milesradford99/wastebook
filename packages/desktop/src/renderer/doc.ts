@@ -2,17 +2,70 @@
 // document (ADR 0002: block id + content, nothing editor-specific crosses).
 // Pure functions: no DOM, so tests run them in plain Node.
 import type { Node as PMNode } from '@tiptap/pm/model';
-import type { BlockType, PageBelow, PageRow } from '../rows.ts';
+import { MARKS, type BlockType, type Mark, type PageBelow, type PageRow, type Run } from '../rows.ts';
 
 /** ProseMirror's JSON for a node: what editor.getJSON() returns and setContent takes. */
-export type DocJSON = { type: string; attrs?: Record<string, unknown>; content?: DocJSON[]; text?: string };
+export type DocJSON = { type: string; attrs?: Record<string, unknown>; content?: DocJSON[]; text?: string; marks?: { type: string }[] };
 
-const line = (text: string): DocJSON => ({ type: 'line', content: text ? [{ type: 'text', text }] : [] });
-export const block = (blockId: string | null, createdAt: number | null, text: string, collapsed = false, blockType: BlockType | null = null): DocJSON =>
-  ({ type: 'block', attrs: { blockId, createdAt, collapsed, blockType }, content: [line(text)] });
+/**
+ * The editor's name for each stored mark (step 16d). The stored names are
+ * short and the editor's are Tiptap's usual ones; this is the one table
+ * between them.
+ */
+export const MARK_NAMES: Record<Mark, string> = { b: 'bold', i: 'italic', s: 'strike', code: 'code' };
+const MARK_OF = new Map<string, Mark>(MARKS.map((m) => [MARK_NAMES[m], m]));
+
+const textNode = (r: Run): DocJSON =>
+  (r.m?.length ? { type: 'text', text: r.t, marks: r.m.map((m) => ({ type: MARK_NAMES[m] })) } : { type: 'text', text: r.t }) as DocJSON;
+const line = (text: string, runs?: Run[]): DocJSON =>
+  ({ type: 'line', content: runs ? runs.filter((r) => r.t).map(textNode) : text ? [{ type: 'text', text }] : [] });
+export const block = (blockId: string | null, createdAt: number | null, text: string, collapsed = false, blockType: BlockType | null = null, runs?: Run[]): DocJSON =>
+  ({ type: 'block', attrs: { blockId, createdAt, collapsed, blockType }, content: [line(text, runs)] });
 
 /** A loaded row as a block node, with everything the row says about it. */
-export const rowBlock = (r: PageRow): DocJSON => block(r.id, r.createdAt, r.text, r.collapsed === true, r.type ?? null);
+export const rowBlock = (r: PageRow): DocJSON => block(r.id, r.createdAt, r.text, r.collapsed === true, r.type ?? null, r.runs);
+
+/**
+ * Runs in their one form (as core/content.ts stores them): no empty runs,
+ * no two runs side by side with the same marks, marks in the order of MARKS.
+ * Undefined when no run has a mark: the text says it all.
+ */
+export function canonRuns(runs: readonly { t: string; m?: readonly string[] }[]): Run[] | undefined {
+  const out: Run[] = [];
+  for (const r of runs) {
+    if (!r.t) continue;
+    const m = MARKS.filter((k) => r.m?.includes(k));
+    const last = out.at(-1);
+    if (last && (last.m ?? []).join() === m.join()) { last.t += r.t; continue; }
+    out.push(m.length ? { t: r.t, m } : { t: r.t });
+  }
+  return out.some((r) => r.m) ? out : undefined;
+}
+
+/** Whether two contents mark the same stretches the same way (undefined: no marks). */
+export const sameRuns = (a: Run[] | undefined, b: Run[] | undefined): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/**
+ * Runs sent for a block whose text is `text`, checked and in their one form;
+ * null if they are not runs of that text with known marks.
+ */
+export function parseRuns(v: unknown, text: string): Run[] | undefined | null {
+  if (!Array.isArray(v) || v.length > 100_000) return null;
+  for (const r of v as unknown[]) {
+    if (typeof r !== 'object' || r === null || Array.isArray(r)) return null;
+    const o = r as Record<string, unknown>;
+    if (typeof o.t !== 'string' || Object.keys(o).some((k) => k !== 't' && k !== 'm')) return null;
+    if (o.m !== undefined && (!Array.isArray(o.m) || !o.m.every((m) => (MARKS as readonly unknown[]).includes(m)))) return null;
+  }
+  const runs = v as Run[];
+  if (runs.map((r) => r.t).join('') !== text) return null;
+  return canonRuns(runs);
+}
+
+/** The runs of a line's text nodes (JSON or live), by the editor's mark names. */
+const runsOfNodes = (nodes: { text: string; marks: string[] }[]): Run[] | undefined =>
+  canonRuns(nodes.map((n) => ({ t: n.text, m: n.marks.map((k) => MARK_OF.get(k)).filter((m): m is Mark => m !== undefined) })));
+const runsOf = (o: { runs?: Run[] }): { runs?: Run[] } => (o.runs ? { runs: o.runs } : {});
 
 /**
  * A block type checked and in its one form (step 16c), or null for anything
@@ -71,9 +124,10 @@ export function rowsToDoc(rows: PageRow[], context: PageRow[] = []): DocJSON {
 
 /**
  * A row as the editor holds it. A block with no id has not been saved yet. A
- * stub holds no line, so no text. `type` is absent for plain text (step 16c).
+ * stub holds no line, so no text. `type` is absent for plain text (step 16c);
+ * `runs`, unless some of the text has marks (step 16d).
  */
-export type EditorRow = { blockId: string | null; depth: number; text: string; type?: BlockType; stub?: true };
+export type EditorRow = { blockId: string | null; depth: number; text: string; runs?: Run[]; type?: BlockType; stub?: true };
 
 const typeOf = (attrs: Record<string, unknown> | undefined): { type?: BlockType } => {
   const t = (attrs?.blockType as BlockType | null | undefined) ?? null;
@@ -92,8 +146,10 @@ export function docToRows(doc: DocJSON): EditorRow[] {
         continue;
       }
       const [first, ...children] = b.content ?? [];
-      const text = (first?.content ?? []).map((t) => t.text ?? '').join('');
-      out.push({ blockId, depth, text, ...typeOf(b.attrs) });
+      const nodes = (first?.content ?? []).map((t) => ({ text: t.text ?? '', marks: ((t as { marks?: { type: string }[] }).marks ?? []).map((m) => m.type) }));
+      const text = nodes.map((n) => n.text).join('');
+      const runs = runsOfNodes(nodes);
+      out.push({ blockId, depth, text, ...runsOf(runs ? { runs } : {}), ...typeOf(b.attrs) });
       walk(children, depth + 1);
     }
   };
@@ -109,8 +165,11 @@ export function readRows(doc: PMNode): (EditorRow & { pos: number })[] {
     if (name !== 'block' && name !== 'stub') return false;
     const blockId = (node.attrs.blockId as string | null) ?? null;
     const depth = doc.resolve(pos).depth;
-    rows.push(name === 'stub' ? { blockId, depth, text: '', stub: true, pos }
-      : { blockId, depth, text: node.firstChild?.textContent ?? '', ...typeOf(node.attrs), pos });
+    if (name === 'stub') { rows.push({ blockId, depth, text: '', stub: true, pos }); return true; }
+    const nodes: { text: string; marks: string[] }[] = [];
+    node.firstChild?.forEach((t) => { nodes.push({ text: t.text ?? '', marks: t.marks.map((m) => m.type.name) }); });
+    const runs = runsOfNodes(nodes);
+    rows.push({ blockId, depth, text: node.firstChild?.textContent ?? '', ...(runs ? { runs } : {}), ...typeOf(node.attrs), pos });
     return true;
   });
   return rows;

@@ -7,6 +7,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { parseType, type DocJSON } from './doc.ts';
 import type { BlockType } from '../rows.ts';
+import { Marks } from './marks.ts';
 import { BlockKinds, clearTypeAtStart, clearTypeWhenEmpty, setType, typeAfterEnter } from './kinds.ts';
 import { keepEdges } from './load.ts';
 import { Dragging } from './drag.ts';
@@ -238,7 +239,7 @@ const DayHeaders = Extension.create({
 });
 
 /** The editor's schema and behaviour, without a window: tests build the schema from this with `getSchema`. */
-export const extensions = [Doc, Text, Line, Block, Stub, PasteText, EditingBlock, History, DayHeaders, FoldToggles, Dragging, BlockKinds];
+export const extensions = [Doc, Text, Line, Block, Stub, PasteText, EditingBlock, History, DayHeaders, FoldToggles, Dragging, BlockKinds, ...Marks];
 
 export function createEditor(element: HTMLElement, content: DocJSON, more: Extension[] = []): Editor {
   return new Editor({

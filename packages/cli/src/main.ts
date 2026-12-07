@@ -3,7 +3,8 @@
 //   wb add --after <ref> <text...> put it right after the block <ref>, under the same parent
 //   wb add --under <ref> <text...> put it last under the block <ref>
 //   wb edit [--rev <r>] <ref> <text...>
-//                                  replace the text of block <ref>. With --rev, the edit
+//                                  replace the text of block <ref> (as plain text: any
+//                                  bold or code in it goes). With --rev, the edit
 //                                  starts from rev <r> and is refused if the block has
 //                                  moved on (what a second window would do); without it,
 //                                  from the current rev
@@ -29,7 +30,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Store, ConflictError, CycleError, NotFoundError, text, plainText, type Block, type Kind, type Place, type Props } from '@wastebook/core';
+import { Store, ConflictError, CycleError, NotFoundError, text, plainText, type Block, type Content, type Kind, type Place, type Props } from '@wastebook/core';
 
 const dbPath = process.env.WASTEBOOK_DB ?? fileURLToPath(new URL('../../../.local/dev.db', import.meta.url));
 const [cmd, ...args] = process.argv.slice(2);
@@ -59,6 +60,18 @@ function marker(kind: Kind, props: Props): string {
   return '';
 }
 
+// A block's text with its marks (step 16d), written the way Markdown would:
+// **bold**, *italic*, ~~struck~~, `code`. Only for showing.
+const WRAP: Record<string, string> = { b: '**', i: '*', s: '~~', code: '`' };
+function markdown(c: Content): string {
+  return c.runs.map((r) => {
+    const marks = r.m ?? [];
+    const open = marks.map((m) => WRAP[m]).join('');
+    const close = [...marks].reverse().map((m) => WRAP[m]).join('');
+    return open + r.t + close;
+  }).join('');
+}
+
 // What `wb kind` takes: a name for each kind (and heading level, and done or not).
 const KIND_NAMES: Record<string, { kind: Kind; props: Props }> = {
   text: { kind: 'text', props: {} },
@@ -74,7 +87,7 @@ function line(b: Block, depth = 0): string {
   const head = `${stamp(b.createdAt)}  ${ref(b.id)}  r${b.rev}  ${INDENT.repeat(depth)}${b.collapsed ? '▸ ' : ''}${marker(b.kind, b.props)}`;
   // A block's own line breaks (Shift+Enter, step 16a): its later lines start
   // under its text, so the columns on the left stay readable.
-  return head + plainText(b.content).replaceAll('\n', '\n' + ' '.repeat(head.length));
+  return head + markdown(b.content).replaceAll('\n', '\n' + ' '.repeat(head.length));
 }
 
 
@@ -230,7 +243,7 @@ if (cmd === 'add') {
   for (const op of store.changesSince(after, 50)) {
     const p = op.patch;
     const kind = p.kind ? marker(p.kind, p.props ?? {}).trim() || 'text' : null; // step 16c
-    const what = p.content ? (kind && kind !== 'text' ? `${kind} ` : '') + plainText(p.content)
+    const what = p.content ? (kind && kind !== 'text' ? `${kind} ` : '') + markdown(p.content)
       : kind ? `→ ${kind}`
       : op.kind === 'move' ? (p.parent_id ? `→ under ${ref(p.parent_id)}` : '→ top level')
       : op.kind === 'fold' ? (p.collapsed ? 'folded' : 'unfolded')

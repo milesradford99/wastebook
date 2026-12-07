@@ -151,3 +151,17 @@ test('kind makes a block a heading, a to-do or a quote: tail marks it, the text 
   assert.equal(parse(wb('tail').trim().split('\n')[0]!).text, 'plan');
   assert.throws(() => wb('kind', p!.ref, 'h4'), (e: { stderr: string }) => /usage/.test(e.stderr));
 });
+
+test('tail and log show bold, italic, struck and code text the way Markdown writes it; edit writes plain text', async () => {
+  const { Store } = await import('@wastebook/core');
+  const db = join(mkdtempSync(join(tmpdir(), 'wb-')), 'cli.db');
+  const s = new Store(db);
+  s.add({ v: 1, runs: [{ t: '今天' }, { t: '很重要', m: ['b'] }, { t: '，' }, { t: '别忘', m: ['b', 'i'] }, { t: '，看 ' }, { t: 'npm test', m: ['code'] }, { t: '旧的', m: ['s'] }] });
+  s.close();
+  const wb = (...args: string[]) => execFileSync(process.execPath, [main, ...args], { env: { ...process.env, WASTEBOOK_DB: db }, encoding: 'utf8' });
+  const line = parse(wb('tail').trim());
+  assert.equal(line.text, '今天**很重要**，***别忘***，看 `npm test`~~旧的~~');
+  assert.match(wb('log').trim(), /create  [0-9a-f]{6}  今天\*\*很重要\*\*/);
+  wb('edit', line.ref, '没有格式了');
+  assert.equal(parse(wb('tail').trim()).text, '没有格式了');
+});

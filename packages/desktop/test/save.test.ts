@@ -14,7 +14,8 @@ import { extensions } from '../src/renderer/editor.ts';
 import { readRows, type DocJSON } from '../src/renderer/doc.ts';
 import { insertChunk, anchorOf, insertBelow, unloadAbove, unloadBelow, lastAnchor } from '../src/renderer/load.ts';
 import { tailChain } from '../src/renderer/doc.ts';
-import type { BlockType, PageChunk, PageRow } from '../src/rows.ts';
+import { MARKS, type BlockType, type Mark, type PageChunk, type PageRow, type Run } from '../src/rows.ts';
+import { canonRuns, MARK_NAMES } from '../src/renderer/doc.ts';
 
 const schema = getSchema(extensions);
 function docOf(rows: DocRow[]): DocJSON {
@@ -23,7 +24,7 @@ function docOf(rows: DocRow[]): DocJSON {
   for (const r of rows) {
     const attrs = { blockId: r.blockId, createdAt: null };
     const n: DocJSON = r.stub ? { type: 'stub', attrs, content: [] }
-      : { type: 'block', attrs: { ...attrs, blockType: r.type ?? null }, content: [{ type: 'line', content: r.text ? [{ type: 'text', text: r.text }] : [] }] };
+      : { type: 'block', attrs: { ...attrs, blockType: r.type ?? null }, content: [{ type: 'line', content: runsOfRow(r).map((x) => ({ type: 'text', text: x.t, ...(x.m ? { marks: x.m.map((m) => ({ type: MARK_NAMES[m] })) } : {}) })) }] };
     (r.depth === 0 ? doc : open[r.depth - 1]!).content!.push(n);
     open[r.depth] = n;
     open.length = r.depth + 1;
@@ -43,7 +44,28 @@ function merged(chunk: PageChunk, rows: DocRow[]): DocRow[] {
   return readRows(tr.doc).map(({ pos: _, ...r }) => r);
 }
 const stubRow = (r: { id: string; depth: number }): DocRow => ({ blockId: r.id, depth: r.depth, text: '', stub: true });
-const pageRow = (r: PageRow): DocRow => ({ blockId: r.id, depth: r.depth, text: r.text, ...(r.type ? { type: r.type } : {}) });
+const pageRow = (r: PageRow): DocRow => ({ blockId: r.id, depth: r.depth, text: r.text, ...(r.runs ? { runs: r.runs } : {}), ...(r.type ? { type: r.type } : {}) });
+// A row's content as runs (step 16d), and a row given new content: text and runs kept in step.
+const runsOfRow = (r: { text: string; runs?: Run[] }): Run[] => r.runs ?? (r.text ? [{ t: r.text }] : []);
+function withRuns<R extends DocRow>(r: R, runs: Run[]): R {
+  const { runs: _, ...rest } = r;
+  const c = canonRuns(runs);
+  return { ...rest, text: runs.map((x) => x.t).join(''), ...(c ? { runs: c } : {}) } as R;
+}
+// Characters [a, b) of the runs: as the editor splits a line's text.
+function sliceRuns(runs: Run[], a: number, b: number): Run[] {
+  const out: Run[] = [];
+  let at = 0;
+  for (const r of runs) {
+    const from = Math.max(a, at), to = Math.min(b, at + r.t.length);
+    if (from < to) out.push({ ...r, t: r.t.slice(from - at, to - at) });
+    at += r.t.length;
+  }
+  return out;
+}
+// The text with its marks the way Markdown writes them, so a test sees both.
+const WRAP: Record<Mark, string> = { b: '**', i: '*', s: '~~', code: '`' };
+const md = (r: { text: string; runs?: Run[] }) => runsOfRow(r).map((x) => (x.m ?? []).map((m) => WRAP[m]).join('') + x.t + [...(x.m ?? [])].reverse().map((m) => WRAP[m]).join('')).join('');
 // A row's type as Markdown would start the line (step 16c), so a test can see it beside the text.
 const mark = (t: BlockType | undefined): string =>
   !t ? '' : t.kind === 'heading' ? '#'.repeat(t.level) + ' ' : t.kind === 'todo' ? (t.done ? '[x] ' : '[ ] ') : '> ';
@@ -166,7 +188,7 @@ function session(store: Store, limit = 1000) {
 // - so is a row whose block sits, in the database, inside a deleted block the
 //   page is not bringing back (the database will not touch anything in there);
 // - a new block with no text and nothing under it is not saved.
-const dbView = (s: Store) => pageBefore(s, null, 1_000_000).rows.map((r) => `${'  '.repeat(r.depth)}${mark(r.type)}${r.text}`);
+const dbView = (s: Store) => pageBefore(s, null, 1_000_000).rows.map((r) => `${'  '.repeat(r.depth)}${mark(r.type)}${md(r)}`);
 function pageView(store: Store, rows: DocRow[]): string[] {
   const seen = new Set<string>();
   const known = rows.map((r) => { const ok = r.blockId !== null && !seen.has(r.blockId) && store.get(r.blockId) !== undefined; if (r.blockId) seen.add(r.blockId); return ok; });
@@ -187,7 +209,7 @@ function pageView(store: Store, rows: DocRow[]): string[] {
     keep[i] = !(!known[i] && r.text === '' && !hasKept[i]);
     if (keep[i]) for (let j = i - 1; j >= 0; j--) if (rows[j]!.depth === r.depth - 1) { hasKept[j] = true; break; }
   }
-  return rows.filter((_, i) => keep[i]).map((r) => `${'  '.repeat(r.depth)}${mark(r.type)}${r.text}`);
+  return rows.filter((_, i) => keep[i]).map((r) => `${'  '.repeat(r.depth)}${mark(r.type)}${md(r)}`);
 }
 function check(s: Store, w: ReturnType<typeof session>, msg = '') {
   assert.deepEqual(dbView(s), w.expected, `the database shows what the page shows ${msg}`);
@@ -491,18 +513,19 @@ function randomEdit(rows0: DocRow[], rnd: (n: number) => number, mem: { word: nu
   const stubs = rows.findIndex((r) => !r.stub);
   const i = stubs + rnd(rows.length - stubs);
   const r = rows[i]!;
-  const kind = rnd(12);
-  if (kind === 0) rows[i] = { ...r, text: r.text + `字${mem.word++}` }; // type
+  const kind = rnd(13);
+  if (kind === 0) rows[i] = withRuns(r, [...runsOfRow(r), { t: `字${mem.word++}` }]); // type
   else if (kind === 1) { // Enter in the middle: the new block takes the children
     const k = rnd(r.text.length + 1);
-    rows.splice(i, 1, { ...r, text: r.text.slice(0, k) }, row(r.text.slice(k) || `新${mem.word++}`, r.depth));
+    const rest = sliceRuns(runsOfRow(r), k, r.text.length);
+    rows.splice(i, 1, withRuns(r, sliceRuns(runsOfRow(r), 0, k)), withRuns(row('', r.depth), rest.length ? rest : [{ t: `新${mem.word++}` }]));
   } else if (kind === 2) rows.splice(i, 0, row(rnd(3) ? `上${mem.word++}` : '', r.depth)); // Enter at the start
   else if (kind === 3) rows.splice(i + 1, 0, row(`子${mem.word++}`, r.depth + 1)); // a new first child
   else if (kind === 4 && i > 0 && !rows[i - 1]!.stub) { // Backspace at the start: join onto the row above
     const prev = rows[i - 1]!;
     const end = subtreeEnd(rows, i);
     const shift = Math.max(0, r.depth - prev.depth);
-    rows[i - 1] = { ...prev, text: prev.text + r.text };
+    rows[i - 1] = withRuns(prev, [...runsOfRow(prev), ...runsOfRow(r)]);
     const kids = rows.slice(i + 1, end).map((k) => ({ ...k, depth: k.depth - shift }));
     rows.splice(i, end - i, ...kids);
   } else if (kind === 5 && rows.length > 1) mem.removed.push(rows.splice(i, subtreeEnd(rows, i) - i)); // delete with everything under it
@@ -522,6 +545,17 @@ function randomEdit(rows0: DocRow[], rnd: (n: number) => number, mem: { word: nu
     const { type: _, ...plain } = r;
     const t = types[rnd(types.length)];
     if (!r.stub) rows[i] = t ? { ...plain, type: t } : plain;
+  } else if (kind === 12 && !r.stub && r.text) { // ⌘B and friends on a stretch: add a mark there, or take it off (step 16d)
+    const a = rnd(r.text.length), b = a + 1 + rnd(r.text.length - a);
+    const m = MARKS[rnd(MARKS.length)]!;
+    const on = rnd(2) === 0;
+    const runs = runsOfRow(r);
+    const mid = sliceRuns(runs, a, b).map((x) => {
+      const ms = new Set(x.m ?? []);
+      if (on) ms.add(m); else ms.delete(m);
+      return ms.size ? { t: x.t, m: [...ms] } : { t: x.t };
+    });
+    rows[i] = withRuns(r, [...sliceRuns(runs, 0, a), ...mid, ...sliceRuns(runs, b, r.text.length)]);
   } else if (kind === 10) { // ⌥⇧↓: swap with the next sibling, subtrees and all
     const end = subtreeEnd(rows, i);
     if (end < rows.length && rows[end]!.depth === r.depth) {

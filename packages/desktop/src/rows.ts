@@ -9,10 +9,20 @@
  */
 export type BlockType = { kind: 'heading'; level: 1 | 2 | 3 } | { kind: 'todo'; done: boolean } | { kind: 'quote' };
 
+/**
+ * Marks on a stretch of text (step 16d): bold, italic, strikethrough, inline
+ * code. The same names as the stored content (core/content.ts), in this order.
+ */
+export const MARKS = ['b', 'i', 's', 'code'] as const;
+export type Mark = (typeof MARKS)[number];
+/** A stretch of a block's text and its marks, as stored: `m` left out when there are none. */
+export type Run = { t: string; m?: Mark[] };
+
 export type PageRow = {
   id: string;
   depth: number; // 0 = top level
-  text: string;
+  text: string; // the words, marks or not
+  runs?: Run[]; // present only when some of the text has marks (step 16d); its texts joined are `text`
   type?: BlockType; // absent: plain text
   createdAt: number; // Unix ms
   rev: number; // what a save of this block checks against
@@ -52,11 +62,14 @@ export type WirePlace = { after: Ref } | { before: Ref } | { parent: Ref | null 
 
 /** One change, in the order the page wants them applied. `rev` is the rev the page last saw. */
 export type SaveOp =
-  | { kind: 'add'; key: string; text: string; place: WirePlace; type?: BlockType }
+  // `runs` (step 16d): present only when the text has marks; its texts joined are `text`.
+  | { kind: 'add'; key: string; text: string; runs?: Run[]; place: WirePlace; type?: BlockType }
   | { kind: 'restore'; id: string; rev: number }
   | { kind: 'move'; id: string; rev: number; place: WirePlace }
-  // What changed: the text, the type (null: plain text again), or both. At least one.
-  | { kind: 'edit'; id: string; rev: number; text?: string; type?: BlockType | null }
+  // What changed: the content (`text`, with `runs` if it has marks: the whole
+  // content, so a missing `runs` means no marks), the type (null: plain text
+  // again), or both. At least one.
+  | { kind: 'edit'; id: string; rev: number; text?: string; runs?: Run[]; type?: BlockType | null }
   | { kind: 'delete'; id: string; rev: number };
 
 export type SaveBatch = { ops: SaveOp[] };

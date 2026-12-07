@@ -1,6 +1,6 @@
 // What the window is given to show: plain values only, so nothing but data
 // crosses from the main process to the page.
-import { NotFoundError, plainText, type Block, type Kind, type OutlineRow, type Props, type Store } from '@wastebook/core';
+import { NotFoundError, hasMarks, plainText, type Block, type Kind, type OutlineRow, type Props, type Store } from '@wastebook/core';
 import type { BlockType, FoldRequest, FoldResult, PageBelow, PageChunk, PageRow } from './rows.ts';
 import { subtreeOf } from './renderer/doc.ts'; // pure, no imports at run time: shared with the page
 
@@ -31,6 +31,7 @@ const toRow = ({ block, depth }: OutlineRow): PageRow => {
     id: block.id,
     depth,
     text: plainText(block.content),
+    ...(hasMarks(block.content) ? { runs: block.content.runs } : {}), // step 16d: only when there are marks
     ...(type ? { type } : {}),
     createdAt: block.createdAt,
     rev: block.rev,
