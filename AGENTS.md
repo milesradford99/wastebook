@@ -76,7 +76,7 @@
 
 ## Folding from the page (step 15d)
 
-- The ▾ / ▸ toggles are decorations (`FoldToggles`, renderer/fold.ts), never document content. ⌘↑ / ⌘↓ fold / unfold the selected blocks. Tab under a folded block, and Shift+Tab on one with blocks after it, unfold it first with `fitOnly`.
+- The fold triangles (left of the bullet, drawn by page.css from `data-state`; ▾ / ▸ characters until step 16a) are decorations (`FoldToggles`, renderer/fold.ts), never document content. A click on the bullet never folds: the bullet is for dragging. ⌘↑ / ⌘↓ fold / unfold the selected blocks. Tab under a folded block, and Shift+Tab on one with blocks after it, unfold it first with `fitOnly`.
 - `startWindow`'s `fold` (load.ts) writes the database first (`page:fold`, a synchronous IPC like save: `foldRequest` in page.ts), then changes the page with `foldTr` / `unfoldTr`, as a loading transaction (not in undo history, no save scheduled).
 - Folding takes rows off the page, like unloading: only when the page is clean, and the page must `forget` them, or the next save deletes them. Unfolding must tell autosave what came in (`tookBelow`), or the next save adds them again. Never skip either.
 - Unfolding puts what the block holds under it in place if it comes in one chunk (`subtreeOf(...).fits`). If not, the rows after the block leave the page and the bottom edge becomes open (`edges.atBottom = false`), so the window reads the rest as you scroll; that also needs a clean page.

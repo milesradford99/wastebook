@@ -8,9 +8,11 @@
 // holding a block: Tab under it, Shift+Tab on it with blocks after it, a join
 // that hands it another block's children.
 //
-// Folding from the page (step 15d), the way Logseq does it: a block that
-// holds blocks shows ▾ in the gutter left of its line when you point at it; a
-// folded block always shows ▸. Click it to fold or unfold. ⌘↑ folds the block
+// Folding from the page (step 15d). A block that holds blocks shows a small
+// triangle just left of its bullet, while you point at its line;
+// a folded block always shows it, pointing right, and its bullet has a ring
+// (page.css). Click the triangle to fold or unfold. (Until step 16a it was a
+// ▾ / ▸ character.) The bullet itself is for dragging (drag.ts). ⌘↑ folds the block
 // the caret is in (or the blocks selected), ⌘↓ unfolds it. Tab under a folded
 // block, and Shift+Tab on one with blocks after it, unfold it first (if what
 // it holds comes in one chunk), so what you move lands where you can see it.
@@ -83,7 +85,7 @@ export const outdentOpening: Command = (state, dispatch, view) => {
   return outdent(state, dispatch);
 };
 
-/** The ▾ / ▸ in the gutter of every block that holds blocks or is folded. Decorations: never saved. */
+/** The fold triangle left of the bullet of every block that holds blocks or is folded. Decorations: never saved. */
 export const FoldToggles = Extension.create({
   name: 'foldToggles',
   addProseMirrorPlugins: () => [
@@ -100,7 +102,7 @@ export const FoldToggles = Extension.create({
               const t = document.createElement('span');
               t.className = 'toggle';
               t.contentEditable = 'false';
-              t.textContent = folded ? '▸' : '▾';
+              t.dataset.state = folded ? 'closed' : 'open'; // page.css draws the triangle, pointing right or down
               t.title = folded ? '展开（⌘↓）' : '折叠（⌘↑）';
               // mousedown, not click: the editor keeps the focus and the caret.
               t.addEventListener('mousedown', (e) => {

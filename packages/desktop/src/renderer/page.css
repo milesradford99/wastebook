@@ -9,9 +9,11 @@
   --selected: rgb(0 113 227 / 0.12);
   --accent: rgb(0 113 227);
   --editing: rgb(0 113 227 / 0.06);
+  --ring: rgb(110 110 115 / 0.25);
+  --ring-hover: rgb(110 110 115 / 0.4);
 }
 @media (prefers-color-scheme: dark) {
-  :root { --ink: #f5f5f7; --muted: #a1a1a6; --rule: #3a3a3c; --note-bg: #1c1c1e; --warn: #ffb35c; --path-bg: #161618; --selected: rgb(10 132 255 / 0.25); --accent: rgb(10 132 255); --editing: rgb(10 132 255 / 0.12); }
+  :root { --ink: #f5f5f7; --muted: #a1a1a6; --rule: #3a3a3c; --note-bg: #1c1c1e; --warn: #ffb35c; --path-bg: #161618; --selected: rgb(10 132 255 / 0.25); --accent: rgb(10 132 255); --editing: rgb(10 132 255 / 0.12); --ring: rgb(161 161 166 / 0.3); --ring-hover: rgb(161 161 166 / 0.45); }
 }
 body {
   margin: 0;
@@ -64,7 +66,7 @@ h2 {
  * level is 1.5em further in (drag.ts reckons with that).
  */
 .block { --pad: 1.5em; --lh: 24px; position: relative; padding-left: var(--pad); }
-.block .block { --pad: 2.25em; margin-left: -0.75em; border-left: 1px solid var(--rule); }
+.block .block { --pad: 2.25em; margin-left: -0.75em; box-shadow: inset 1px 0 0 var(--rule); } /* the guide line takes no room: a border would push every level 1px further */
 .block::before {
   content: '';
   position: absolute;
@@ -75,8 +77,8 @@ h2 {
   border-radius: 50%;
   background: var(--muted);
 }
-/* Folded: a ring around the bullet, as in Logseq (the ▸ is there as well). */
-.block[data-folded]::before { box-shadow: 0 0 0 3px var(--rule); }
+/* Folded: a soft ring round the bullet, as in Logseq. */
+.block[data-folded]::before { box-shadow: 0 0 0 4px var(--ring); }
 .block::after {
   content: attr(data-time);
   position: absolute;
@@ -92,7 +94,7 @@ h2 {
 }
 .block:has(> .line:hover)::after, .block:has(> .line.editing)::after { opacity: 1; }
 /* The line keeps clear of the time on its right. */
-.line { position: relative; z-index: 0; padding-right: 3.5em; }
+.line { position: relative; z-index: 0; padding-right: 3.5em; } /* room for the time */
 /*
  * Block kinds (step 16c, kinds.ts). The block's data-kind says which; the
  * text holds only the words. --lh is the height of the block's first line:
@@ -150,7 +152,10 @@ h2 {
   pointer-events: none; /* it reaches over the bullet: a press there must still reach the block, to drag it (drag.ts) */
 }
 /* Dragging (drag.ts): press on a block's bullet and drag. */
-.block:not(.stub)::before { cursor: grab; }
+/* Pointing at a bullet: it gets a halo (the ring a folded bullet always has,
+   a little stronger), and the pointer stays an arrow, which leaves the small
+   bullet in sight; a grab hand would cover it. The hand shows while dragging. */
+.block:not(.stub):hover:not(:has(> .line:hover, > .toggle:hover)):not(:has(.block:hover))::before { box-shadow: 0 0 0 4px var(--ring-hover); }
 .block:not(.stub):has(> .line:hover)::before { background: var(--ink); }
 body.dragging, body.dragging * { cursor: grabbing !important; }
 .block.dragging { opacity: 0.4; }
@@ -164,23 +169,37 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
   display: none;
 }
 .drop-line.shown { display: block; }
-/* Fold toggles (fold.ts), left of the time, as Logseq puts its arrow left of
-   the bullet: ▾ on a block that holds blocks, shown while you point at its
-   line; ▸ on a folded block, always shown. Hidden with opacity, not
-   visibility, so the pointer can still reach it. */
+/*
+ * The fold triangle (fold.ts), Notion's kind, just left of the bullet (where
+ * Logseq has its arrow): shown while you point at the block's line, always
+ * on a folded block. Pointing right when folded, down when open.
+ */
 .toggle {
   position: absolute;
-  left: calc(var(--pad) - 0.75em - 1.6em); /* just left of the bullet */
-  top: calc((var(--lh) - 24px) / 2);
-  width: 1em;
-  text-align: center;
-  color: var(--muted);
+  z-index: 1;
+  left: calc(var(--pad) - 0.75em - 1.1em - 0.7em); /* its centre 1.1em left of the bullet's */
+  top: calc((var(--lh) - 24px) / 2); /* the middle of the block's first line */
+  width: 1.4em;
+  height: 1.6em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
   opacity: 0;
   cursor: pointer;
   user-select: none;
 }
+.toggle::before {
+  content: '';
+  border-left: 6px solid var(--muted);
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  transition: transform 0.12s;
+}
+.toggle[data-state="open"]::before { transform: rotate(90deg); }
 .block:has(> .line:hover) > .toggle, .toggle:hover, .block[data-folded] > .toggle { opacity: 1; }
-.toggle:hover { color: var(--ink); }
+.toggle:hover { background: var(--selected); }
+.toggle:hover::before { border-left-color: var(--ink); }
 .line { min-height: 1.6em; overflow-wrap: anywhere; }
 .note { color: var(--muted); }
 /* A block whose change was refused: where its time is, it says so in words, not only in colour. */

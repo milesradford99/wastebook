@@ -14,7 +14,7 @@ const skip = process.platform === 'linux' && !process.env.DISPLAY ? 'no display'
 
 type Row = { depth: number; id: string | null; time: string; text: string; unsaved: boolean };
 type Crumb = { depth: number; time: string; text: string };
-type Seen = { days: string[]; rows: Row[]; types: string[]; stubs: string[]; editing: string[]; folded: { text: string; holds: number }[]; toggles: { text: string; toggle: string; shown: boolean }[]; path: Crumb[]; pathBottom: number; topRow: string | null; images: number; scrollY: number; atBottom: boolean; notice: string;
+type Seen = { days: string[]; rows: Row[]; types: string[]; stubs: string[]; editing: string[]; indents: number[]; folded: { text: string; holds: number }[]; bullets: { text: string; kind: 'folded' | 'open' | 'leaf'; ring: boolean }[]; toggles: { text: string; state: 'open' | 'closed'; shown: boolean; left: boolean }[]; path: Crumb[]; pathBottom: number; topRow: string | null; images: number; scrollY: number; atBottom: boolean; notice: string;
   focusedAtOpen: boolean; page: { require: string; process: string; api: string[] };
   scrolls: { id: string; before: number; after: number }[];
   sweep: { stops: number; misses: unknown[] };
@@ -444,7 +444,8 @@ test('a folded block shows as one marked line: what it holds is never loaded, no
   ]);
   assert.deepEqual(view(seen.rows), ['之前', '三千行的读书笔记（已读完）', '之后'], 'the 3000 lines are not on the page, and Tab changed nothing');
   assert.deepEqual(seen.folded, [{ text: '三千行的读书笔记（已读完）', holds: 0 }]);
-  assert.deepEqual(seen.toggles, [{ text: '三千行的读书笔记（已读完）', toggle: '▸', shown: true }], 'marked ▸ in the gutter, always shown');
+  assert.deepEqual(seen.bullets.map((b) => [b.text, b.kind, b.ring]), [['之前', 'leaf', false], ['三千行的读书笔记（已读完）', 'folded', true], ['之后', 'leaf', false]], 'its bullet has a ring');
+  assert.deepEqual(seen.toggles, [{ text: '三千行的读书笔记（已读完）', state: 'closed', shown: true, left: true }], 'and a triangle left of its bullet, always shown');
   assert.equal(seen.focused, true);
   const s = new Store(db);
   const b = s.get(big.id)!;
@@ -474,7 +475,7 @@ test('folded elsewhere while the window is open (`wb fold`): typing in that bloc
   s.close();
 });
 
-test('click ▾ to fold a block and ▸ to unfold it; ⌘↑ / ⌘↓ do the same where the caret is; folds stay after reopening', { skip }, async () => {
+test('click the triangle left of the bullet to fold a block, and again to unfold it; ⌘↑ / ⌘↓ do the same where the caret is; folds stay after reopening', { skip }, async () => {
   const { db, store } = scratch();
   const p = store.add(text('项目'), { now: at(7, 9, 0) });
   store.add(text('第一件'), { parent: p.id, now: at(7, 9, 1) });
@@ -491,8 +492,11 @@ test('click ▾ to fold a block and ▸ to unfold it; ⌘↑ / ⌘↓ do the sam
     { wait: 800 },
   ]);
   assert.deepEqual(view(seen.rows), ['项目！', '  第一件', '  第二件', '别的']);
-  assert.deepEqual(seen.toggles.map((t) => [t.text, t.toggle]), [['项目！', '▾'], ['第二件', '▸']]);
-  assert.equal(seen.toggles.find((t) => t.toggle === '▸')!.shown, true, 'a folded block always shows ▸');
+  assert.deepEqual(seen.bullets.map((b) => [b.text, b.kind, b.ring]), [['项目！', 'open', false], ['第一件', 'leaf', false], ['第二件', 'folded', true], ['别的', 'leaf', false]],
+    'a folded bullet has a ring; pointing at a triangle does not ring the bullet');
+  assert.deepEqual(seen.toggles.map((t) => [t.text, t.state, t.left]), [['项目！', 'open', true], ['第二件', 'closed', true]]);
+  assert.deepEqual(seen.indents, [0, 1.5, 1.5, 0], 'each level is 1.5em further in');
+  assert.equal(seen.toggles.find((t) => t.state === 'closed')!.shown, true, 'a folded block always shows its triangle');
   assert.equal(seen.focused, true);
   assert.deepEqual(seen.db, ['项目！', '  第一件', '  第二件', '别的'], 'saved; 细节 is inside the folded 第二件');
 
@@ -561,7 +565,7 @@ test('drag a block by its bullet, with the mouse: before a row, or in it as its 
     { drag: { from: 0, to: 2, where: 'child' } }, // 甲 into 丙
     { drag: { from: 3, to: 0, where: 'before' } }, // 丁, with 丁一, to the top
     { drag: { from: 2, to: 0, where: 'before', cancel: true } }, // 乙, but Escape: nothing moves
-    { pressBullet: 0 }, // a click on 丁's bullet, no drag: nothing happens (it must not select 丁)
+    { pressBullet: 0 }, // a click on 丁's bullet, no drag: nothing happens (it must not select 丁, nor fold it: the triangle does that)
     { type: '！' }, // the caret is still in 甲, wherever 甲 went
     { wait: 800 },
   ]);

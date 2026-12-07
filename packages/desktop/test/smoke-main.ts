@@ -22,7 +22,7 @@ type Action =
   | { serverReload: true } // print SMOKE-RELOAD-PLEASE (the test then has the dev server tell the page to reload) and wait until the page is back
   | { external: { block: number; text: string } } // another writer edits the n-th row's block in the database
   | { externalFold: number } // another writer folds the n-th row's block in the database (`wb fold`)
-  | { toggle: number } // point at the n-th row's line, then click its fold toggle in the gutter, as a person would
+  | { toggle: number } // point at the n-th row's line, then click its fold triangle (left of its bullet), as a person would
   | { measure: true } // note where the page's column sits across the window (see `lefts`)
   // Press on the n-th row's bullet and drag it, with the real mouse, to `where`
   // the row `to` is (counted before the drag starts; or a string: the row
@@ -235,14 +235,14 @@ app.whenReady().then(async () => {
       continue;
     }
     if ('toggle' in a) {
-      // The toggle shows only while the pointer is on the line: move there
-      // first, then onto the toggle, then click.
+      // The triangle shows only while the pointer is on the line: move there
+      // first, then onto the triangle (left of the bullet), then click.
       const at = await js(`(() => {
         const b = document.querySelectorAll('.block:not(.stub)')[${a.toggle}];
         b.querySelector(':scope > .line').scrollIntoView({ block: 'center' });
         const l = b.querySelector(':scope > .line').getBoundingClientRect();
         const t = b.querySelector(':scope > .toggle');
-        if (!t) throw new Error('no fold toggle on row ${a.toggle}');
+        if (!t) throw new Error('no fold triangle on row ${a.toggle}');
         const r = t.getBoundingClientRect();
         return { lx: Math.round(l.left + 10), ly: Math.round(l.top + l.height / 2), x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
       })()`);
@@ -359,17 +359,33 @@ app.whenReady().then(async () => {
       return k === 'quote' ? '> ' : '';
     }),
     editing: [...document.querySelectorAll('.line.editing')].map((l) => l.textContent), // the lines drawn as being edited
+    // Where each row's line starts, in em, from where a top-level line starts:
+    // every level is 1.5em further in (drag.ts draws its drop line by that).
+    indents: (() => {
+      const lines = [...document.querySelectorAll('.block:not(.stub) > .line')];
+      const em = parseFloat(getComputedStyle(document.querySelector('.ProseMirror')).fontSize);
+      const top = lines.find((l) => !l.parentElement.parentElement.closest('.block'));
+      return top ? lines.map((l) => Math.round(((l.getBoundingClientRect().left - top.getBoundingClientRect().left) / em) * 100) / 100) : [];
+    })(),
     folded: [...document.querySelectorAll('.block[data-folded]')].map((b) => {
       const line = b.querySelector(':scope > .line');
       return { text: line.textContent, holds: b.querySelectorAll('.block').length };
     }),
-    // Every fold toggle on the page: whose it is, what it shows, and whether
-    // it is visible now (the pointer is wherever the last action left it).
-    toggles: [...document.querySelectorAll('.block > .toggle')].map((t) => ({
-      text: t.parentElement.querySelector(':scope > .line').textContent,
-      toggle: t.textContent,
-      shown: getComputedStyle(t).opacity === '1',
+    // Every bullet on the page: what it is (folded; open: holds blocks; leaf)
+    // and whether it has a ring (folded, or the pointer is on it).
+    bullets: [...document.querySelectorAll('.block:not(.stub)')].map((b) => ({
+      text: b.querySelector(':scope > .line').textContent,
+      kind: b.hasAttribute('data-folded') ? 'folded' : b.querySelector(':scope > .block') ? 'open' : 'leaf',
+      ring: getComputedStyle(b, '::before').boxShadow !== 'none',
     })),
+    // Every fold triangle: whose it is, which way it points, whether it is
+    // visible now (the pointer is wherever the last action left it), and
+    // whether it sits left of the bullet (left of where the line starts, by more than the bullet column).
+    toggles: [...document.querySelectorAll('.block > .toggle')].map((t) => {
+      const line = t.parentElement.querySelector(':scope > .line').getBoundingClientRect();
+      const r = t.getBoundingClientRect();
+      return { text: t.parentElement.querySelector(':scope > .line').textContent, state: t.dataset.state, shown: getComputedStyle(t).opacity === '1', left: r.right < line.left - 0.75 * parseFloat(getComputedStyle(t).fontSize) };
+    }),
     path: [...document.querySelectorAll('.path > .crumb')].map((c) => ({ depth: Number(c.dataset.depth), time: c.dataset.time, text: c.textContent })),
     pathBottom: document.querySelector('.path')?.getBoundingClientRect().bottom ?? 0,
     // The first line whose bottom is below the path: the row you are reading at the top of the window.
