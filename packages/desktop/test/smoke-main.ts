@@ -327,6 +327,14 @@ app.whenReady().then(async () => {
     }),
     stubs: [...document.querySelectorAll('.stub')].map((b) => b.dataset.blockId),
     editing: [...document.querySelectorAll('.line.editing')].map((l) => l.textContent), // the lines drawn as being edited
+    // Where each row's line starts, in em, from where a top-level line starts:
+    // every level is 1.5em further in (drag.ts draws its drop line by that).
+    indents: (() => {
+      const lines = [...document.querySelectorAll('.block:not(.stub) > .line')];
+      const em = parseFloat(getComputedStyle(document.querySelector('.ProseMirror')).fontSize);
+      const top = lines.find((l) => !l.parentElement.parentElement.closest('.block'));
+      return top ? lines.map((l) => Math.round(((l.getBoundingClientRect().left - top.getBoundingClientRect().left) / em) * 100) / 100) : [];
+    })(),
     folded: [...document.querySelectorAll('.block[data-folded]')].map((b) => {
       const line = b.querySelector(':scope > .line');
       return { text: line.textContent, holds: b.querySelectorAll('.block').length };

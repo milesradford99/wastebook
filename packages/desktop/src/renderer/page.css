@@ -66,7 +66,7 @@ h2 {
  * level is 1.5em further in (drag.ts reckons with that).
  */
 .block { --pad: 1.5em; position: relative; padding-left: var(--pad); }
-.block .block { --pad: 2.25em; margin-left: -0.75em; border-left: 1px solid var(--rule); }
+.block .block { --pad: 2.25em; margin-left: -0.75em; box-shadow: inset 1px 0 0 var(--rule); } /* the guide line takes no room: a border would push every level 1px further */
 .block::before {
   content: '';
   position: absolute;

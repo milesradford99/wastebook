@@ -14,7 +14,7 @@ const skip = process.platform === 'linux' && !process.env.DISPLAY ? 'no display'
 
 type Row = { depth: number; id: string | null; time: string; text: string; unsaved: boolean };
 type Crumb = { depth: number; time: string; text: string };
-type Seen = { days: string[]; rows: Row[]; stubs: string[]; editing: string[]; folded: { text: string; holds: number }[]; bullets: { text: string; kind: 'folded' | 'open' | 'leaf'; ring: boolean }[]; toggles: { text: string; state: 'open' | 'closed'; shown: boolean; left: boolean }[]; path: Crumb[]; pathBottom: number; topRow: string | null; images: number; scrollY: number; atBottom: boolean; notice: string;
+type Seen = { days: string[]; rows: Row[]; stubs: string[]; editing: string[]; indents: number[]; folded: { text: string; holds: number }[]; bullets: { text: string; kind: 'folded' | 'open' | 'leaf'; ring: boolean }[]; toggles: { text: string; state: 'open' | 'closed'; shown: boolean; left: boolean }[]; path: Crumb[]; pathBottom: number; topRow: string | null; images: number; scrollY: number; atBottom: boolean; notice: string;
   focusedAtOpen: boolean; page: { require: string; process: string; api: string[] };
   scrolls: { id: string; before: number; after: number }[];
   sweep: { stops: number; misses: unknown[] };
@@ -495,6 +495,7 @@ test('click the triangle left of the bullet to fold a block, and again to unfold
   assert.deepEqual(seen.bullets.map((b) => [b.text, b.kind, b.ring]), [['项目！', 'open', false], ['第一件', 'leaf', false], ['第二件', 'folded', true], ['别的', 'leaf', false]],
     'a folded bullet has a ring; pointing at a triangle does not ring the bullet');
   assert.deepEqual(seen.toggles.map((t) => [t.text, t.state, t.left]), [['项目！', 'open', true], ['第二件', 'closed', true]]);
+  assert.deepEqual(seen.indents, [0, 1.5, 1.5, 0], 'each level is 1.5em further in');
   assert.equal(seen.toggles.find((t) => t.state === 'closed')!.shown, true, 'a folded block always shows its triangle');
   assert.equal(seen.focused, true);
   assert.deepEqual(seen.db, ['项目！', '  第一件', '  第二件', '别的'], 'saved; 细节 is inside the folded 第二件');
