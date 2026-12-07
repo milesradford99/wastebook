@@ -433,7 +433,7 @@ function randomEdit(rows0: DocRow[], rnd: (n: number) => number, mem: { word: nu
   const stubs = rows.findIndex((r) => !r.stub);
   const i = stubs + rnd(rows.length - stubs);
   const r = rows[i]!;
-  const kind = rnd(10);
+  const kind = rnd(11);
   if (kind === 0) rows[i] = { ...r, text: r.text + `字${mem.word++}` }; // type
   else if (kind === 1) { // Enter in the middle: the new block takes the children
     const k = rnd(r.text.length + 1);
@@ -459,6 +459,12 @@ function randomEdit(rows0: DocRow[], rnd: (n: number) => number, mem: { word: nu
     const back = mem.removed.pop()!;
     const shift = back[0]!.depth - r.depth;
     rows.splice(subtreeEnd(rows, i), 0, ...back.map((b) => ({ ...b, depth: b.depth - shift })));
+  } else if (kind === 10) { // ⌥⇧↓: swap with the next sibling, subtrees and all
+    const end = subtreeEnd(rows, i);
+    if (end < rows.length && rows[end]!.depth === r.depth) {
+      const nEnd = subtreeEnd(rows, end);
+      rows.splice(i, nEnd - i, ...rows.slice(end, nEnd), ...rows.slice(i, end));
+    }
   }
   if (rows.length === 0) rows.push(row(''));
   if (bottomOpen) {

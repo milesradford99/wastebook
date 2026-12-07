@@ -411,3 +411,19 @@ test('in development the window loads the page from Vite\'s server; when the pag
     await server.close();
   }
 });
+
+test('Tab and Shift+Tab indent and outdent, ⌥⇧↑ moves a block up past its sibling; the caret stays in the editor, and the database ends up the same', { skip }, async () => {
+  const { db, store } = scratch();
+  for (const [i, t] of ['甲', '乙', '丙', '丁'].entries()) store.add(text(t), { now: at(6, 9, i) });
+  store.close();
+  const seen = await open(db, [
+    { caret: 1, at: 'end' }, { key: 'Tab' }, { type: '！' }, // 乙 goes under 甲; typing lands in it
+    { caret: 3, at: 'end' }, { key: 'Tab' }, // 丁 goes under 丙
+    { caret: 2, at: 1 }, { key: 'Up', alt: true, shift: true }, // 丙, with 丁, moves above 甲
+    { caret: 3, at: 'end' }, { key: 'Tab', shift: true }, // 乙！ comes back out
+    { wait: 800 },
+  ]);
+  assert.deepEqual(view(seen.rows), ['丙', '  丁', '甲', '乙！']);
+  assert.deepEqual(seen.db, ['丙', '  丁', '甲', '乙！'], 'saved as shown');
+  assert.equal(seen.focused, true, 'Tab never sent the caret out of the editor');
+});

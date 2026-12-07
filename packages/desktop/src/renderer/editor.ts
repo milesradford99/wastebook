@@ -7,6 +7,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import type { DocJSON } from './doc.ts';
 import { keepEdges } from './load.ts';
+import { indent, moveDown, moveUp, outdent } from './outline.ts';
 import { selectMore } from './select.ts';
 
 const p2 = (n: number) => String(n).padStart(2, '0');
@@ -75,6 +76,12 @@ const Block = Node.create({
         }
         return this.editor.commands.splitListItem('block');
       },
+      // Indent, outdent, move past a sibling (outline.ts). Always handled:
+      // Tab is never passed on to the browser.
+      Tab: () => indent(this.editor.state, this.editor.view.dispatch),
+      'Shift-Tab': () => outdent(this.editor.state, this.editor.view.dispatch),
+      'Alt-Shift-ArrowUp': () => moveUp(this.editor.state, this.editor.view.dispatch),
+      'Alt-Shift-ArrowDown': () => moveDown(this.editor.state, this.editor.view.dispatch),
       // A bit more each time: the line, its block, the block around it (select.ts).
       'Mod-a': () => selectMore(this.editor.state, this.editor.view.dispatch),
       // At the start of a block: join its text onto the line just above it.

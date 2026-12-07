@@ -57,6 +57,14 @@
 - `body[data-top]` / `body[data-bottom]` say whether the window holds the top / bottom of the page (the smoke script's `edge` action waits on them).
 - ⌘A is `selectMore` (renderer/select.ts): the line's text, then its block, then the block around it, up to the top level. Never the browser's select all.
 
+## Indent and move (step 15b)
+
+- Tab / Shift+Tab / ⌥⇧↑ / ⌥⇧↓ are `indent`, `outdent`, `moveUp`, `moveDown` in `renderer/outline.ts`, on the sibling blocks the selection covers (`selectedBlocks`). Shift+Tab takes the blocks after it under the same parent along as its children, so nothing moves on screen.
+- Indent and outdent move a closing token with one `ReplaceAroundStep` (`takeIn` / `letGo`); a move past a sibling deletes and re-inserts that sibling, never the selected blocks. Do not rebuild the selected blocks (delete + insert, `replaceWith`): the caret, undo history and 未存 marks would stop following them.
+- Do not use ProseMirror's `lift`: stubs are `isolating`, so it refuses to lift out of one. `letGo` works there, and the schema refuses to leave a stub empty.
+- The commands always return true, so Tab never leaves the editor. `keepEdges` still refuses changes at the bottom edge while rows below are not loaded.
+- Saving needs nothing new: `planSave` already moves any block whose parent or order changed. `test/outline.test.ts` checks each command against what it means for the rows; the save tests' random edits do the same row changes against the database.
+
 ## Editor (Tiptap, ADR 0002)
 
 - One document. A `block` node holds its `line` first, then the blocks under it (`line block*`), mirroring `parent_id`. The document (and a stub) is `block+ | (stub block*)`: `block+` stays first, because ProseMirror fills gaps with the first type listed.

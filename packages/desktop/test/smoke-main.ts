@@ -11,7 +11,7 @@ import { pageBefore } from '../src/page.ts';
 type Action =
   | { caret: number; at: number | 'start' | 'end' } // put the caret in the n-th block's line ('start' clicks there)
   | { type: string } // text, as if typed
-  | { key: 'Enter' | 'Backspace' | 'z' | 'a'; meta?: boolean }
+  | { key: 'Enter' | 'Backspace' | 'Tab' | 'Up' | 'Down' | 'z' | 'a'; meta?: boolean; shift?: boolean; alt?: boolean }
   | { scrollTo: number } // scroll to this many pixels from the top, and wait for any loading it starts to finish
   | { stepDown: number; times: number } // scroll down this many pixels, `times` times; each time, check the line in view after loading settles
   | { edge: 'top' | 'bottom' } // keep scrolling to the top (or bottom) until the page has no more to load there
@@ -192,7 +192,7 @@ app.whenReady().then(async () => {
       await wc.insertText(a.type);
     } else {
       const keyCode = a.key === 'Enter' ? 'Return' : a.key;
-      const modifiers: Array<'meta'> = a.meta ? ['meta'] : [];
+      const modifiers = [a.meta && 'meta', a.shift && 'shift', a.alt && 'alt'].filter((m): m is 'meta' | 'shift' | 'alt' => typeof m === 'string');
       wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
       wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
     }
