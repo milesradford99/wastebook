@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,6 +20,7 @@ type Seen = { days: string[]; rows: Row[]; stubs: string[]; path: Crumb[]; pathB
   sweep: { stops: number; misses: unknown[] };
   maxBlocks: number; edges: { edge: string; rounds: number; first: string; last: string }[];
   focused: boolean; selection: { block?: string; text?: string }; // per sweep action: stops where the path left out a block the row below it sits in // per scrollTo action: a line's place on screen, before and after loading
+  url: string; urlAtEnd: string; reloads: number; logs: string[]; // where the page came from (and was at the end); how many times it reloaded; what it logged
   db: string[] }; // the database, read by a second connection just before the window closes
 
 let built = false;
@@ -367,4 +368,46 @@ test('scrolling down from the top a screen at a time: rows above leave the windo
   assert.deepEqual(jumps, [], 'never moved, though rows above left the window on the way');
   assert.ok(seen.stubs.length === 0 && seen.rows[0]!.text !== '第 0 句', `the top left the window (first row now: ${seen.rows[0]!.text})`);
   assert.ok(seen.maxBlocks <= 600, `most held: ${seen.maxBlocks}`);
+});
+
+test('in development the window loads the page from Vite\'s server; when the page\'s code changes it reloads by itself, and what you just typed is kept', { skip }, async () => {
+  const { db, store } = scratch();
+  for (let i = 0; i < 5; i++) store.add(text(`第 ${i} 句`), { now: at(6, 9, i) });
+  store.close();
+  const { createServer } = await import('vite');
+  const server = await createServer({ configFile: new URL('../vite.config.ts', import.meta.url).pathname, logLevel: 'warn', server: { port: 0 } });
+  await server.listen();
+  try {
+    const url = server.resolvedUrls!.local[0]!;
+    // Typed, then at once (well before the half-second autosave) the server
+    // says "reload", as it does when a file of the page changes.
+    const actions = [{ caret: 4, at: 'end' }, { type: '，刷新前刚打的' }, { serverReload: true },
+      { navigate: 'https://example.com/' }, { navigate: `${url}other.html` }]; // the one allowed navigation is the reload
+    const electron = createRequire(import.meta.url)('electron') as string;
+    const child = spawn(electron, [new URL('./smoke-main.ts', import.meta.url).pathname], {
+      env: { ...process.env, WASTEBOOK_DB: db, WASTEBOOK_DEV_URL: url, WASTEBOOK_ACTIONS: JSON.stringify(actions) },
+    });
+    let out = '';
+    let sent = false;
+    child.stdout.on('data', (d: Buffer) => {
+      out += d.toString();
+      if (out.includes('SMOKE-RELOAD-PLEASE') && !sent) { sent = true; server.ws.send({ type: 'full-reload', path: '*' }); }
+    });
+    child.stderr.on('data', (d: Buffer) => { out += d.toString(); });
+    const timer = setTimeout(() => child.kill(), 30_000);
+    await new Promise((done) => child.on('exit', done));
+    clearTimeout(timer);
+    const line = out.split('\n').find((l) => l.startsWith('SMOKE '));
+    assert.ok(line, `no SMOKE line in output:\n${out}`);
+    const seen = JSON.parse(line.slice('SMOKE '.length)) as Seen;
+    assert.equal(seen.url, url, 'loaded from the dev server');
+    assert.equal(seen.reloads, 1, 'the page reloaded once, by itself');
+    assert.equal(seen.urlAtEnd, url, 'and went nowhere else, not even elsewhere on the dev server');
+    assert.equal(seen.rows.at(-1)!.text, '第 4 句，刷新前刚打的', 'after the reload, it is on the page: it was saved as the page went');
+    assert.equal(seen.db.at(-1), '第 4 句，刷新前刚打的');
+    assert.deepEqual(seen.page.api, ['before', 'after', 'save'], 'the same narrow surface as the built page');
+    assert.deepEqual(seen.logs.filter((l) => /Content.Security.Policy|Refused/i.test(l)), [], 'nothing the CSP had to refuse');
+  } finally {
+    await server.close();
+  }
 });

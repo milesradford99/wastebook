@@ -5,6 +5,7 @@
 import { app } from 'electron';
 import { Store, text } from '@wastebook/core';
 import { openWindow } from '../src/app.ts';
+import { parseDevUrl } from '../src/dev-url.ts';
 import { pageBefore } from '../src/page.ts';
 
 type Action =
@@ -16,6 +17,8 @@ type Action =
   | { edge: 'top' | 'bottom' } // keep scrolling to the top (or bottom) until the page has no more to load there
   | { sweep: number } // scroll from the top to the bottom and back, this many pixels at a time; at each stop, check the path (see below)
   | { wait: number } // ms, e.g. to let the autosave run
+  | { navigate: string } // the page tries to go to this URL; the window must refuse
+  | { serverReload: true } // print SMOKE-RELOAD-PLEASE (the test then has the dev server tell the page to reload) and wait until the page is back
   | { external: { block: number; text: string } }; // another writer edits the n-th row's block in the database
 
 // The database as the page shows it, read through a separate connection.
@@ -30,8 +33,13 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // Anything that throws ends the run at once with the reason, instead of
 // leaving the window open until the test's timeout.
 app.whenReady().then(async () => {
-  const win = await openWindow(process.env.WASTEBOOK_DB!, { show: false });
+  const win = await openWindow(process.env.WASTEBOOK_DB!, { show: false, devUrl: parseDevUrl(process.env.WASTEBOOK_DEV_URL) });
   const wc = win.webContents;
+  const url = wc.getURL();
+  let reloads = 0;
+  wc.on('did-finish-load', () => { reloads++; }); // after the first load: this was attached once that had finished
+  const logs: string[] = [];
+  wc.on('console-message', (e) => { logs.push(`${e.level} ${e.message}`); });
   const js = (code: string) => wc.executeJavaScript(`try { ${code} } catch (e) { 'SMOKE-ERROR ' + e.message }`)
     .then((v) => { if (typeof v === 'string' && v.startsWith('SMOKE-ERROR ')) throw new Error(v); return v; });
   while (!(await js(`document.body.dataset.ready === '1'`))) await sleep(20);
@@ -48,6 +56,18 @@ app.whenReady().then(async () => {
   };
   for (const a of JSON.parse(process.env.WASTEBOOK_ACTIONS ?? '[]') as Action[]) {
     wc.focus();
+    if ('navigate' in a) {
+      await js(`location.href = ${JSON.stringify(a.navigate)}`);
+      await sleep(300);
+      continue;
+    }
+    if ('serverReload' in a) {
+      const before = reloads;
+      console.log('SMOKE-RELOAD-PLEASE');
+      for (let t = 0; reloads === before; t += 20) { if (t > 10_000) throw new Error(`the page did not reload; it logged: ${JSON.stringify(logs)}`); await sleep(20); }
+      while (!(await js(`document.body.dataset.ready === '1'`))) await sleep(20);
+      continue;
+    }
     if ('scrollTo' in a) {
       // Scroll; note the first line in view and where it is on the screen;
       // once loading is done, where that same line is now.
@@ -204,7 +224,7 @@ app.whenReady().then(async () => {
     notice: document.querySelector('.notice')?.textContent ?? '',
     page: { require: typeof require, process: typeof process, api: Object.keys(window.wastebook) },
   })`);
-  console.log('SMOKE ' + JSON.stringify({ ...seen, focusedAtOpen, scrolls, sweep: { stops, misses }, maxBlocks, edges, db: dbView(process.env.WASTEBOOK_DB!) }));
+  console.log('SMOKE ' + JSON.stringify({ ...seen, focusedAtOpen, scrolls, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
   app.quit();
 }).catch((e: Error) => {
   console.error(`SMOKE-FAILED ${e.message}`);

@@ -10,7 +10,11 @@ import { applySave, parseBatch } from './save.ts';
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
-export type OpenOptions = { show?: boolean };
+export type OpenOptions = {
+  show?: boolean;
+  /** Vite's dev server (`npm run dev`, checked by `parseDevUrl`): load the page from it, not from build/. */
+  devUrl?: string | null;
+};
 
 /** Open the database and one window onto it. Call after `app.whenReady()`. */
 export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promise<BrowserWindow> {
@@ -43,9 +47,12 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
       nodeIntegration: false,
     },
   });
-  // The page never leaves itself: no new windows, no navigating away.
+  // The page never leaves itself: no new windows, no navigating away. The one
+  // exception, in development: the dev server reloading the page (a reload
+  // is a navigation to the same URL).
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('will-navigate', (e) => e.preventDefault());
-  await win.loadFile(here('../build/index.html')); // built by Vite (`npm run build:renderer`)
+  win.webContents.on('will-navigate', (e) => { if (!(opts.devUrl && e.url === opts.devUrl)) e.preventDefault(); });
+  if (opts.devUrl) await win.loadURL(opts.devUrl); // reloads itself when the page's code changes
+  else await win.loadFile(here('../build/index.html')); // built by Vite (`npm run build:renderer`)
   return win;
 }
