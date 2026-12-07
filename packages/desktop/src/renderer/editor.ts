@@ -7,8 +7,8 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import type { DocJSON } from './doc.ts';
 import { keepEdges } from './load.ts';
-import { keepFolded } from './fold.ts';
-import { indent, moveDown, moveUp, outdent } from './outline.ts';
+import { FoldToggles, foldHere, indentOpening, keepFolded, outdentOpening, unfoldHere } from './fold.ts';
+import { moveDown, moveUp } from './outline.ts';
 import { selectMore } from './select.ts';
 
 const p2 = (n: number) => String(n).padStart(2, '0');
@@ -88,9 +88,13 @@ const Block = Node.create({
         return this.editor.commands.splitListItem('block');
       },
       // Indent, outdent, move past a sibling (outline.ts). Always handled:
-      // Tab is never passed on to the browser.
-      Tab: () => indent(this.editor.state, this.editor.view.dispatch),
-      'Shift-Tab': () => outdent(this.editor.state, this.editor.view.dispatch),
+      // Tab is never passed on to the browser. Under a folded block, or on
+      // one with blocks after it, Tab and Shift+Tab unfold it first (fold.ts).
+      Tab: () => indentOpening(this.editor.state, this.editor.view.dispatch, this.editor.view),
+      'Shift-Tab': () => outdentOpening(this.editor.state, this.editor.view.dispatch, this.editor.view),
+      // Fold, unfold (fold.ts).
+      'Mod-ArrowUp': () => foldHere(this.editor.state, this.editor.view.dispatch, this.editor.view),
+      'Mod-ArrowDown': () => unfoldHere(this.editor.state, this.editor.view.dispatch, this.editor.view),
       'Alt-Shift-ArrowUp': () => moveUp(this.editor.state, this.editor.view.dispatch),
       'Alt-Shift-ArrowDown': () => moveDown(this.editor.state, this.editor.view.dispatch),
       // A bit more each time: the line, its block, the block around it (select.ts).
@@ -162,7 +166,7 @@ const DayHeaders = Extension.create({
 });
 
 /** The editor's schema and behaviour, without a window: tests build the schema from this with `getSchema`. */
-export const extensions = [Doc, Text, Line, Block, Stub, History, DayHeaders];
+export const extensions = [Doc, Text, Line, Block, Stub, History, DayHeaders, FoldToggles];
 
 export function createEditor(element: HTMLElement, content: DocJSON, more: Extension[] = []): Editor {
   return new Editor({

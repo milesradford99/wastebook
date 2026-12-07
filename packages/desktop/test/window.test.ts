@@ -14,7 +14,7 @@ const skip = process.platform === 'linux' && !process.env.DISPLAY ? 'no display'
 
 type Row = { depth: number; id: string | null; time: string; text: string; unsaved: boolean };
 type Crumb = { depth: number; time: string; text: string };
-type Seen = { days: string[]; rows: Row[]; stubs: string[]; folded: { text: string; marker: string; holds: number }[]; path: Crumb[]; pathBottom: number; topRow: string | null; images: number; scrollY: number; atBottom: boolean; notice: string;
+type Seen = { days: string[]; rows: Row[]; stubs: string[]; folded: { text: string; holds: number }[]; toggles: { text: string; toggle: string; shown: boolean }[]; path: Crumb[]; pathBottom: number; topRow: string | null; images: number; scrollY: number; atBottom: boolean; notice: string;
   focusedAtOpen: boolean; page: { require: string; process: string; api: string[] };
   scrolls: { id: string; before: number; after: number }[];
   sweep: { stops: number; misses: unknown[] };
@@ -71,7 +71,7 @@ test('the window shows the bottom of the page in an editor, nested, and the page
   assert.equal(seen.atBottom, true, 'opens at the bottom, where you left off');
   assert.equal(seen.focusedAtOpen, true, 'ready to type at once');
   assert.equal(seen.notice, '', 'nothing to warn about');
-  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save'] });
+  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'fold'] });
 });
 
 test('typing goes into the line; Enter at the end starts a new block below', { skip }, async () => {
@@ -405,7 +405,7 @@ test('in development the window loads the page from Vite\'s server; when the pag
     assert.equal(seen.urlAtEnd, url, 'and went nowhere else, not even elsewhere on the dev server');
     assert.equal(seen.rows.at(-1)!.text, '第 4 句，刷新前刚打的', 'after the reload, it is on the page: it was saved as the page went');
     assert.equal(seen.db.at(-1), '第 4 句，刷新前刚打的');
-    assert.deepEqual(seen.page.api, ['before', 'after', 'save'], 'the same narrow surface as the built page');
+    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'fold'], 'the same narrow surface as the built page');
     assert.deepEqual(seen.logs.filter((l) => /Content.Security.Policy|Refused/i.test(l)), [], 'nothing the CSP had to refuse');
   } finally {
     await server.close();
@@ -442,7 +442,8 @@ test('a folded block shows as one marked line: what it holds is never loaded, no
     { wait: 900 },
   ]);
   assert.deepEqual(view(seen.rows), ['之前', '三千行的读书笔记（已读完）', '之后'], 'the 3000 lines are not on the page, and Tab changed nothing');
-  assert.deepEqual(seen.folded, [{ text: '三千行的读书笔记（已读完）', marker: '"▸ "', holds: 0 }]);
+  assert.deepEqual(seen.folded, [{ text: '三千行的读书笔记（已读完）', holds: 0 }]);
+  assert.deepEqual(seen.toggles, [{ text: '三千行的读书笔记（已读完）', toggle: '▸', shown: true }], 'marked ▸ in the gutter, always shown');
   assert.equal(seen.focused, true);
   const s = new Store(db);
   const b = s.get(big.id)!;
@@ -470,4 +471,64 @@ test('folded elsewhere while the window is open (`wb fold`): typing in that bloc
   assert.deepEqual([s.get(p.id)!.collapsed, s.get(p.id)!.rev, s.get(c1.id)!.rev], [true, 2, 2]);
   assert.deepEqual(seen.db, ['项目，还在做', '别的'], 'the database, read as a page, has it folded');
   s.close();
+});
+
+test('click ▾ to fold a block and ▸ to unfold it; ⌘↑ / ⌘↓ do the same where the caret is; folds stay after reopening', { skip }, async () => {
+  const { db, store } = scratch();
+  const p = store.add(text('项目'), { now: at(7, 9, 0) });
+  store.add(text('第一件'), { parent: p.id, now: at(7, 9, 1) });
+  const two = store.add(text('第二件'), { parent: p.id, now: at(7, 9, 2) });
+  store.add(text('细节'), { parent: two.id, now: at(7, 9, 3) });
+  store.add(text('别的'), { now: at(7, 9, 4) });
+  store.close();
+  const seen = await open(db, [
+    { caret: 3, at: 'end' }, // the caret in 细节, inside what is about to be folded
+    { toggle: 0 }, // fold 项目
+    { type: '！' }, // the caret went to the end of 项目's line
+    { toggle: 0 }, // unfold it
+    { caret: 2, at: 1 }, { key: 'Up', meta: true }, // ⌘↑ in 第二件 folds it
+    { wait: 800 },
+  ]);
+  assert.deepEqual(view(seen.rows), ['项目！', '  第一件', '  第二件', '别的']);
+  assert.deepEqual(seen.toggles.map((t) => [t.text, t.toggle]), [['项目！', '▾'], ['第二件', '▸']]);
+  assert.equal(seen.toggles.find((t) => t.toggle === '▸')!.shown, true, 'a folded block always shows ▸');
+  assert.equal(seen.focused, true);
+  assert.deepEqual(seen.db, ['项目！', '  第一件', '  第二件', '别的'], 'saved; 细节 is inside the folded 第二件');
+
+  const again = await open(db, [{ caret: 0, at: 'end' }, { key: 'Up', meta: true }, { type: '。' }, { wait: 800 }]);
+  assert.deepEqual(view(again.rows), ['项目！。', '别的'], 'reopened: 第二件 still folded; ⌘↑ folded 项目 and the caret stayed in its line');
+  const third = await open(db, [{ caret: 0, at: 'end' }, { key: 'Down', meta: true }]);
+  assert.deepEqual(view(third.rows), ['项目！。', '  第一件', '  第二件', '别的'], '⌘↓ unfolds one level: 第二件 stays folded');
+  const s = new Store(db);
+  assert.deepEqual([s.get(p.id)!.collapsed, s.get(two.id)!.collapsed], [false, true]);
+  s.close();
+});
+
+test('unfolding a block with thousands of lines: what it holds comes in as you scroll, the window stays small, and what comes after it is still after it', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('之前'), { now: at(7, 8, 0) });
+  const big = store.add(text('三千行'), { now: at(7, 8, 1) });
+  store.transaction(() => { for (let i = 0; i < 3000; i++) store.add(text(`第 ${i} 行`), { parent: big.id, now: at(7, 8, 2) }); });
+  store.add(text('之后'), { now: at(7, 9, 0) });
+  store.fold(big.id, true);
+  store.close();
+  const seen = await open(db, [{ caret: 1, at: 'end' }, { key: 'Down', meta: true }, { edge: 'bottom' }]);
+  assert.deepEqual(view(seen.rows).slice(-2), ['  第 2999 行', '之后']);
+  assert.ok(seen.maxBlocks < 600, `the editor never held all 3000 (at most ${seen.maxBlocks})`);
+  const s = new Store(db);
+  assert.equal(s.get(big.id)!.collapsed, false);
+  s.close();
+});
+
+test('Tab under a folded block unfolds it first, so the block you move lands where you can see it', { skip }, async () => {
+  const { db, store } = scratch();
+  const p = store.add(text('清单'), { now: at(7, 9, 0) });
+  store.add(text('一'), { parent: p.id, now: at(7, 9, 1) });
+  store.add(text('二'), { parent: p.id, now: at(7, 9, 2) });
+  store.add(text('三'), { now: at(7, 9, 3) });
+  store.fold(p.id, true);
+  store.close();
+  const seen = await open(db, [{ caret: 1, at: 'end' }, { key: 'Tab' }, { type: '！' }, { wait: 800 }]);
+  assert.deepEqual(view(seen.rows), ['清单', '  一', '  二', '  三！']);
+  assert.deepEqual(seen.db, ['清单', '  一', '  二', '  三！']);
 });

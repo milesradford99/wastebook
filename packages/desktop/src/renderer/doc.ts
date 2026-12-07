@@ -2,7 +2,7 @@
 // document (ADR 0002: block id + content, nothing editor-specific crosses).
 // Pure functions: no DOM, so tests run them in plain Node.
 import type { Node as PMNode } from '@tiptap/pm/model';
-import type { PageRow } from '../rows.ts';
+import type { PageBelow, PageRow } from '../rows.ts';
 
 /** ProseMirror's JSON for a node: what editor.getJSON() returns and setContent takes. */
 export type DocJSON = { type: string; attrs?: Record<string, unknown>; content?: DocJSON[]; text?: string };
@@ -127,4 +127,16 @@ export function pathAt(doc: PMNode, pos: number): Crumb[] {
       stub,
     };
   });
+}
+
+/**
+ * The rows of `below` (read just below block `id`) that are inside it, and
+ * whether that is all of them: the chunk goes on past them, or ends at the
+ * bottom of the page.
+ */
+export function subtreeOf(below: PageBelow, id: string): { rows: PageRow[]; fits: boolean } {
+  if (below.rows.length === 0 || below.parent !== id) return { rows: [], fits: true };
+  const depth = below.rows[0]!.depth;
+  const end = below.rows.findIndex((r) => r.depth < depth);
+  return end < 0 ? { rows: below.rows, fits: below.atBottom } : { rows: below.rows.slice(0, end), fits: true };
 }

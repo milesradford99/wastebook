@@ -5,7 +5,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store } from '@wastebook/core';
-import { CHUNK_ROWS, pageAfter, pageBefore, parseAnchor } from './page.ts';
+import { CHUNK_ROWS, foldRequest, pageAfter, pageBefore, parseAnchor, parseFold } from './page.ts';
 import { applySave, parseBatch } from './save.ts';
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
@@ -32,6 +32,16 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
       e.returnValue = applySave(store, parseBatch(batch));
     } catch (err) {
       e.returnValue = { ok: false, error: (err as Error).message };
+    }
+  });
+
+  // Synchronous for the same reason: folding takes rows off the page, and
+  // nothing may be typed into them meanwhile.
+  ipcMain.on('page:fold', (e, req: unknown) => {
+    try {
+      e.returnValue = foldRequest(store, parseFold(req));
+    } catch (err) {
+      e.returnValue = { ok: false, reason: 'gone', error: (err as Error).message };
     }
   });
 

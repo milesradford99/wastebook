@@ -7,10 +7,10 @@
 // the rows out again, so the editor only ever holds a few screens.
 import type { Editor } from '@tiptap/core';
 import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
-import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
+import { Plugin, PluginKey, TextSelection, type Transaction } from '@tiptap/pm/state';
 import { ReplaceAroundStep } from '@tiptap/pm/transform';
-import type { PageBelow, PageChunk } from '../rows.ts';
-import { block, readRows, rowsToDoc, stubChain, tailChain, type DocJSON, type EditorRow } from './doc.ts';
+import type { FoldRequest, FoldResult, PageBelow, PageChunk, PageRow } from '../rows.ts';
+import { block, readRows, rowsToDoc, stubChain, subtreeOf, tailChain, type DocJSON, type EditorRow } from './doc.ts';
 import type { Saved } from './save-plan.ts';
 
 /** Transaction meta: this change is a chunk being loaded, not an edit. */
@@ -255,6 +255,85 @@ export function unloadBelow(tr: Transaction, id: string): boolean {
   return true;
 }
 
+/** The ids of block `id` and the blocks it sits in, by depth: [top level, …, id]. */
+export function chainOf(doc: PMNode, id: string): string[] {
+  const at = find(doc, id);
+  if (at < 0) return [];
+  const $at = doc.resolve(at);
+  const out: string[] = [];
+  for (let d = 1; d <= $at.depth; d++) out.push($at.node(d).attrs.blockId as string);
+  out.push(id);
+  return out;
+}
+
+/** Ids of the blocks inside the node at `at` (not the node itself). */
+const inside = (doc: PMNode, at: number): string[] => {
+  const ids: string[] = [];
+  doc.nodeAt(at)!.descendants((n) => { if (n.type.name === 'line') return false; if (n.attrs.blockId) ids.push(n.attrs.blockId as string); return true; });
+  return ids;
+};
+
+/**
+ * Fold block `id` on the page, in `tr` (step 15d): what it holds leaves the
+ * page and it is marked folded. A caret or selection inside goes to the end
+ * of its line. Returns the ids that left (the page must forget them: they
+ * are saved, not deleted), or null if it is not a block holding blocks on
+ * the page. The database must be folded first, and the page saved.
+ */
+export function foldTr(tr: Transaction, id: string): string[] | null {
+  const at = find(tr.doc, id);
+  const node = at < 0 ? null : tr.doc.nodeAt(at)!;
+  if (!node || node.type.name !== 'block' || node.attrs.collapsed || node.childCount < 2) return null;
+  const gone = inside(tr.doc, at);
+  const from = at + 1 + node.firstChild!.nodeSize; // just after its line
+  const to = at + node.nodeSize - 1;
+  const { anchor, head } = tr.selection;
+  const lineEnd = from - 1;
+  tr.delete(from, to);
+  tr.setNodeMarkup(at, undefined, { ...node.attrs, collapsed: true });
+  if ((anchor > lineEnd && anchor < to) || (head > lineEnd && head < to)) tr.setSelection(TextSelection.create(tr.doc, lineEnd));
+  asLoading(tr);
+  return gone;
+}
+
+/**
+ * Unfold block `id` on the page, in `tr`, given `below`: the rows just below
+ * it, read after it was unfolded in the database. If everything it holds is
+ * in `below`, it goes in under the block and nothing else on the page moves
+ * (`fits`). If not, the rows after the block leave the page (`gone`: forget
+ * them) and the first chunk of what it holds comes in; the window reads the
+ * rest as you scroll down, as it does at any open bottom edge. `rows`: the
+ * rows that came in. Null if it is not a block on the page holding nothing.
+ */
+export function unfoldTr(tr: Transaction, id: string, below: PageBelow): { fits: boolean; rows: PageRow[]; gone: string[] } | null {
+  const at = find(tr.doc, id);
+  const node = at < 0 ? null : tr.doc.nodeAt(at)!;
+  if (!node || node.type.name !== 'block' || node.childCount !== 1) return null;
+  const { rows, fits } = subtreeOf(below, id);
+  tr.setNodeMarkup(at, undefined, { ...node.attrs, collapsed: false });
+  if (fits) {
+    const base = tr.doc.resolve(at).depth; // the block's depth; what it holds is one deeper
+    const top: DocJSON[] = [];
+    const open: DocJSON[] = [];
+    for (const r of rows) {
+      const b = block(r.id, r.createdAt, r.text, r.collapsed === true);
+      (r.depth === base + 1 ? top : open[r.depth - base - 2]!.content!).push(b);
+      open[r.depth - base - 1] = b;
+      open.length = r.depth - base;
+    }
+    const schema = tr.doc.type.schema;
+    if (top.length) tr.insert(at + node.nodeSize - 1, Fragment.fromArray(top.map((n) => schema.nodeFromJSON(n))));
+    asLoading(tr);
+    return { fits, rows, gone: [] };
+  }
+  const onPage = new Set(readRows(tr.doc).map((r) => r.blockId));
+  unloadBelow(tr, id);
+  const kept = new Set(readRows(tr.doc).map((r) => r.blockId));
+  const gone = [...onPage].filter((b): b is string => b !== null && !kept.has(b));
+  if (!insertBelow(tr, below)) return null; // cannot happen: the bottom edge now ends at this block
+  return { fits, rows, gone };
+}
+
 type Autosave = {
   flush(): void;
   took(chunk: PageChunk): void;
@@ -280,11 +359,11 @@ export const TRIM_SCREENS = 4;
  */
 export function startWindow(
   editor: Editor,
-  api: { before(id: string | null): Promise<PageChunk>; after(id: string | null): Promise<PageBelow> },
+  api: { before(id: string | null): Promise<PageChunk>; after(id: string | null): Promise<PageBelow>; fold(req: FoldRequest): FoldResult },
   autosave: Autosave,
   atTop0: boolean,
   notice: HTMLElement,
-): Promise<void> {
+): { ready: Promise<void>; fold: FoldRun } {
   const { view } = editor;
   const edges = { atTop: atTop0, atBottom: true };
   let busy = false;
@@ -401,7 +480,64 @@ export function startWindow(
       delete document.body.dataset.loading;
     }
   };
+  // Fold or unfold the block at `pos` (step 15d): the database first, then
+  // the page. Folding needs everything saved: what the block holds leaves the
+  // page. Unfolding reads what it holds; if that does not come in one chunk,
+  // the rows after the block leave the page too, which also needs everything
+  // saved, so then (and with `fitOnly`) it unfolds only if it fits.
+  const fold: FoldRun = (pos, collapse, fitOnly = false) => {
+    if (busy || view.composing) return false;
+    autosave.flush();
+    const node = view.state.doc.nodeAt(pos);
+    const id = node?.type.name === 'block' ? (node.attrs.blockId as string | null) : null;
+    if (!node || id === null) return false;
+    const gone = (): false => { notice.textContent = '这一块在别处被删掉了，没能折叠或展开。关掉窗口重新打开就好。'; return false; };
+    if (collapse) {
+      if (node.attrs.collapsed || node.childCount < 2) return false;
+      if (!autosave.clean()) { notice.textContent = '有块没存上，先不折叠：折起来的行会离开窗口，没存上的改动就丢了。'; return false; }
+      const r = api.fold({ id, collapsed: true, fit: false });
+      if (!r.ok) return gone();
+      const line = () => view.dom.querySelector<HTMLElement>(`[data-block-id="${id}"] > .line`);
+      const top = line()?.getBoundingClientRect().top;
+      const tr = view.state.tr;
+      const left = foldTr(tr, id);
+      if (left === null) return false;
+      view.dispatch(tr);
+      autosave.forget(new Set(left));
+      // Keep its line where it was on the screen; if it was above the
+      // screen (folded from inside), bring it into view.
+      const now = line();
+      if (now && top !== undefined && top >= 0) window.scrollBy(0, now.getBoundingClientRect().top - top);
+      else now?.scrollIntoView({ block: 'nearest' });
+    } else {
+      if (!node.attrs.collapsed || node.childCount !== 1) return false;
+      const r = api.fold({ id, collapsed: false, fit: fitOnly || !autosave.clean() });
+      if (!r.ok) {
+        if (r.reason === 'gone') return gone();
+        if (!fitOnly) notice.textContent = '有块没存上，这一块里的内容又太多，先不展开：展开时窗口要先卸掉下面的行。';
+        return false;
+      }
+      const chain = chainOf(view.state.doc, id);
+      const tr = view.state.tr;
+      const done = unfoldTr(tr, id, r.below!);
+      if (!done) return false;
+      view.dispatch(tr);
+      if (done.fits) autosave.tookBelow({ parent: id, rows: done.rows, atBottom: true }, chain);
+      else {
+        autosave.forget(new Set(done.gone));
+        autosave.tookBelow(r.below!, chain);
+        edges.atBottom = false;
+        mark();
+      }
+    }
+    void slide(); // fill in or trim around what is on the screen now
+    return true;
+  };
+
   mark();
   window.addEventListener('scroll', () => { if (!busy) void slide(); }, { passive: true });
-  return slide();
+  return { ready: slide(), fold };
 }
+
+/** Fold (`collapse`) or unfold the block at `pos`; true if it was done. See startWindow. */
+export type FoldRun = (pos: number, collapse: boolean, fitOnly?: boolean) => boolean;

@@ -70,9 +70,17 @@
 - Whether a block is folded is `blocks.collapsed`, stored on the block. It is how the block is shown, not what it says: `Store.fold` writes its own op (kind `fold`, patch `{ collapsed }`) and keeps `rev`, so a fold never conflicts with an edit or move made from the rev before it. Never fold through `Store.change` or bump `rev` for it.
 - The trigger `blocks_rev_steps` (migration 8) allows a change that keeps `rev` only if `collapsed` changed and every other column it names is unchanged. A column added to `blocks` later must be added to that list (in a new migration), or a "fold" could change it without a rev.
 - Page reads never go inside a folded block: `rowsBefore` (`deepestLast`), `rowsAfter` (`below`) and `outline` each check `collapsed`. A new way of reading the page must too, or a folded block with thousands of rows costs thousands of rows.
-- On the page a folded block holds only its line (`collapsed` attribute, `data-folded`, marked ▸ in page.css). `keepFolded` (renderer/fold.ts) refuses any edit that leaves a folded block holding a block: it would be saved after the rows the page never loaded, then hidden. Do not weaken it; to put something inside, the block must be unfolded first (step 15d).
+- On the page a folded block holds only its line (`collapsed` attribute, `data-folded`). `keepFolded` (renderer/fold.ts) refuses any edit that leaves a folded block holding a block: it would be saved after the rows the page never loaded, then hidden. Do not weaken it; to put something inside, unfold the block first (as Tab and Shift+Tab do).
 - A stub that opens (insertChunk) is never folded, even if it was folded elsewhere since its rows were loaded: it holds them.
 - `PageRow.collapsed` is present only when true.
+
+## Folding from the page (step 15d)
+
+- The ▾ / ▸ toggles are decorations (`FoldToggles`, renderer/fold.ts), never document content. ⌘↑ / ⌘↓ fold / unfold the selected blocks. Tab under a folded block, and Shift+Tab on one with blocks after it, unfold it first with `fitOnly`.
+- `startWindow`'s `fold` (load.ts) writes the database first (`page:fold`, a synchronous IPC like save: `foldRequest` in page.ts), then changes the page with `foldTr` / `unfoldTr`, as a loading transaction (not in undo history, no save scheduled).
+- Folding takes rows off the page, like unloading: only when the page is clean, and the page must `forget` them, or the next save deletes them. Unfolding must tell autosave what came in (`tookBelow`), or the next save adds them again. Never skip either.
+- Unfolding puts what the block holds under it in place if it comes in one chunk (`subtreeOf(...).fits`). If not, the rows after the block leave the page and the bottom edge becomes open (`edges.atBottom = false`), so the window reads the rest as you scroll; that also needs a clean page.
+- `fit: true` makes `foldRequest` undo the unfold (no op written) if it does not fit. Use it whenever not fitting means doing nothing.
 
 ## Editor (Tiptap, ADR 0002)
 

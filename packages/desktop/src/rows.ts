@@ -25,6 +25,19 @@ export type PageChunk = { context: PageRow[]; rows: PageRow[]; atTop: boolean };
  */
 export type PageBelow = { parent: string | null; rows: PageRow[]; atBottom: boolean };
 
+/**
+ * Fold or unfold block `id` (step 15d). `fit`: unfold only if everything it
+ * holds comes in one chunk, else write nothing.
+ */
+export type FoldRequest = { id: string; collapsed: boolean; fit: boolean };
+
+/**
+ * What a fold did. Unfolding answers with the rows just below the block, now
+ * reading into it (`below`); folding with null. `gone`: the block is deleted
+ * or out of sight; `big`: `fit` was asked and it does not fit; nothing was written.
+ */
+export type FoldResult = { ok: true; below: PageBelow | null } | { ok: false; reason: 'gone' | 'big' };
+
 /** A block id, or `new:<n>` for a block the same batch adds (n = its row on the page). */
 export type Ref = string;
 export type WirePlace = { after: Ref } | { before: Ref } | { parent: Ref | null };

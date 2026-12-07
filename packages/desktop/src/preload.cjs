@@ -9,4 +9,6 @@ contextBridge.exposeInMainWorld('wastebook', {
   after: (id) => ipcRenderer.invoke('page:after', id),
   /** Write the page's changes: { ops: [...] } in, what was done out. Waits for the answer. */
   save: (batch) => ipcRenderer.sendSync('page:save', batch),
+  /** Fold or unfold a block: { id, collapsed, fit } in; { ok, below } or { ok: false, reason } out. Waits for the answer. */
+  fold: (req) => ipcRenderer.sendSync('page:fold', req),
 });

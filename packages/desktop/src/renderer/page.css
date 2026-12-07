@@ -58,8 +58,23 @@ h2 {
   user-select: none;
 }
 .block .block { margin-left: -2em; }
-/* A folded block (step 15c): what it holds is not shown. */
-.block[data-folded] > .line::before { content: "▸ "; color: var(--muted); user-select: none; }
+/* Fold toggles (fold.ts), left of the time, as Logseq puts its arrow left of
+   the bullet: ▾ on a block that holds blocks, shown while you point at its
+   line; ▸ on a folded block, always shown. Hidden with opacity, not
+   visibility, so the pointer can still reach it. */
+.toggle {
+  position: absolute;
+  left: -1.2em;
+  top: 0;
+  width: 1em;
+  text-align: center;
+  color: var(--muted);
+  opacity: 0;
+  cursor: pointer;
+  user-select: none;
+}
+.block:has(> .line:hover) > .toggle, .toggle:hover, .block[data-folded] > .toggle { opacity: 1; }
+.toggle:hover { color: var(--ink); }
 .line { min-height: 1.6em; overflow-wrap: anywhere; }
 .note { color: var(--muted); }
 /* A block whose change was refused: the time column says so in words, not only in colour. */

@@ -20,7 +20,8 @@ type Action =
   | { navigate: string } // the page tries to go to this URL; the window must refuse
   | { serverReload: true } // print SMOKE-RELOAD-PLEASE (the test then has the dev server tell the page to reload) and wait until the page is back
   | { external: { block: number; text: string } } // another writer edits the n-th row's block in the database
-  | { externalFold: number }; // another writer folds the n-th row's block in the database (`wb fold`)
+  | { externalFold: number } // another writer folds the n-th row's block in the database (`wb fold`)
+  | { toggle: number }; // point at the n-th row's line, then click its fold toggle in the gutter, as a person would
 
 // The database as the page shows it, read through a separate connection.
 function dbView(path: string): string[] {
@@ -152,6 +153,27 @@ app.whenReady().then(async () => {
       await sleep(a.wait);
       continue;
     }
+    if ('toggle' in a) {
+      // The toggle shows only while the pointer is on the line: move there
+      // first, then onto the toggle, then click.
+      const at = await js(`(() => {
+        const b = document.querySelectorAll('.block:not(.stub)')[${a.toggle}];
+        b.querySelector(':scope > .line').scrollIntoView({ block: 'center' });
+        const l = b.querySelector(':scope > .line').getBoundingClientRect();
+        const t = b.querySelector(':scope > .toggle');
+        if (!t) throw new Error('no fold toggle on row ${a.toggle}');
+        const r = t.getBoundingClientRect();
+        return { lx: Math.round(l.left + 10), ly: Math.round(l.top + l.height / 2), x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+      })()`);
+      wc.sendInputEvent({ type: 'mouseMove', x: at.lx, y: at.ly });
+      await sleep(30);
+      wc.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
+      await sleep(30);
+      wc.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      wc.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      await settled();
+      continue;
+    }
     if ('externalFold' in a) {
       const s = new Store(process.env.WASTEBOOK_DB!);
       s.fold(pageBefore(s, null, 1_000_000).rows[a.externalFold]!.id, true);
@@ -216,8 +238,15 @@ app.whenReady().then(async () => {
     stubs: [...document.querySelectorAll('.stub')].map((b) => b.dataset.blockId),
     folded: [...document.querySelectorAll('.block[data-folded]')].map((b) => {
       const line = b.querySelector(':scope > .line');
-      return { text: line.textContent, marker: getComputedStyle(line, '::before').content, holds: b.querySelectorAll('.block').length };
+      return { text: line.textContent, holds: b.querySelectorAll('.block').length };
     }),
+    // Every fold toggle on the page: whose it is, what it shows, and whether
+    // it is visible now (the pointer is wherever the last action left it).
+    toggles: [...document.querySelectorAll('.block > .toggle')].map((t) => ({
+      text: t.parentElement.querySelector(':scope > .line').textContent,
+      toggle: t.textContent,
+      shown: getComputedStyle(t).opacity === '1',
+    })),
     path: [...document.querySelectorAll('.path > .crumb')].map((c) => ({ depth: Number(c.dataset.depth), time: c.dataset.time, text: c.textContent })),
     pathBottom: document.querySelector('.path')?.getBoundingClientRect().bottom ?? 0,
     // The first line whose bottom is below the path: the row you are reading at the top of the window.
