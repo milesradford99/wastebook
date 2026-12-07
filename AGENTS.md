@@ -116,6 +116,13 @@
 - `--lh` (page.css) is the height of a block's first line: the bullet, the time, the fold toggle and the to-do box sit in its middle. A heading changes only its own line's size, never the blocks under it.
 - The smoke script sends `meta: true` as Ctrl off macOS (the editor's Mod- and the menu's CmdOrCtrl are Ctrl there), so the window tests can run on Linux under `xvfb-run` (as root, with `ELECTRON_DISABLE_SANDBOX=1`).
 
+## Inline formatting (step 16d)
+
+- Content runs carry marks: `{ t, m? }`, `m` from `MARKS` (`b`, `i`, `s`, `code`; core/content.ts), left out when empty. `normalize` is the one check and the one stored form (no empty runs, neighbours with the same marks joined, marks in `MARKS` order); `Store.add` and `Store.update` store only that. Never put `**` or a backtick in the text: `plain_text`, search and the AI read the words.
+- On the wire a row has `text` always and `runs` only when some run has a mark (`PageRow.runs`, `EditorRow.runs`, `SaveOp` add / edit). An edit's content goes whole: `text`, with `runs` if marked; no `runs` means no marks. `parseRuns` (doc.ts) checks the runs join to the text and puts them in their one form, for the page and for `parseBatch`. `canonRuns` is the one form on the page side; `sameRuns` compares.
+- The editor's mark names (`bold`, `italic`, `strike`, `code`) map to the stored ones through `MARK_NAMES` (doc.ts) only. The marks are ours (renderer/marks.ts), not Tiptap's packages: the typed patterns must work right after a Chinese character, which Tiptap's own (a space before the opening marker) do not. `code` excludes the other marks and runs no input rules.
+- The CLI shows marks as Markdown (`markdown` in main.ts); `wb edit` writes plain text, so it drops marks.
+
 ## Editor (Tiptap, ADR 0002)
 
 - One document. A `block` node holds its `line` first, then the blocks under it (`line block*`), mirroring `parent_id`. The document (and a stub) is `block+ | (stub block*)`: `block+` stays first, because ProseMirror fills gaps with the first type listed.
