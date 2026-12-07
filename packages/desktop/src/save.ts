@@ -2,7 +2,9 @@
 // transaction. Each change runs on its own inside it (a savepoint), so a block
 // changed elsewhere fails alone and everything else is still written.
 import { ConflictError, CycleError, NotFoundError, text, type Place, type Store } from '@wastebook/core';
-import type { Ref, SaveBatch, SaveOp, SaveResult, WirePlace } from './rows.ts';
+import type { BlockType, Ref, SaveBatch, SaveOp, SaveResult, WirePlace } from './rows.ts';
+import { kindOf } from './page.ts';
+import { parseType } from './renderer/doc.ts';
 
 type Failure = 'conflict' | 'gone' | 'cycle';
 class Gone extends Error {}
@@ -20,6 +22,12 @@ export function parseBatch(x: unknown): SaveBatch {
     if ('parent' in v) return { parent: v.parent === null ? null : str(v.parent, 'parent') };
     return bad('place needs after, before or parent');
   };
+  // A block type (step 16c): null is plain text; anything not a known type is refused.
+  const type = (v: unknown): BlockType | null => {
+    if (v === null) return null;
+    const t = parseType(v);
+    return t ?? bad('type must be a heading (level 1-3), a todo (done) or a quote');
+  };
   if (!isObj(x) || !Array.isArray(x.ops)) return bad('expected { ops: [...] }');
   if (x.ops.length > 10_000) bad('too many ops');
   const ops = x.ops.map((o: unknown): SaveOp => {
@@ -28,11 +36,19 @@ export function parseBatch(x: unknown): SaveBatch {
       case 'add': {
         const key = str(o.key, 'key');
         if (!/^new:\d+$/.test(key)) bad('key must look like new:<n>');
-        return { kind: 'add', key, text: str(o.text, 'text'), place: place(o.place) };
+        const add: SaveOp = { kind: 'add', key, text: str(o.text, 'text'), place: place(o.place) };
+        if (o.type !== undefined) { const t = type(o.type); if (t === null) bad('a new block\'s type is a type or absent'); add.type = t!; }
+        return add;
       }
       case 'restore': return { kind: 'restore', id: str(o.id, 'id'), rev: rev(o.rev) };
       case 'move': return { kind: 'move', id: str(o.id, 'id'), rev: rev(o.rev), place: place(o.place) };
-      case 'edit': return { kind: 'edit', id: str(o.id, 'id'), rev: rev(o.rev), text: str(o.text, 'text') };
+      case 'edit': {
+        const edit: SaveOp = { kind: 'edit', id: str(o.id, 'id'), rev: rev(o.rev) };
+        if (o.text !== undefined) edit.text = str(o.text, 'text');
+        if (o.type !== undefined) edit.type = type(o.type);
+        if (edit.text === undefined && edit.type === undefined) bad('an edit changes the text, the type or both');
+        return edit;
+      }
       case 'delete': return { kind: 'delete', id: str(o.id, 'id'), rev: rev(o.rev) };
       default: return bad(`unknown op kind ${String(o.kind)}`);
     }
@@ -62,7 +78,7 @@ export function applySave(store: Store, batch: SaveBatch, now: number = Date.now
           const earlier = failedIds.get(target);
           if (earlier) throw Object.assign(new Gone('an earlier change to this block failed'), { reason: earlier });
           if (op.kind === 'add') {
-            const b = store.add(text(op.text), { ...placeOpts(toPlace(op.place)), now });
+            const b = store.add(text(op.text), { ...placeOpts(toPlace(op.place)), ...(op.type ? kindOf(op.type) : {}), now });
             created.set(op.key, { id: b.id, createdAt: b.createdAt });
             revs.set(b.id, b.rev);
             return;
@@ -70,7 +86,10 @@ export function applySave(store: Store, batch: SaveBatch, now: number = Date.now
           const base = revs.get(op.id) ?? op.rev;
           const b = op.kind === 'restore' ? store.restore(op.id, base, now)
             : op.kind === 'move' ? store.move(op.id, base, toPlace(op.place), now)
-            : op.kind === 'edit' ? store.edit(op.id, base, text(op.text), now)
+            : op.kind === 'edit' ? store.update(op.id, base, {
+              ...(op.text !== undefined ? { content: text(op.text) } : {}),
+              ...(op.type !== undefined ? kindOf(op.type) : {}),
+            }, now)
             : store.delete(op.id, base, now);
           revs.set(b.id, b.rev);
         } catch (e) {

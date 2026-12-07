@@ -1,22 +1,42 @@
 // What the window is given to show: plain values only, so nothing but data
 // crosses from the main process to the page.
-import { NotFoundError, plainText, type OutlineRow, type Store } from '@wastebook/core';
-import type { FoldRequest, FoldResult, PageBelow, PageChunk, PageRow } from './rows.ts';
+import { NotFoundError, plainText, type Block, type Kind, type OutlineRow, type Props, type Store } from '@wastebook/core';
+import type { BlockType, FoldRequest, FoldResult, PageBelow, PageChunk, PageRow } from './rows.ts';
 import { subtreeOf } from './renderer/doc.ts'; // pure, no imports at run time: shared with the page
 
 export type { PageBelow, PageChunk, PageRow };
 
+/** A block's kind and props (core) as the page holds them (step 16c). Null: plain text. */
+export function typeOf(b: Pick<Block, 'kind' | 'props'>): BlockType | null {
+  if (b.kind === 'heading') return { kind: 'heading', level: b.props.level ?? 1 };
+  if (b.kind === 'todo') return { kind: 'todo', done: b.props.done === true };
+  if (b.kind === 'quote') return { kind: 'quote' };
+  return null;
+}
+
+/** The other way: what the page sent, as the store's kind and props. */
+export function kindOf(t: BlockType | null): { kind: Kind; props: Props } {
+  if (t === null) return { kind: 'text', props: {} };
+  if (t.kind === 'heading') return { kind: 'heading', props: { level: t.level } };
+  if (t.kind === 'todo') return { kind: 'todo', props: { done: t.done } };
+  return { kind: t.kind, props: {} };
+}
+
 /** How many rows the window gets at a time: at open, and each time it scrolls near the top. */
 export const CHUNK_ROWS = 100;
 
-const toRow = ({ block, depth }: OutlineRow): PageRow => ({
-  id: block.id,
-  depth,
-  text: plainText(block.content),
-  createdAt: block.createdAt,
-  rev: block.rev,
-  ...(block.collapsed ? { collapsed: true as const } : {}),
-});
+const toRow = ({ block, depth }: OutlineRow): PageRow => {
+  const type = typeOf(block);
+  return {
+    id: block.id,
+    depth,
+    text: plainText(block.content),
+    ...(type ? { type } : {}),
+    createdAt: block.createdAt,
+    rev: block.rev,
+    ...(block.collapsed ? { collapsed: true as const } : {}),
+  };
+};
 
 /** The `limit` rows of the page just above block `id` (null: the bottom of the page). See `Store.rowsBefore`. */
 export function pageBefore(store: Store, id: string | null, limit: number): PageChunk {

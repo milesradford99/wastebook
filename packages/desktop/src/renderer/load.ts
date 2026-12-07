@@ -11,7 +11,7 @@ import { Plugin, PluginKey, TextSelection, type Transaction } from '@tiptap/pm/s
 import { ReplaceAroundStep } from '@tiptap/pm/transform';
 import { dragging } from './drag.ts';
 import type { FoldRequest, FoldResult, PageBelow, PageChunk, PageRow } from '../rows.ts';
-import { block, readRows, rowsToDoc, stubChain, subtreeOf, tailChain, type DocJSON, type EditorRow } from './doc.ts';
+import { readRows, rowBlock, rowsToDoc, stubChain, subtreeOf, tailChain, type DocJSON, type EditorRow } from './doc.ts';
 import type { Saved } from './save-plan.ts';
 
 /** Transaction meta: this change is a chunk being loaded, not an edit. */
@@ -179,7 +179,7 @@ export function insertBelow(tr: Transaction, chunk: PageBelow): boolean {
   for (const r of chunk.rows) {
     const parent = r.depth === 0 ? -1 : open[r.depth - 1];
     if (parent === undefined) return false;
-    const node = block(r.id, r.createdAt, r.text, r.collapsed === true);
+    const node = rowBlock(r);
     if (typeof parent === 'number') { const l = atEdge.get(parent) ?? []; l.push(node); atEdge.set(parent, l); }
     else parent.content!.push(node);
     open[r.depth] = node;
@@ -317,7 +317,7 @@ export function unfoldTr(tr: Transaction, id: string, below: PageBelow): { fits:
     const top: DocJSON[] = [];
     const open: DocJSON[] = [];
     for (const r of rows) {
-      const b = block(r.id, r.createdAt, r.text, r.collapsed === true);
+      const b = rowBlock(r);
       (r.depth === base + 1 ? top : open[r.depth - base - 2]!.content!).push(b);
       open[r.depth - base - 1] = b;
       open.length = r.depth - base;

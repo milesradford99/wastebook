@@ -30,18 +30,23 @@ type Action =
   // pointer at the top edge of the window this many ms (it should scroll).
   // `cancel`: press Escape before letting go.
   | { drag: { from: number; to: number | string; where: 'before' | 'after' | 'child'; viaTop?: number; cancel?: boolean } }
-  | { pressBullet: number }; // press and release on the n-th row's bullet without moving: a click, not a drag
+  | { pressBullet: number } // press and release on the n-th row's bullet without moving: a click, not a drag
+  | { check: number }; // click the box in front of the n-th row's to-do (step 16c)
+
+// A block's kind as Markdown would start its line (step 16c): '## ', '[ ] ', '[x] ', '> ', or nothing for text.
+const mark = (r: { type?: { kind: string; level?: number; done?: boolean } }): string =>
+  !r.type ? '' : r.type.kind === 'heading' ? '#'.repeat(r.type.level ?? 1) + ' ' : r.type.kind === 'todo' ? (r.type.done ? '[x] ' : '[ ] ') : '> ';
 
 // The database as the page shows it, read through a separate connection.
 function dbView(path: string): string[] {
   const s = new Store(path);
-  try { return pageBefore(s, null, 1_000_000).rows.map((r) => '  '.repeat(r.depth) + r.text); } finally { s.close(); }
+  try { return pageBefore(s, null, 1_000_000).rows.map((r) => '  '.repeat(r.depth) + mark(r) + r.text); } finally { s.close(); }
 }
 
 // Every item in a menu, submenus included; and a shortcut spelled one way.
 const items = (m: Menu | null): MenuItem[] => (m?.items ?? []).flatMap((i) => [i, ...items(i.submenu ?? null)]);
 const accel = (parts: string[], key: string): string => [...parts, key].filter(Boolean)
-  .map((p) => p.toLowerCase().replace(/^(commandorcontrol|cmdorctrl|command|cmd|meta)$/, 'cmd').replace(/^(alt|option)$/, 'alt'))
+  .map((p) => p.toLowerCase().replace(process.platform === 'darwin' ? /^(commandorcontrol|cmdorctrl|command|cmd|meta)$/ : /^(commandorcontrol|cmdorctrl|command|cmd|meta|control|ctrl)$/, 'cmd').replace(/^(alt|option)$/, 'alt'))
   .sort().join('+');
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -250,6 +255,20 @@ app.whenReady().then(async () => {
       await settled();
       continue;
     }
+    if ('check' in a) {
+      const at = await js(`(() => {
+        const b = document.querySelectorAll('.block:not(.stub)')[${a.check}];
+        b.querySelector(':scope > .line').scrollIntoView({ block: 'center' });
+        const c = b.querySelector(':scope > .check');
+        if (!c) throw new Error('no to-do box on row ${a.check}');
+        const r = c.getBoundingClientRect();
+        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+      })()`);
+      wc.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      wc.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      await sleep(60);
+      continue;
+    }
     if ('externalFold' in a) {
       const s = new Store(process.env.WASTEBOOK_DB!);
       s.fold(pageBefore(s, null, 1_000_000).rows[a.externalFold]!.id, true);
@@ -297,7 +316,13 @@ app.whenReady().then(async () => {
       await wc.insertText(a.type);
     } else {
       const keyCode = a.key === 'Enter' ? 'Return' : a.key;
-      const modifiers = [a.meta && 'meta', a.shift && 'shift', a.alt && 'alt'].filter((m): m is 'meta' | 'shift' | 'alt' => typeof m === 'string');
+      // `meta` is ⌘ on macOS. Elsewhere the editor's Mod- keys and the menu's
+      // CmdOrCtrl are Ctrl, so send that: then the window tests also run on
+      // Linux (under a virtual display) and mean the same thing there. Not
+      // for ⌘V / ⌘⇧V: there Chromium pastes on Ctrl+V by itself, and the
+      // menu's paste below would paste a second time.
+      const mod = process.platform === 'darwin' || a.key === 'v' ? 'meta' : 'control';
+      const modifiers = [a.meta && mod, a.shift && 'shift', a.alt && 'alt'].filter((m): m is 'meta' | 'control' | 'shift' | 'alt' => typeof m === 'string');
       wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
       // Scripted keys never reach the app menu, which is what carries out
       // ⌘V and ⌘⇧V in Electron. So: after the page has had the key, find the
@@ -326,6 +351,13 @@ app.whenReady().then(async () => {
       return { depth, id: b.dataset.blockId || null, time: b.dataset.time || '', text: b.querySelector(':scope > .line').textContent, unsaved: b.classList.contains('unsaved') };
     }),
     stubs: [...document.querySelectorAll('.stub')].map((b) => b.dataset.blockId),
+    // Each row's kind as Markdown would start it (step 16c), from what the page draws: the block's data-kind, and the box in front of a to-do.
+    types: [...document.querySelectorAll('.block:not(.stub)')].map((b) => {
+      const k = b.dataset.kind;
+      if (k === 'heading') return '#'.repeat(Number(b.dataset.level)) + ' ';
+      if (k === 'todo') return b.querySelector(':scope > .check')?.getAttribute('aria-checked') === 'true' ? '[x] ' : '[ ] ';
+      return k === 'quote' ? '> ' : '';
+    }),
     editing: [...document.querySelectorAll('.line.editing')].map((l) => l.textContent), // the lines drawn as being edited
     folded: [...document.querySelectorAll('.block[data-folded]')].map((b) => {
       const line = b.querySelector(':scope > .line');

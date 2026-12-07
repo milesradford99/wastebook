@@ -6,7 +6,9 @@ import { Plugin, TextSelection } from '@tiptap/pm/state';
 import { Fragment, Slice } from '@tiptap/pm/model';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
-import type { DocJSON } from './doc.ts';
+import { parseType, type DocJSON } from './doc.ts';
+import type { BlockType } from '../rows.ts';
+import { BlockKinds, clearTypeAtStart, clearTypeWhenEmpty, setType, typeAfterEnter } from './kinds.ts';
 import { keepEdges } from './load.ts';
 import { Dragging } from './drag.ts';
 import { FoldToggles, foldHere, indentOpening, keepFolded, outdentOpening, unfoldHere } from './fold.ts';
@@ -60,6 +62,29 @@ const Block = Node.create({
       parseHTML: () => false,
       renderHTML: (a) => (a.collapsed ? { 'data-folded': '' } : {}),
     },
+    // What kind of block (step 16c, kinds.ts): null for plain text, else a
+    // heading and its level, a to-do and whether it is done, or a quote.
+    // Not kept by a split (the new half is plain text, or an open to-do:
+    // the Enter handler decides). Read back from pasted HTML, checked, so a
+    // to-do copied within the page is still one.
+    blockType: {
+      default: null,
+      keepOnSplit: false,
+      parseHTML: (el) => parseType({
+        kind: el.dataset.kind,
+        ...(el.dataset.level !== undefined ? { level: Number(el.dataset.level) } : {}),
+        ...(el.dataset.kind === 'todo' ? { done: el.dataset.done !== undefined } : {}),
+      }),
+      renderHTML: (a) => {
+        const t = a.blockType as BlockType | null;
+        if (!t) return {};
+        return {
+          'data-kind': t.kind,
+          ...(t.kind === 'heading' ? { 'data-level': String(t.level) } : {}),
+          ...(t.kind === 'todo' && t.done ? { 'data-done': '' } : {}),
+        };
+      },
+    },
   }),
   parseHTML: () => [{ tag: 'div.block' }],
   renderHTML: ({ HTMLAttributes }) => ['div', { ...HTMLAttributes, class: 'block' }, 0],
@@ -71,13 +96,23 @@ const Block = Node.create({
       // the caret is at the start, and hand a parent's children to the new
       // block when it is at the end. Either way a block's id would stop
       // following its own text, so those two cases are handled here.
+      //
+      // Step 16c: Enter on an empty heading, to-do or quote makes it plain
+      // text instead; a block made from a to-do is an open to-do (kinds.ts).
       Enter: () => {
         const { state, view } = this.editor;
         const { $from, empty } = state.selection;
-        if (!empty || $from.parent.type.name !== 'line') return this.editor.commands.splitListItem('block');
+        if (clearTypeWhenEmpty(state, view.dispatch)) return true;
+        const next = $from.parent.type.name === 'line' ? typeAfterEnter(($from.node(-1).attrs.blockType as BlockType | null) ?? null) : null;
+        const split = () => this.editor.chain().splitListItem('block').command(({ tr }) => {
+          const $at = tr.selection.$from;
+          if (next && $at.parent.type.name === 'line') setType(tr, $at.before(-1), next);
+          return true;
+        }).run();
+        if (!empty || $from.parent.type.name !== 'line') return split();
         const lineNode = $from.parent;
         const blockNode = $from.node(-1);
-        const fresh = () => state.schema.nodes.block!.create(null, state.schema.nodes.line!.create());
+        const fresh = () => state.schema.nodes.block!.create(next ? { blockType: next } : null, state.schema.nodes.line!.create());
         if ($from.parentOffset === 0 && lineNode.content.size > 0) {
           // At the start: a blank block above; the text stays in its own block.
           view.dispatch(state.tr.insert($from.before(-1), fresh()).scrollIntoView());
@@ -90,7 +125,7 @@ const Block = Node.create({
           view.dispatch(tr.setSelection(TextSelection.create(tr.doc, at + 2)).scrollIntoView());
           return true;
         }
-        return this.editor.commands.splitListItem('block');
+        return split();
       },
       // A line break inside the block: the block's text holds a '\n' (shown
       // by the editor's white-space: pre-wrap), not a node of its own, so the
@@ -115,8 +150,10 @@ const Block = Node.create({
       'Alt-Shift-ArrowDown': () => moveDown(this.editor.state, this.editor.view.dispatch),
       // A bit more each time: the line, its block, the block around it (select.ts).
       'Mod-a': () => selectMore(this.editor.state, this.editor.view.dispatch),
-      // At the start of a block: join its text onto the line just above it.
+      // At the start of a heading, to-do or quote: plain text again (kinds.ts).
+      // At the start of any other block: join its text onto the line just above it.
       Backspace: () => {
+        if (clearTypeAtStart(this.editor.state, this.editor.view.dispatch)) return true;
         const { $from, empty } = this.editor.state.selection;
         if (!empty || $from.parentOffset !== 0 || $from.pos <= 2) return false;
         return this.editor.commands.joinTextblockBackward();
@@ -220,7 +257,7 @@ const DayHeaders = Extension.create({
 });
 
 /** The editor's schema and behaviour, without a window: tests build the schema from this with `getSchema`. */
-export const extensions = [Doc, Text, Line, Block, Stub, PastePlain, EditingBlock, History, DayHeaders, FoldToggles, Dragging];
+export const extensions = [Doc, Text, Line, Block, Stub, PastePlain, EditingBlock, History, DayHeaders, FoldToggles, Dragging, BlockKinds];
 
 export function createEditor(element: HTMLElement, content: DocJSON, more: Extension[] = []): Editor {
   return new Editor({

@@ -2,14 +2,40 @@
 // document (ADR 0002: block id + content, nothing editor-specific crosses).
 // Pure functions: no DOM, so tests run them in plain Node.
 import type { Node as PMNode } from '@tiptap/pm/model';
-import type { PageBelow, PageRow } from '../rows.ts';
+import type { BlockType, PageBelow, PageRow } from '../rows.ts';
 
 /** ProseMirror's JSON for a node: what editor.getJSON() returns and setContent takes. */
 export type DocJSON = { type: string; attrs?: Record<string, unknown>; content?: DocJSON[]; text?: string };
 
 const line = (text: string): DocJSON => ({ type: 'line', content: text ? [{ type: 'text', text }] : [] });
-export const block = (blockId: string | null, createdAt: number | null, text: string, collapsed = false): DocJSON =>
-  ({ type: 'block', attrs: { blockId, createdAt, collapsed }, content: [line(text)] });
+export const block = (blockId: string | null, createdAt: number | null, text: string, collapsed = false, blockType: BlockType | null = null): DocJSON =>
+  ({ type: 'block', attrs: { blockId, createdAt, collapsed, blockType }, content: [line(text)] });
+
+/** A loaded row as a block node, with everything the row says about it. */
+export const rowBlock = (r: PageRow): DocJSON => block(r.id, r.createdAt, r.text, r.collapsed === true, r.type ?? null);
+
+/**
+ * A block type checked and in its one form (step 16c), or null for anything
+ * that is not one (plain text). The page reads types from pasted HTML with
+ * this, and the main process from what the page sends.
+ */
+export function parseType(v: unknown): BlockType | null {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const keys = Object.keys(o).sort().join();
+  if (o.kind === 'heading' && keys === 'kind,level' && (o.level === 1 || o.level === 2 || o.level === 3)) return { kind: 'heading', level: o.level };
+  if (o.kind === 'todo' && keys === 'done,kind' && typeof o.done === 'boolean') return { kind: 'todo', done: o.done };
+  if (o.kind === 'quote' && keys === 'kind') return { kind: 'quote' };
+  return null;
+}
+
+/** Whether two block types are the same (null: plain text). */
+export function sameType(a: BlockType | null, b: BlockType | null): boolean {
+  if (a === null || b === null) return a === b;
+  if (a.kind === 'heading' && b.kind === 'heading') return a.level === b.level;
+  if (a.kind === 'todo' && b.kind === 'todo') return a.done === b.done;
+  return a.kind === b.kind;
+}
 
 // A block whose line is further up, not loaded: it holds only the blocks under
 // it. Its text is kept for the path at the top of the window (path.ts), never
@@ -34,7 +60,7 @@ export function rowsToDoc(rows: PageRow[], context: PageRow[] = []): DocJSON {
   for (const r of rows) {
     const parent = r.depth === 0 ? doc : open[r.depth - 1];
     if (!parent) throw new Error(`row ${r.id} is at depth ${r.depth}, but no row before it is at depth ${r.depth - 1}`);
-    const b = block(r.id, r.createdAt, r.text, r.collapsed === true);
+    const b = rowBlock(r);
     parent.content!.push(b);
     open[r.depth] = b;
     open.length = r.depth + 1;
@@ -43,8 +69,16 @@ export function rowsToDoc(rows: PageRow[], context: PageRow[] = []): DocJSON {
   return doc;
 }
 
-/** A row as the editor holds it. A block with no id has not been saved yet. A stub holds no line, so no text. */
-export type EditorRow = { blockId: string | null; depth: number; text: string; stub?: true };
+/**
+ * A row as the editor holds it. A block with no id has not been saved yet. A
+ * stub holds no line, so no text. `type` is absent for plain text (step 16c).
+ */
+export type EditorRow = { blockId: string | null; depth: number; text: string; type?: BlockType; stub?: true };
+
+const typeOf = (attrs: Record<string, unknown> | undefined): { type?: BlockType } => {
+  const t = (attrs?.blockType as BlockType | null | undefined) ?? null;
+  return t ? { type: t } : {};
+};
 
 /** The editor's document read back as rows in page order. A block with no id is one written in the editor and not saved yet. */
 export function docToRows(doc: DocJSON): EditorRow[] {
@@ -59,7 +93,7 @@ export function docToRows(doc: DocJSON): EditorRow[] {
       }
       const [first, ...children] = b.content ?? [];
       const text = (first?.content ?? []).map((t) => t.text ?? '').join('');
-      out.push({ blockId, depth, text });
+      out.push({ blockId, depth, text, ...typeOf(b.attrs) });
       walk(children, depth + 1);
     }
   };
@@ -75,7 +109,8 @@ export function readRows(doc: PMNode): (EditorRow & { pos: number })[] {
     if (name !== 'block' && name !== 'stub') return false;
     const blockId = (node.attrs.blockId as string | null) ?? null;
     const depth = doc.resolve(pos).depth;
-    rows.push(name === 'stub' ? { blockId, depth, text: '', stub: true, pos } : { blockId, depth, text: node.firstChild?.textContent ?? '', pos });
+    rows.push(name === 'stub' ? { blockId, depth, text: '', stub: true, pos }
+      : { blockId, depth, text: node.firstChild?.textContent ?? '', ...typeOf(node.attrs), pos });
     return true;
   });
   return rows;

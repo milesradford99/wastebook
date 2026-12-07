@@ -2,10 +2,18 @@
 // only, and no imports: the page reads this file, and must not reach the
 // database code even for its types.
 
+/**
+ * What kind of block it is, when not plain text (step 16c): a heading and its
+ * level, a to-do and whether it is done, or a quote. The database keeps this
+ * in its own columns (kind, props), never in the text.
+ */
+export type BlockType = { kind: 'heading'; level: 1 | 2 | 3 } | { kind: 'todo'; done: boolean } | { kind: 'quote' };
+
 export type PageRow = {
   id: string;
   depth: number; // 0 = top level
   text: string;
+  type?: BlockType; // absent: plain text
   createdAt: number; // Unix ms
   rev: number; // what a save of this block checks against
   collapsed?: true; // folded: the rows inside it are not sent (step 15c). Absent when not folded
@@ -44,10 +52,11 @@ export type WirePlace = { after: Ref } | { before: Ref } | { parent: Ref | null 
 
 /** One change, in the order the page wants them applied. `rev` is the rev the page last saw. */
 export type SaveOp =
-  | { kind: 'add'; key: string; text: string; place: WirePlace }
+  | { kind: 'add'; key: string; text: string; place: WirePlace; type?: BlockType }
   | { kind: 'restore'; id: string; rev: number }
   | { kind: 'move'; id: string; rev: number; place: WirePlace }
-  | { kind: 'edit'; id: string; rev: number; text: string }
+  // What changed: the text, the type (null: plain text again), or both. At least one.
+  | { kind: 'edit'; id: string; rev: number; text?: string; type?: BlockType | null }
   | { kind: 'delete'; id: string; rev: number };
 
 export type SaveBatch = { ops: SaveOp[] };

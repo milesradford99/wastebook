@@ -14,7 +14,7 @@ const skip = process.platform === 'linux' && !process.env.DISPLAY ? 'no display'
 
 type Row = { depth: number; id: string | null; time: string; text: string; unsaved: boolean };
 type Crumb = { depth: number; time: string; text: string };
-type Seen = { days: string[]; rows: Row[]; stubs: string[]; editing: string[]; folded: { text: string; holds: number }[]; toggles: { text: string; toggle: string; shown: boolean }[]; path: Crumb[]; pathBottom: number; topRow: string | null; images: number; scrollY: number; atBottom: boolean; notice: string;
+type Seen = { days: string[]; rows: Row[]; types: string[]; stubs: string[]; editing: string[]; folded: { text: string; holds: number }[]; toggles: { text: string; toggle: string; shown: boolean }[]; path: Crumb[]; pathBottom: number; topRow: string | null; images: number; scrollY: number; atBottom: boolean; notice: string;
   focusedAtOpen: boolean; page: { require: string; process: string; api: string[] };
   scrolls: { id: string; before: number; after: number }[];
   sweep: { stops: number; misses: unknown[] };
@@ -632,4 +632,55 @@ test('⌘V of several lines still makes the second line a child block (step 16b 
   ]);
   assert.deepEqual(view(seen.rows), ['晚上读了两章', '  记下三处'], 'not pasted as one block: only ⌘⇧V does that');
   assert.deepEqual(seen.db, ['晚上读了两章', '  记下三处']);
+});
+
+test('typing # , [] or > at the start of a line makes a heading, a to-do or a quote; the box ticks it; all saved as the block\'s kind, not its text', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('本周'), { now: at(6, 8, 0) });
+  store.add(text('打电话给银行'), { now: at(6, 8, 1) });
+  store.add(text('有人说过'), { now: at(6, 8, 2) });
+  store.add(text('平常一句'), { now: at(6, 8, 3) });
+  store.close();
+  const seen = await open(db, [
+    { caret: 0, at: 'start' }, { type: '#' }, { type: '#' }, { type: ' ' }, // before the words: the line is a heading, the words stay
+    { caret: 1, at: 0 }, { type: '[' }, { type: ']' }, { type: ' ' },
+    { caret: 1, at: 'end' }, { key: 'Enter' }, { type: '问余额' }, // Enter from a to-do: an open to-do
+    { check: 1 }, // tick the first one
+    { caret: 3, at: 0 }, { type: '》' }, { type: ' ' }, // as a Chinese input method types >
+    { caret: 4, at: 2 }, { type: '# ' }, // not at the start: just text
+    { caret: 4, at: 'end' }, { key: 'Enter', meta: true }, // ⌘Enter: a to-do
+    { wait: 800 },
+  ]);
+  assert.deepEqual(view(seen.rows), ['本周', '打电话给银行', '问余额', '有人说过', '平常# 一句']);
+  assert.deepEqual(seen.types, ['## ', '[x] ', '[ ] ', '> ', '[ ] ']);
+  assert.deepEqual(seen.db, ['## 本周', '[x] 打电话给银行', '[ ] 问余额', '> 有人说过', '[ ] 平常# 一句'], 'saved as kinds; the text holds only the words');
+  assert.deepEqual(seen.rows.map((r) => r.unsaved), [false, false, false, false, false]);
+  assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
+});
+
+test('Backspace at the start of a heading makes it plain text; undo brings the heading back; Enter on an empty to-do ends the run of to-dos', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('标题'), { now: at(6, 8, 0), kind: 'heading', props: { level: 1 } });
+  store.add(text('买菜'), { now: at(6, 8, 1), kind: 'todo' });
+  store.close();
+  const seen = await open(db, [
+    { caret: 0, at: 'start' }, { key: 'Backspace' }, { key: 'Backspace' }, { key: 'z', meta: true },
+    { caret: 1, at: 'end' }, { key: 'Enter' }, { key: 'Enter' }, { type: '平常的' },
+    { wait: 800 },
+  ]);
+  assert.deepEqual(seen.types, ['# ', '[ ] ', '']);
+  assert.deepEqual(seen.db, ['# 标题', '[ ] 买菜', '平常的']);
+});
+
+test('ticked here while the same block was changed elsewhere: not overwritten, marked 未存', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('交房租'), { now: at(6, 8, 0), kind: 'todo' });
+  store.close();
+  const seen = await open(db, [
+    { external: { block: 0, text: '交房租，周五前' } },
+    { check: 0 },
+    { wait: 800 },
+  ]);
+  assert.deepEqual(seen.db, ['[ ] 交房租，周五前'], 'the change made elsewhere stays');
+  assert.deepEqual(seen.rows.map((r) => r.unsaved), [true]);
 });

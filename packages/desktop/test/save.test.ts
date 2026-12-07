@@ -14,7 +14,7 @@ import { extensions } from '../src/renderer/editor.ts';
 import { readRows, type DocJSON } from '../src/renderer/doc.ts';
 import { insertChunk, anchorOf, insertBelow, unloadAbove, unloadBelow, lastAnchor } from '../src/renderer/load.ts';
 import { tailChain } from '../src/renderer/doc.ts';
-import type { PageChunk } from '../src/rows.ts';
+import type { BlockType, PageChunk, PageRow } from '../src/rows.ts';
 
 const schema = getSchema(extensions);
 function docOf(rows: DocRow[]): DocJSON {
@@ -23,7 +23,7 @@ function docOf(rows: DocRow[]): DocJSON {
   for (const r of rows) {
     const attrs = { blockId: r.blockId, createdAt: null };
     const n: DocJSON = r.stub ? { type: 'stub', attrs, content: [] }
-      : { type: 'block', attrs, content: [{ type: 'line', content: r.text ? [{ type: 'text', text: r.text }] : [] }] };
+      : { type: 'block', attrs: { ...attrs, blockType: r.type ?? null }, content: [{ type: 'line', content: r.text ? [{ type: 'text', text: r.text }] : [] }] };
     (r.depth === 0 ? doc : open[r.depth - 1]!).content!.push(n);
     open[r.depth] = n;
     open.length = r.depth + 1;
@@ -43,6 +43,10 @@ function merged(chunk: PageChunk, rows: DocRow[]): DocRow[] {
   return readRows(tr.doc).map(({ pos: _, ...r }) => r);
 }
 const stubRow = (r: { id: string; depth: number }): DocRow => ({ blockId: r.id, depth: r.depth, text: '', stub: true });
+const pageRow = (r: PageRow): DocRow => ({ blockId: r.id, depth: r.depth, text: r.text, ...(r.type ? { type: r.type } : {}) });
+// A row's type as Markdown would start the line (step 16c), so a test can see it beside the text.
+const mark = (t: BlockType | undefined): string =>
+  !t ? '' : t.kind === 'heading' ? '#'.repeat(t.level) + ' ' : t.kind === 'todo' ? (t.done ? '[x] ' : '[ ] ') : '> ';
 
 /**
  * A window's worth of state, minus the window: rows as the editor holds them
@@ -53,7 +57,7 @@ const stubRow = (r: { id: string; depth: number }): DocRow => ({ blockId: r.id, 
 function session(store: Store, limit = 1000) {
   const first = pageBefore(store, null, limit);
   let saved = savedFrom([...first.context, ...first.rows]);
-  let rows: DocRow[] = [...first.context.map(stubRow), ...first.rows.map((r) => ({ blockId: r.id, depth: r.depth, text: r.text }))];
+  let rows: DocRow[] = [...first.context.map(stubRow), ...first.rows.map(pageRow)];
   let aboveFrom = first.atTop ? null : first.rows[0]!.id; // above = the page above this block
   let above: PageChunk | null = aboveFrom === null ? null : pageBefore(store, aboveFrom, 1_000_000);
   let belowFrom: string | null = null; // below = the page below this block (null: the page holds the bottom)
@@ -67,7 +71,7 @@ function session(store: Store, limit = 1000) {
     if (aboveFrom !== null) aboveFrom = anchorOf(rows, saved) ?? aboveFrom;
     if (belowFrom !== null) belowFrom = lastAnchor(rows) ?? belowFrom;
     above = aboveFrom === null ? null : pageBefore(store, aboveFrom, 1_000_000);
-    below = belowFrom === null ? [] : pageAfter(store, belowFrom, 1_000_000).rows.map((r) => ({ blockId: r.id, depth: r.depth, text: r.text }));
+    below = belowFrom === null ? [] : pageAfter(store, belowFrom, 1_000_000).rows.map(pageRow);
   };
   // Unloading needs everything saved first, like the page: otherwise it is skipped.
   // `pick` chooses the row to keep up to, once saved: saving can change ids (a copied row gets its own).
@@ -162,7 +166,7 @@ function session(store: Store, limit = 1000) {
 // - so is a row whose block sits, in the database, inside a deleted block the
 //   page is not bringing back (the database will not touch anything in there);
 // - a new block with no text and nothing under it is not saved.
-const dbView = (s: Store) => pageBefore(s, null, 1_000_000).rows.map((r) => `${'  '.repeat(r.depth)}${r.text}`);
+const dbView = (s: Store) => pageBefore(s, null, 1_000_000).rows.map((r) => `${'  '.repeat(r.depth)}${mark(r.type)}${r.text}`);
 function pageView(store: Store, rows: DocRow[]): string[] {
   const seen = new Set<string>();
   const known = rows.map((r) => { const ok = r.blockId !== null && !seen.has(r.blockId) && store.get(r.blockId) !== undefined; if (r.blockId) seen.add(r.blockId); return ok; });
@@ -183,7 +187,7 @@ function pageView(store: Store, rows: DocRow[]): string[] {
     keep[i] = !(!known[i] && r.text === '' && !hasKept[i]);
     if (keep[i]) for (let j = i - 1; j >= 0; j--) if (rows[j]!.depth === r.depth - 1) { hasKept[j] = true; break; }
   }
-  return rows.filter((_, i) => keep[i]).map((r) => `${'  '.repeat(r.depth)}${r.text}`);
+  return rows.filter((_, i) => keep[i]).map((r) => `${'  '.repeat(r.depth)}${mark(r.type)}${r.text}`);
 }
 function check(s: Store, w: ReturnType<typeof session>, msg = '') {
   assert.deepEqual(dbView(s), w.expected, `the database shows what the page shows ${msg}`);
@@ -367,6 +371,60 @@ test('the main process refuses a batch that is not the expected shape', () => {
   assert.throws(() => parseBatch({ ops: [{ kind: 'edit', id: 'x', rev: '1', text: 'a' }] }));
   assert.throws(() => parseBatch({ ops: [{ kind: 'add', key: 'x', text: 'a', place: { after: 'new:0' } }] }), /key/);
   assert.deepEqual(parseBatch({ ops: [] }), { ops: [] });
+  // Block types (step 16c): only the ones there are, in their one form.
+  for (const type of [{ kind: 'code' }, { kind: 'heading', level: 4 }, { kind: 'heading' }, { kind: 'todo' }, { kind: 'todo', done: 1 }, { kind: 'quote', level: 1 }, 'todo']) {
+    assert.throws(() => parseBatch({ ops: [{ kind: 'edit', id: 'x', rev: 1, type }] }), /type/, JSON.stringify(type));
+  }
+  assert.throws(() => parseBatch({ ops: [{ kind: 'edit', id: 'x', rev: 1 }] }), /text, the type or both/);
+  assert.throws(() => parseBatch({ ops: [{ kind: 'add', key: 'new:0', text: 'a', place: { parent: null }, type: null }] }), /type/);
+  assert.deepEqual(parseBatch({ ops: [{ kind: 'edit', id: 'x', rev: 1, type: null }] }), { ops: [{ kind: 'edit', id: 'x', rev: 1, type: null }] });
+});
+
+test('a block made a heading, a to-do or a quote is saved as one edit of its type; text and type changed together are one edit', () => {
+  const { store, ids } = seeded();
+  const w = session(store);
+  const at = (id: string) => w.rows.findIndex((r) => r.blockId === id);
+  const set = (id: string, change: Partial<DocRow>) => { w.rows = w.rows.map((r, i) => (i === at(id) ? { ...r, ...change } : r)); };
+  set(ids.a!, { type: { kind: 'heading', level: 2 } });
+  set(ids.z!, { type: { kind: 'todo', done: false }, text: '买牛奶' });
+  const { plan } = w.save();
+  assert.deepEqual(plan.batch.ops, [
+    { kind: 'edit', id: ids.a, rev: 1, type: { kind: 'heading', level: 2 } },
+    { kind: 'edit', id: ids.z, rev: 1, text: '买牛奶', type: { kind: 'todo', done: false } },
+  ]);
+  assert.deepEqual([store.get(ids.a!)!.kind, store.get(ids.a!)!.props, plainText(store.get(ids.a!)!.content)], ['heading', { level: 2 }, '甲乙丙丁'], 'the words stay as they were');
+  assert.equal(store.get(ids.z!)!.rev, 2, 'one op, one rev');
+  check(store, w);
+  set(ids.z!, { type: { kind: 'todo', done: true } });
+  assert.deepEqual(w.save().plan.batch.ops, [{ kind: 'edit', id: ids.z, rev: 2, type: { kind: 'todo', done: true } }], 'ticking it is an edit too');
+  assert.equal(store.get(ids.z!)!.rev, 3);
+  w.rows = w.rows.map((r) => { if (r.blockId !== ids.a) return r; const { type: _, ...plain } = r; return plain; });
+  assert.deepEqual(w.save().plan.batch.ops, [{ kind: 'edit', id: ids.a, rev: 2, type: null }], 'back to plain text');
+  assert.equal(store.get(ids.a!)!.kind, 'text');
+  check(store, w);
+});
+
+test('a new to-do is added with its type; a new empty one is not saved until it has text', () => {
+  const { store, ids } = seeded();
+  const w = session(store);
+  w.rows = [...w.rows, row('', 0), { ...row('明天打电话', 0), type: { kind: 'todo', done: false } }];
+  const { plan } = w.save();
+  assert.deepEqual(plan.batch.ops, [{ kind: 'add', key: `new:${w.rows.length - 1}`, text: '明天打电话', place: { after: ids.z }, type: { kind: 'todo', done: false } }]);
+  check(store, w);
+  w.rows = [...w.rows, { ...row('', 0), type: { kind: 'todo', done: false } }];
+  assert.deepEqual(w.pending(), [], 'an empty to-do is a fresh line like any other');
+});
+
+test('ticked here, edited somewhere else from the same rev: a conflict, not overwritten, and tried again', () => {
+  const { store, ids } = seeded();
+  store.update(ids.z!, 1, { kind: 'todo' });
+  const w = session(store);
+  store.edit(ids.z!, 2, text('最后一句，别处改过'));
+  w.rows = w.rows.map((r) => (r.blockId === ids.z ? { ...r, type: { kind: 'todo', done: true } } : r));
+  const { after } = w.save();
+  assert.equal(after.failedRows.length, 1, 'marked 未存');
+  assert.deepEqual([store.get(ids.z!)!.props, plainText(store.get(ids.z!)!.content)], [{ done: false }, '最后一句，别处改过'], 'nothing overwritten');
+  assert.deepEqual(w.pending().map((o) => o.kind), ['edit'], 'still unsaved, so the next save tries again');
 });
 
 test('a page that opens inside a block: a new line at its top goes in after the lines above it that are not loaded', () => {
@@ -433,7 +491,7 @@ function randomEdit(rows0: DocRow[], rnd: (n: number) => number, mem: { word: nu
   const stubs = rows.findIndex((r) => !r.stub);
   const i = stubs + rnd(rows.length - stubs);
   const r = rows[i]!;
-  const kind = rnd(11);
+  const kind = rnd(12);
   if (kind === 0) rows[i] = { ...r, text: r.text + `字${mem.word++}` }; // type
   else if (kind === 1) { // Enter in the middle: the new block takes the children
     const k = rnd(r.text.length + 1);
@@ -459,6 +517,11 @@ function randomEdit(rows0: DocRow[], rnd: (n: number) => number, mem: { word: nu
     const back = mem.removed.pop()!;
     const shift = back[0]!.depth - r.depth;
     rows.splice(subtreeEnd(rows, i), 0, ...back.map((b) => ({ ...b, depth: b.depth - shift })));
+  } else if (kind === 11) { // a heading, a to-do, a tick, a quote, or plain text again (step 16c)
+    const types: (BlockType | undefined)[] = [undefined, { kind: 'heading', level: 1 }, { kind: 'heading', level: 3 }, { kind: 'todo', done: false }, { kind: 'todo', done: true }, { kind: 'quote' }];
+    const { type: _, ...plain } = r;
+    const t = types[rnd(types.length)];
+    if (!r.stub) rows[i] = t ? { ...plain, type: t } : plain;
   } else if (kind === 10) { // ⌥⇧↓: swap with the next sibling, subtrees and all
     const end = subtreeEnd(rows, i);
     if (end < rows.length && rows[end]!.depth === r.depth) {
