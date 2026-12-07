@@ -426,6 +426,33 @@ test('a block made a heading, a to-do or a quote is saved as one edit of its typ
   check(store, w);
 });
 
+test('marking a stretch bold, or code, is saved as one edit of the whole content; taking the marks off saves plain text', () => {
+  const { store, ids } = seeded();
+  const w = session(store);
+  const set = (id: string, runs: Run[]) => { w.rows = w.rows.map((r) => (r.blockId === id ? withRuns(r, runs) : r)); };
+  set(ids.a!, [{ t: '甲' }, { t: '乙丙', m: ['b'] }, { t: '丁' }]);
+  const { plan } = w.save();
+  assert.deepEqual(plan.batch.ops, [{ kind: 'edit', id: ids.a, rev: 1, text: '甲乙丙丁', runs: [{ t: '甲' }, { t: '乙丙', m: ['b'] }, { t: '丁' }] }]);
+  assert.deepEqual(store.get(ids.a!)!.content, { v: 1, runs: [{ t: '甲' }, { t: '乙丙', m: ['b'] }, { t: '丁' }] });
+  check(store, w);
+  set(ids.a!, [{ t: '甲乙丙丁' }]);
+  assert.deepEqual(w.save().plan.batch.ops, [{ kind: 'edit', id: ids.a, rev: 2, text: '甲乙丙丁' }], 'no runs: no marks');
+  assert.deepEqual(store.get(ids.a!)!.content, text('甲乙丙丁'));
+  w.rows = [...w.rows, withRuns(row('', 0), [{ t: '跑 ' }, { t: 'npm test', m: ['code'] }])];
+  assert.deepEqual(w.save().plan.batch.ops.map((o) => o.kind === 'add' && o.runs), [[{ t: '跑 ' }, { t: 'npm test', m: ['code'] }]], 'a new block with marks');
+  check(store, w);
+});
+
+test('the main process refuses runs that are not the text, or carry marks it does not know', () => {
+  const edit = (runs: unknown, t = 'ab') => parseBatch({ ops: [{ kind: 'edit', id: 'x', rev: 1, text: t, runs }] });
+  assert.throws(() => edit([{ t: 'a', m: ['b'] }]), /runs/, 'not the whole text');
+  assert.throws(() => edit([{ t: 'ab', m: ['u'] }]), /runs/);
+  assert.throws(() => edit([{ t: 'ab', href: 'x' }]), /runs/);
+  assert.throws(() => parseBatch({ ops: [{ kind: 'edit', id: 'x', rev: 1, runs: [{ t: 'a' }] }] }), /runs go with the text/);
+  assert.deepEqual(edit([{ t: 'a', m: ['code', 'b'] }, { t: 'b' }]).ops[0], { kind: 'edit', id: 'x', rev: 1, text: 'ab', runs: [{ t: 'a', m: ['b', 'code'] }, { t: 'b' }] }, 'put in their one form');
+  assert.deepEqual(edit([{ t: 'ab' }]).ops[0], { kind: 'edit', id: 'x', rev: 1, text: 'ab' }, 'runs without marks are just the text');
+});
+
 test('a new to-do is added with its type; a new empty one is not saved until it has text', () => {
   const { store, ids } = seeded();
   const w = session(store);
