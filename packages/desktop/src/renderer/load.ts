@@ -256,6 +256,18 @@ export function unloadBelow(tr: Transaction, id: string): boolean {
   return true;
 }
 
+/**
+ * Replace everything the page holds with `around` (the stretch around a block
+ * to jump to, step 17), in `tr`: its context as stubs at the top, its rows,
+ * and, unless it reaches the bottom of the page, the bottom edge open, so
+ * keepEdges holds it as it does after unloading below. A loading transaction.
+ */
+export function jumpTr(tr: Transaction, around: { context: PageRow[]; rows: PageRow[]; atBottom: boolean }): void {
+  tr.replaceWith(0, tr.doc.content.size, tr.doc.type.schema.nodeFromJSON(rowsToDoc(around.rows, around.context)).content);
+  asLoading(tr);
+  tr.setMeta(BOTTOM_OPEN, !around.atBottom);
+}
+
 /** The ids of block `id` and the blocks it sits in, by depth: [top level, …, id]. */
 export function chainOf(doc: PMNode, id: string): string[] {
   const at = find(doc, id);
@@ -564,9 +576,7 @@ export function startWindow(
       const r = api.around(id);
       if (!r.ok) { notice.textContent = '要去的那一块已经删掉了，或者在删掉的块里。'; return false; }
       const tr = view.state.tr;
-      tr.replaceWith(0, tr.doc.content.size, view.state.schema.nodeFromJSON(rowsToDoc(r.rows, r.context)).content);
-      asLoading(tr);
-      tr.setMeta(BOTTOM_OPEN, !r.atBottom);
+      jumpTr(tr, r);
       view.dispatch(tr);
       autosave.reset({ context: r.context, rows: r.rows, atTop: r.atTop });
       edges.atTop = r.atTop;

@@ -854,3 +854,21 @@ test('clicking a reference to a block far up the page jumps there, unfolding wha
   assert.deepEqual(picked.editing, ['见 周五前给王总回复报价']);
   for (const s of [there, back, list, picked]) assert.deepEqual(s.logs.filter((l) => /^(error|warning)/.test(l)), []);
 });
+
+test('a block not saved (changed elsewhere, marked 未存) stops a jump: the window would be replaced, and your change in it lost', { skip }, async () => {
+  const { db, store } = scratch();
+  const target = store.add(text('很久以前的事'), { now: at(1, 9, 0) });
+  for (let i = 0; i < 300; i++) store.add(text(`中间的第 ${i} 句`), { now: at(3, 8, 0) + i * 1000 });
+  store.add(text('会被别处改的'), { now: at(7, 9, 0) });
+  store.add({ v: 1, runs: [{ t: '见 ' }, { t: '很久以前的事', r: target.id }] }, { now: at(7, 9, 1) });
+  store.close();
+  const seen = await open(db, [
+    { external: { block: 301, text: '别处改了' } },
+    { caret: -2, at: 'end' }, { type: '，我的改动' }, { wait: 800 },
+    { wait: 300 }, { clickRef: { row: '见 很久以前的事' } },
+  ]);
+  const mine = seen.rows.find((r) => r.text === '会被别处改的，我的改动');
+  assert.ok(mine?.unsaved, 'still on the page, marked');
+  assert.match(seen.notice, /先不跳/);
+  assert.ok(!seen.rows.some((r) => r.text === '很久以前的事'), 'the window was not replaced');
+});

@@ -16,6 +16,7 @@ import { BLOCK_REF, canonRuns, docToRows, parseRuns, readRows, rowsToDoc } from 
 import { findLinks, linkBeforeEnd, linkOk } from '../src/renderer/links.ts';
 import { linkOver, pasteTr } from '../src/renderer/paste.ts';
 import { queryAt } from '../src/renderer/refs.ts';
+import { jumpTr, keepEdges } from '../src/renderer/load.ts';
 import type { Run } from '../src/rows.ts';
 
 const schema = getSchema(extensions);
@@ -197,3 +198,27 @@ function fakeDocument(): Document {
     createDocumentFragment: () => make('#fragment'),
   } as unknown as Document;
 }
+
+test('a jump replaces the page with the stretch around the block: stubs on top, and the bottom edge held while rows below are not loaded', () => {
+  const s = new Store(':memory:');
+  const outer = s.add(text('外'));
+  for (let i = 0; i < 5; i++) s.add(text(`里 ${i}`), { parent: outer.id });
+  const target = s.add(text('目标'), { parent: outer.id });
+  for (let i = 0; i < 10; i++) s.add(text(`后 ${i}`));
+  const before = EditorState.create({ schema, doc: schema.nodeFromJSON(rowsToDoc(pageBefore(s, null, 3).rows)), plugins: [keepEdges] });
+  const r = pageAround(s, target.id, 6);
+  assert.ok(r.ok);
+  if (!r.ok) return;
+  const tr = before.tr;
+  jumpTr(tr, r);
+  const st = before.apply(tr);
+  assert.deepEqual(readRows(st.doc).map((x) => `${x.depth}:${x.stub ? '[' + x.blockId!.slice(-4) + ']' : x.text}`),
+    [`0:[${outer.id.slice(-4)}]`, '1:里 2', '1:里 3', '1:里 4', '1:目标', '0:后 0', '0:后 1']);
+  // A new block after the last loaded row would be saved after the rows not loaded: refused, as at any open bottom edge.
+  const end = st.doc.content.size;
+  const after = st.apply(st.tr.insert(end, schema.nodeFromJSON(rowsToDoc([{ id: uuidv7(), depth: 0, text: '新', createdAt: 1, rev: 1 }])).firstChild!));
+  assert.ok(after.doc.eq(st.doc), 'refused');
+  // Nor may the stub at the top go.
+  const firstLine = readRows(st.doc)[1]!.pos;
+  assert.ok(st.apply(st.tr.delete(0, firstLine)).doc.eq(st.doc));
+});

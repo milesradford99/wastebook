@@ -9,7 +9,7 @@ import { parseDevUrl } from '../src/dev-url.ts';
 import { pageBefore } from '../src/page.ts';
 
 type Action =
-  | { caret: number; at: number | 'start' | 'end' } // put the caret in the n-th block's line ('start' clicks there)
+  | { caret: number; at: number | 'start' | 'end' } // put the caret in the n-th block's line ('start' clicks there; -1: the last)
   | { type: string } // text, as if typed
   | { key: 'Enter' | 'Backspace' | 'Tab' | 'Up' | 'Down' | 'Left' | 'Right' | 'Escape' | 'z' | 'a' | 'b' | 'c' | 'e' | 'v' | '['; meta?: boolean; shift?: boolean; alt?: boolean }
   | { clipboard: string; html?: string } // put this on the clipboard (plain text, and HTML as another app would add it), for a ⌘V or ⌘⇧V that follows
@@ -336,7 +336,7 @@ app.whenReady().then(async () => {
       // start of the page, right after the first day header (a click, Home
       // or the left arrow all get there, because the editor handles them).
       const { x, y } = await js(`(() => {
-        const line = document.querySelectorAll('.block:not(.stub)')[${a.caret}].querySelector(':scope > .line');
+        const line = [...document.querySelectorAll('.block:not(.stub)')].at(${a.caret}).querySelector(':scope > .line');
         line.scrollIntoView({ block: 'center' });
         const r = line.getBoundingClientRect();
         return { x: Math.round(r.left + 1), y: Math.round(r.top + r.height / 2) };
@@ -347,7 +347,7 @@ app.whenReady().then(async () => {
       // The caret goes exactly where asked, or the run fails: a caret the page
       // refused would send the next keys somewhere else, silently.
       await js(`(() => {
-        const line = document.querySelectorAll('.block:not(.stub)')[${a.caret}].querySelector(':scope > .line');
+        const line = [...document.querySelectorAll('.block:not(.stub)')].at(${a.caret}).querySelector(':scope > .line');
         const textNode = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode();
         const at = ${JSON.stringify(a.at)};
         const node = textNode ?? line;
