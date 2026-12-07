@@ -124,6 +124,13 @@
 - The editor's mark names (`bold`, `italic`, `strike`, `code`) map to the stored ones through `MARK_NAMES` (doc.ts) only. The marks are ours (renderer/marks.ts), not Tiptap's packages: the typed patterns must work right after a Chinese character, which Tiptap's own (a space before the opening marker) do not. `code` excludes the other marks and runs no input rules.
 - The CLI shows marks as Markdown (`markdown` in main.ts); `wb edit` writes plain text, so it drops marks.
 
+## Format bar (step 16e)
+
+- Selected words get a floating bar (`renderer/format-bar.ts`, `.format-bar` in index.html) whose buttons run the same `toggleMark` as the keys. Never give it its own way of adding marks. `barFor` (pure, tested in Node) decides whether it shows and what its buttons say: only for a `TextSelection` holding words; not for a caret or a whole block.
+- The bar's `mousedown` is prevented, so pressing it never takes the focus or the selection from the editor. Keep that: the window test presses two buttons in a row on one selection.
+- It is placed right away on each transaction, scroll and resize, not on the next animation frame: a hidden window on Linux runs no frames, so a rAF-placed bar never shows in the window tests. After the mouse is let go it waits `setTimeout 0`, for ProseMirror's own mouseup to set the selection.
+- Hidden while the mouse is still selecting, while composing, while dragging, after Escape (until the selection changes), and when the editor has no focus. Placed with CSSOM (`el.style.left`), which the CSP allows.
+
 ## Editor (Tiptap, ADR 0002)
 
 - One document. A `block` node holds its `line` first, then the blocks under it (`line block*`), mirroring `parent_id`. The document (and a stub) is `block+ | (stub block*)`: `block+` stays first, because ProseMirror fills gaps with the first type listed.

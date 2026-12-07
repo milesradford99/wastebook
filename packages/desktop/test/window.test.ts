@@ -14,7 +14,8 @@ const skip = process.platform === 'linux' && !process.env.DISPLAY ? 'no display'
 
 type Row = { depth: number; id: string | null; time: string; text: string; unsaved: boolean };
 type Crumb = { depth: number; time: string; text: string };
-type Seen = { days: string[]; rows: Row[]; types: string[]; marked: string[]; stubs: string[]; editing: string[]; indents: number[]; folded: { text: string; holds: number }[]; bullets: { text: string; kind: 'folded' | 'open' | 'leaf'; ring: boolean }[]; toggles: { text: string; state: 'open' | 'closed'; shown: boolean; left: boolean }[]; path: Crumb[]; pathBottom: number; topRow: string | null; images: number; scrollY: number; atBottom: boolean; notice: string;
+type Bar = { whilePressed?: boolean; shown?: boolean; side?: 'above' | 'below' | null; pressed?: string[]; disabled?: string[]; selected?: string; focused?: boolean; clear?: boolean; centred?: boolean; inWindow?: boolean; underPath?: boolean };
+type Seen = { bars: Bar[]; days: string[]; rows: Row[]; types: string[]; marked: string[]; stubs: string[]; editing: string[]; indents: number[]; folded: { text: string; holds: number }[]; bullets: { text: string; kind: 'folded' | 'open' | 'leaf'; ring: boolean }[]; toggles: { text: string; state: 'open' | 'closed'; shown: boolean; left: boolean }[]; path: Crumb[]; pathBottom: number; topRow: string | null; images: number; scrollY: number; atBottom: boolean; notice: string;
   focusedAtOpen: boolean; page: { require: string; process: string; api: string[] };
   scrolls: { id: string; before: number; after: number }[];
   sweep: { stops: number; misses: unknown[] };
@@ -775,5 +776,53 @@ test('typing **bold**, *italic*, ~~struck~~ or `code` marks the words and the ma
   assert.deepEqual(view(seen.rows), ['今天很重要，别忘', '跑一下 npm test 和 旧的', '选中这几个字', '变量 snake_case_name'], 'the words, without markers');
   assert.deepEqual(seen.db, want, 'saved as marks on the runs');
   assert.deepEqual(seen.rows.map((r) => r.unsaved), [false, false, false, false]);
+  assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
+});
+
+test('selecting words shows the format bar over them (after the mouse is let go); its buttons format them like the keys, keep them selected, and undo; Escape or a caret hides it', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('今天很重要'), { now: at(6, 8, 0) });
+  store.add(text('跑一下 npm test'), { now: at(6, 8, 1) });
+  store.add(text('第三行'), { now: at(6, 8, 2) });
+  for (let i = 0; i < 30; i++) store.add(text(`后面的第 ${i} 行`), { now: at(6, 9, i) }); // so the first rows can scroll to the window's top
+  store.close();
+  const seen = await open(db, [
+    { selectText: { row: 0, from: 2, to: 5 } }, { snapBar: true }, // 很重要
+    { bar: 'bold' }, { snapBar: true }, { wait: 600 },
+    { bar: 'italic' }, { snapBar: true }, { wait: 600 },
+    { bar: 'bold' }, { snapBar: true },
+    { key: 'z', meta: true }, { snapBar: true }, // bold back
+    { rowTop: { row: 0, y: 4 } }, { snapBar: true }, // no room above: below
+    { selectText: { row: 1, from: 4, to: 12 } }, { bar: 'code' }, { snapBar: true }, // npm test
+    { key: 'Escape' }, { snapBar: true },
+    { caret: 2, at: 'end' }, { snapBar: true },
+    { key: 'Left', shift: true }, { key: 'Left', shift: true }, { snapBar: true }, // 三行, by keys
+    { bar: 'strike' },
+    { wait: 800 },
+  ]);
+  const b = seen.bars;
+  assert.deepEqual(b.filter((x) => 'whilePressed' in x).map((x) => x.whilePressed), [false, false], 'not while the mouse is still selecting');
+  const snaps = b.filter((x) => !('whilePressed' in x));
+  const pick = (x: Bar) => ({ shown: x.shown, side: x.side, pressed: x.pressed, disabled: x.disabled, selected: x.selected, focused: x.focused });
+  const over = (side: 'above' | 'below', pressed: string[], selected: string, disabled: string[] = []) => ({ shown: true, side, pressed, disabled, selected, focused: true });
+  assert.deepEqual(pick(snaps[0]!), over('above', [], '很重要'), 'selected with the mouse');
+  assert.deepEqual(pick(snaps[1]!), over('above', ['bold'], '很重要'), 'B: bold, the words still selected, the editor still focused');
+  assert.deepEqual(pick(snaps[2]!), over('above', ['bold', 'italic'], '很重要'));
+  assert.deepEqual(pick(snaps[3]!), over('above', ['italic'], '很重要'), 'B again takes bold off');
+  assert.deepEqual(pick(snaps[4]!), over('above', ['bold', 'italic'], '很重要'), '⌘Z puts it back');
+  assert.deepEqual(pick(snaps[5]!), over('below', ['bold', 'italic'], '很重要'), 'at the top of the window: below the words');
+  assert.deepEqual(pick(snaps[6]!), over('above', ['code'], 'npm test', ['bold', 'italic', 'strike']), 'code takes no other format');
+  assert.equal(snaps[7]!.shown, false, 'Escape hides it');
+  assert.equal(snaps[8]!.shown, false, 'a caret: no bar');
+  assert.deepEqual(pick(snaps[9]!), over('above', [], '三行'), 'selected with the keys');
+  for (const [i, x] of snaps.entries()) if (x.shown) {
+    assert.ok(x.clear, `bar ${i} covers the selected words`);
+    assert.ok(x.inWindow && !x.underPath, `bar ${i} out of sight`);
+    assert.ok(x.centred, `bar ${i} not over the words`);
+  }
+  const want = ['今天***很重要***', '跑一下 `npm test`', '第~~三行~~'];
+  assert.deepEqual(seen.marked.slice(0, 3), want);
+  assert.deepEqual(seen.db.slice(0, 3), want, 'saved as marks');
+  assert.deepEqual(seen.rows.slice(0, 3).map((r) => r.unsaved), [false, false, false]);
   assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
 });
