@@ -21,6 +21,7 @@ type Seen = { days: string[]; rows: Row[]; stubs: string[]; folded: { text: stri
   maxBlocks: number; edges: { edge: string; rounds: number; first: string; last: string }[];
   focused: boolean; selection: { block?: string; text?: string }; // per sweep action: stops where the path left out a block the row below it sits in // per scrollTo action: a line's place on screen, before and after loading
   url: string; urlAtEnd: string; reloads: number; logs: string[]; // where the page came from (and was at the end); how many times it reloaded; what it logged
+  lefts: { left: number; scrollbar: number }[]; // per measure action: where the page's column starts, and how wide the scrollbar is
   db: string[] }; // the database, read by a second connection just before the window closes
 
 let built = false;
@@ -531,4 +532,20 @@ test('Tab under a folded block unfolds it first, so the block you move lands whe
   const seen = await open(db, [{ caret: 1, at: 'end' }, { key: 'Tab' }, { type: '！' }, { wait: 800 }]);
   assert.deepEqual(view(seen.rows), ['清单', '  一', '  二', '  三！']);
   assert.deepEqual(seen.db, ['清单', '  一', '  二', '  三！']);
+});
+
+test('a short page that grows past the window when a block unfolds (and shrinks back when it folds) does not shift sideways', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('一句'), { now: at(7, 8, 0) });
+  const big = store.add(text('很长的块'), { now: at(7, 8, 1) });
+  store.transaction(() => { for (let i = 0; i < 200; i++) store.add(text(`第 ${i} 行`), { parent: big.id, now: at(7, 8, 2) }); });
+  store.add(text('最后'), { now: at(7, 9, 0) });
+  store.fold(big.id, true);
+  store.close();
+  const seen = await open(db, [{ measure: true }, { toggle: 1 }, { measure: true }, { toggle: 1 }, { measure: true }]);
+  // Where scrollbars are always shown (a mouse plugged in, or the macOS
+  // setting), the page gets one as it grows past the window. Its column
+  // must not move when that happens.
+  const [a, b, c] = seen.lefts;
+  assert.deepEqual([a!.left, b!.left, c!.left], [a!.left, a!.left, a!.left], `the column stays put (scrollbar ${a!.scrollbar} → ${b!.scrollbar} → ${c!.scrollbar} px)`);
 });

@@ -21,7 +21,8 @@ type Action =
   | { serverReload: true } // print SMOKE-RELOAD-PLEASE (the test then has the dev server tell the page to reload) and wait until the page is back
   | { external: { block: number; text: string } } // another writer edits the n-th row's block in the database
   | { externalFold: number } // another writer folds the n-th row's block in the database (`wb fold`)
-  | { toggle: number }; // point at the n-th row's line, then click its fold toggle in the gutter, as a person would
+  | { toggle: number } // point at the n-th row's line, then click its fold toggle in the gutter, as a person would
+  | { measure: true }; // note where the page's column sits across the window (see `lefts`)
 
 // The database as the page shows it, read through a separate connection.
 function dbView(path: string): string[] {
@@ -53,6 +54,7 @@ app.whenReady().then(async () => {
   const edges: { edge: string; rounds: number; first: string; last: string }[] = [];
   const count = async () => { maxBlocks = Math.max(maxBlocks, await js(`document.querySelectorAll('.block').length`)); };
   let stops = 0;
+  const lefts: { left: number; scrollbar: number }[] = [];
   const settled = async () => { // no loading now, nor 100ms later
     for (let quiet = 0; quiet < 2; quiet++) { await sleep(50); if (await js(`document.body.dataset.loading === '1'`)) quiet = -1; }
   };
@@ -151,6 +153,10 @@ app.whenReady().then(async () => {
     }
     if ('wait' in a) {
       await sleep(a.wait);
+      continue;
+    }
+    if ('measure' in a) {
+      lefts.push(await js(`({ left: document.querySelector('main').getBoundingClientRect().left, scrollbar: window.innerWidth - document.documentElement.clientWidth })`));
       continue;
     }
     if ('toggle' in a) {
@@ -264,7 +270,7 @@ app.whenReady().then(async () => {
     notice: document.querySelector('.notice')?.textContent ?? '',
     page: { require: typeof require, process: typeof process, api: Object.keys(window.wastebook) },
   })`);
-  console.log('SMOKE ' + JSON.stringify({ ...seen, focusedAtOpen, scrolls, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
+  console.log('SMOKE ' + JSON.stringify({ ...seen, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
   app.quit();
 }).catch((e: Error) => {
   console.error(`SMOKE-FAILED ${e.message}`);

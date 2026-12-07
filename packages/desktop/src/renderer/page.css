@@ -31,6 +31,12 @@ body {
 main { max-width: 680px; margin: 0 auto; padding: 8px 24px 40vh; }
 /* Loading rows above keeps the screen still by measuring and scrolling itself (load.ts): only one thing moves the screen. */
 html { overflow-anchor: none; }
+/* Where scrollbars are always shown (a mouse plugged in, or the macOS
+   setting), keep the scrollbar's room even while the page is shorter than
+   the window: otherwise the centred column jumps sideways the moment the
+   page grows past the window or shrinks back (unfolding or folding a long
+   block, say). With overlay scrollbars this reserves nothing. */
+html { scrollbar-gutter: stable; }
 
 /* What ProseMirror needs from a stylesheet (Tiptap would inject it; the CSP does not allow that). */
 .ProseMirror { white-space: pre-wrap; word-wrap: break-word; outline: none; }
