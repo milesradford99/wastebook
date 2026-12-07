@@ -3,7 +3,6 @@
 import { Editor, Extension, Node } from '@tiptap/core';
 import { history, redo, undo } from '@tiptap/pm/history';
 import { Plugin, TextSelection } from '@tiptap/pm/state';
-import { Fragment, Slice } from '@tiptap/pm/model';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { parseType, type DocJSON } from './doc.ts';
@@ -14,6 +13,7 @@ import { Dragging } from './drag.ts';
 import { FoldToggles, foldHere, indentOpening, keepFolded, outdentOpening, unfoldHere } from './fold.ts';
 import { moveDown, moveUp } from './outline.ts';
 import { selectMore } from './select.ts';
+import { PasteText } from './paste.ts';
 
 const p2 = (n: number) => String(n).padStart(2, '0');
 export const dayOf = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
@@ -180,25 +180,6 @@ const Stub = Node.create({
   addProseMirrorPlugins: () => [keepEdges],
 });
 
-// Pasting plain text. ⌘⇧V (the app menu's "Paste and Match Style", app.ts;
-// ProseMirror knows it from the Shift held on the key) puts all of it, line
-// breaks included, into the line where the caret is: one block. Any other
-// paste is left to the editor (step 16b splits lines into blocks).
-const PastePlain = Extension.create({
-  name: 'pastePlain', // not 'paste': Tiptap has a built-in extension by that name
-  addProseMirrorPlugins: () => [
-    new Plugin({
-      props: {
-        clipboardTextParser(text, $context, plain) {
-          if (!plain || $context.parent.type.name !== 'line') return null as unknown as Slice; // null: the editor's own parsing
-          const t = text.replace(/\r\n?/g, '\n');
-          return new Slice(t ? Fragment.from($context.doc.type.schema.text(t)) : Fragment.empty, 0, 0);
-        },
-      },
-    }),
-  ],
-});
-
 // The block being edited: its line gets the class 'editing' (page.css draws
 // a soft background behind it, so you can see where the block starts and
 // ends). Only while the selection is inside one line; a decoration, never saved.
@@ -257,7 +238,7 @@ const DayHeaders = Extension.create({
 });
 
 /** The editor's schema and behaviour, without a window: tests build the schema from this with `getSchema`. */
-export const extensions = [Doc, Text, Line, Block, Stub, PastePlain, EditingBlock, History, DayHeaders, FoldToggles, Dragging, BlockKinds];
+export const extensions = [Doc, Text, Line, Block, Stub, PasteText, EditingBlock, History, DayHeaders, FoldToggles, Dragging, BlockKinds];
 
 export function createEditor(element: HTMLElement, content: DocJSON, more: Extension[] = []): Editor {
   return new Editor({
