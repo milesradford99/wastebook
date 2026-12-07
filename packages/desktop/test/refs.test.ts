@@ -15,7 +15,7 @@ import { extensions } from '../src/renderer/editor.ts';
 import { BLOCK_REF, canonRuns, docToRows, parseRuns, readRows, rowsToDoc } from '../src/renderer/doc.ts';
 import { findLinks, linkBeforeEnd, linkOk } from '../src/renderer/links.ts';
 import { linkOver, pasteTr } from '../src/renderer/paste.ts';
-import { queryAt } from '../src/renderer/refs.ts';
+import { queryAt, refIds, refreshCopies } from '../src/renderer/refs.ts';
 import { jumpTr, keepEdges } from '../src/renderer/load.ts';
 import type { Run } from '../src/rows.ts';
 
@@ -97,9 +97,10 @@ test('what references ask the main process: the blocks as they are now, search, 
   const r1 = s.add({ v: 1, runs: [{ t: '见 ' }, { t: '周五前给王总回复报价', r: a.id }] });
   const elsewhere = uuidv7();
   assert.deepEqual(refTargets(s, [a.id, inBox.id, gone.id, elsewhere]), [
-    { id: a.id, text: '周五前给王总回复报价' }, { id: inBox.id, text: '盒子里的' }, { id: gone.id, text: '', gone: true }, { id: elsewhere, text: '', gone: true }]);
+    { id: a.id, text: '周五前给王总回复报价', own: '周五前给王总回复报价' }, { id: inBox.id, text: '盒子里的', own: '盒子里的' },
+    { id: gone.id, text: '', own: '', gone: true }, { id: elsewhere, text: '', own: '', gone: true }]);
   s.delete(box.id, 1);
-  assert.deepEqual(refTargets(s, [inBox.id]), [{ id: inBox.id, text: '', gone: true }], 'inside a deleted block is gone too');
+  assert.deepEqual(refTargets(s, [inBox.id]), [{ id: inBox.id, text: '', own: '', gone: true }], 'inside a deleted block is gone too');
   assert.deepEqual(searchBlocks(s, '王总回复').map((f) => f.id), [r1.id, a.id]);
   assert.throws(() => searchBlocks(s, 'x'.repeat(201)));
   assert.deepEqual(referrersOf(s, a.id).map((f) => [f.id, f.text]), [[r1.id, '见 周五前给王总回复报价']]);
@@ -221,4 +222,70 @@ test('a jump replaces the page with the stretch around the block: stubs on top, 
   // Nor may the stub at the top go.
   const firstLine = readRows(st.doc)[1]!.pos;
   assert.ok(st.apply(st.tr.delete(0, firstLine)).doc.eq(st.doc));
+});
+
+/**
+ * One pass of what the window does after it opens or saves: load every row,
+ * ask for the blocks the references point at, rewrite the copies that differ
+ * (`refreshCopies`), and save the blocks that changed. How many it changed.
+ */
+function refreshRound(s: Store): number {
+  const rows = pageBefore(s, null, 1000).rows;
+  const state = EditorState.create({ schema, doc: schema.nodeFromJSON(rowsToDoc(rows)) });
+  const targets = new Map(refTargets(s, refIds(state.doc)).map((t) => [t.id, t]));
+  const tr = refreshCopies(state, targets);
+  if (!tr) return 0;
+  assert.equal(tr.getMeta('addToHistory'), false, 'not in undo history: you did not type it');
+  const after = readRows(state.apply(tr).doc);
+  let changed = 0;
+  for (const r of rows) {
+    const now = after.find((x) => x.blockId === r.id)!;
+    if (JSON.stringify(now.runs) === JSON.stringify(r.runs)) continue;
+    s.update(r.id, r.rev, { content: { v: 1, runs: now.runs ?? [{ t: now.text }] } });
+    changed++;
+  }
+  return changed;
+}
+
+const copies = (s: Store, id: string) => s.get(id)!.content.runs.filter((r) => r.r !== undefined).map((r) => r.t);
+
+test('a reference\'s copy of its block\'s words is rewritten once when the block changes; a block gone keeps its copy', () => {
+  const s = new Store(':memory:');
+  const a = s.add(text('周五前给王总回复报价'));
+  const gone = s.add(text('删掉的事'));
+  const r = s.add({ v: 1, runs: [{ t: '见 ' }, { t: '周五前给王总回复报价', r: a.id }, { t: '，和 ' }, { t: '删掉的事', r: gone.id }] });
+  assert.equal(refreshRound(s), 0, 'up to date: nothing written');
+  s.update(a.id, 1, { content: text('下周一前给王总回复报价') });
+  s.delete(gone.id, 1);
+  assert.equal(refreshRound(s), 1);
+  assert.deepEqual(copies(s, r.id), ['下周一前给王总回复报价', '删掉的事']);
+  assert.equal(s.get(r.id)!.rev, 2, 'one ordinary edit');
+  assert.equal(refreshRound(s), 0, 'once');
+  // Search and the CLI read the copy: the new words are found now, the old ones no more.
+  assert.deepEqual(s.search('下周一', 10).map((b) => b.id).sort(), [a.id, r.id].sort());
+  assert.deepEqual(s.search('周五前', 10).map((b) => b.id), []);
+});
+
+test('two blocks that refer to each other settle: a reference shows its block\'s own words, and only the own words of a block that one refers to', () => {
+  const s = new Store(':memory:');
+  const a = s.add(text('甲'));
+  const b = s.add(text('乙'));
+  const c = s.add(text('丙'));
+  s.update(a.id, 1, { content: { v: 1, runs: [{ t: '甲 见' }, { t: '乙', r: b.id }] } });
+  s.update(b.id, 1, { content: { v: 1, runs: [{ t: '乙 见' }, { t: '甲', r: a.id }, { t: '和' }, { t: '丙', r: c.id }] } });
+  s.update(c.id, 1, { content: { v: 1, runs: [{ t: '丙 见' }, { t: '甲', r: a.id }] } });
+  const rounds: number[] = [];
+  for (let i = 0; i < 6; i++) rounds.push(refreshRound(s));
+  assert.deepEqual(rounds.slice(-3), [0, 0, 0], 'settled, never deeper on each pass');
+  assert.deepEqual(copies(s, a.id), ['乙 见甲 见和丙 见']);
+  assert.deepEqual(copies(s, b.id), ['甲 见乙 见和', '丙 见甲 见']);
+  // Change one block's own words: each reference to it is rewritten, and it settles again.
+  s.update(c.id, s.get(c.id)!.rev, { content: { v: 1, runs: [{ t: '丙改了 见' }, { t: '甲', r: a.id }] } });
+  const again: number[] = [];
+  for (let i = 0; i < 6; i++) again.push(refreshRound(s));
+  assert.deepEqual(again.slice(-3), [0, 0, 0]);
+  assert.deepEqual(copies(s, a.id), ['乙 见甲 见和丙改了 见']);
+  assert.deepEqual(copies(s, b.id), ['甲 见乙 见和', '丙改了 见甲 见']);
+  // A new reference copies what references show (search's words), not the copies inside the block.
+  assert.deepEqual(searchBlocks(s, '乙 见').find((f) => f.id === b.id)?.text, '乙 见甲 见和丙改了 见');
 });

@@ -2,7 +2,8 @@
 // WASTEBOOK_DB, waits for the editor, then plays WASTEBOOK_ACTIONS the way a
 // person would (caret placed by the DOM selection, text and keys sent as real
 // input events), prints what the page shows, and quits.
-import { app, clipboard, ClipboardItem, Menu, type MenuItem } from 'electron';
+import { app, clipboard, ClipboardItem, Menu, nativeTheme, type MenuItem } from 'electron';
+import { writeFileSync } from 'node:fs';
 import { Store, text } from '@wastebook/core';
 import { openWindow } from '../src/app.ts';
 import { parseDevUrl } from '../src/dev-url.ts';
@@ -47,7 +48,10 @@ type Action =
   | { selectText: { row: number; from: number; to: number } }
   | { bar: 'bold' | 'italic' | 'strike' | 'code' }
   | { snapBar: true }
-  | { rowTop: { row: number; y: number } };
+  | { rowTop: { row: number; y: number } }
+  // A picture of the window, in the light or dark theme, written as PNG to
+  // this path (for build logs; no test asserts on pixels).
+  | { shot: string; theme?: 'light' | 'dark' };
 
 // A block's kind as Markdown would start its line (step 16c): '## ', '[ ] ', '[x] ', '> ', or nothing for text.
 const mark = (r: { type?: { kind: string; level?: number; done?: boolean } }): string =>
@@ -205,6 +209,12 @@ app.whenReady().then(async () => {
     }
     if ('wait' in a) {
       await sleep(a.wait);
+      continue;
+    }
+    if ('shot' in a) {
+      nativeTheme.themeSource = a.theme ?? 'light';
+      await sleep(250);
+      writeFileSync(a.shot, (await win.webContents.capturePage()).toPNG());
       continue;
     }
     if ('pressBullet' in a) {

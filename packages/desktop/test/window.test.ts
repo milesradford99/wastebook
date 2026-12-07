@@ -871,13 +871,24 @@ test('(( and a few words offer blocks; Enter puts a reference in; it shows the b
     { wait: 800 },
     { caret: 0, at: 'end' }, { type: '！' },
     { caret: 1, at: 'end' }, { type: ' ((别' }, { wait: 300 }, { key: 'Escape' }, // Escape: the text stays as typed
-    { wait: 1200 },
   ]);
   assert.deepEqual(seen.refs, [[], [], ['周五前给王总回复报价！']], 'the words as they are now, typed a moment ago');
   assert.equal(seen.picker, null);
-  assert.deepEqual(seen.db, ['周五前给王总回复报价！', '别的事 ((别', '在这里引用：((周五前给王总回复报价)) 好'], 'saved with the words it had when it was made');
   assert.deepEqual(seen.cited, ['1', '', '']);
   assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
+  // Once the block it points at is saved, the reference's copy of its words is rewritten to match, and saved.
+  const typed = [
+    { caret: 2, at: 'end' }, { type: '：' }, { type: '((' }, { type: '王总回复' }, { wait: 400 }, { key: 'Enter' }, { type: ' 好' },
+    { wait: 800 },
+    { caret: 0, at: 'end' }, { type: '！' },
+    { wait: 2000 },
+  ];
+  const later = await open(fresh(), typed);
+  assert.deepEqual(later.db, ['周五前给王总回复报价！', '别的事', '在这里引用：((周五前给王总回复报价！)) 好'], 'the copy follows');
+  // The rewrite is not in undo history: ⌘Z takes back the "！" you typed, and the copy follows back.
+  const undone = await open(fresh(), [...typed, { key: 'z', meta: true }, { wait: 2000 }]);
+  assert.deepEqual(undone.db, ['周五前给王总回复报价', '别的事', '在这里引用：((周五前给王总回复报价)) 好']);
+  for (const x of [later, undone]) assert.deepEqual(x.logs.filter((l) => /^(error|warning)/.test(l)), []);
 });
 
 test('clicking a reference to a block far up the page jumps there, unfolding what it sits in; ⌘[ comes back; the number on a block lists who refers to it', { skip }, async () => {

@@ -12,7 +12,7 @@ import { folding } from './fold.ts';
 import { startWindow } from './load.ts';
 import { startPath } from './path.ts';
 import { linkOpener } from './marks.ts';
-import { forgetTargets, refs, startCited } from './refs.ts';
+import { forgetTargets, refs, startRefs } from './refs.ts';
 
 declare global {
   interface Window {
@@ -55,7 +55,7 @@ async function start(): Promise<void> {
     folding.run = win.fold; // the fold toggles and keys (fold.ts)
     refs.jump = (id) => { forgetTargets(); return win.jump(id); }; // a click on a reference, or on a block that refers to one (refs.ts)
     refs.back = win.back; // ⌘[
-    startCited(editor, SAVED); // how many blocks refer to each block on the page
+    startRefs(editor, SAVED); // how many blocks refer to each block on the page; references' copies kept up to date
     await win.ready; // more, if that is not a screenful
   } catch (e) {
     const p = document.createElement('p');

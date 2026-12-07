@@ -1,6 +1,6 @@
 // What the window is given to show: plain values only, so nothing but data
 // crosses from the main process to the page.
-import { BLOCK_ID, NotFoundError, linkOk, hasMarks, plainText, type Block, type Kind, type OutlineRow, type Props, type Store } from '@wastebook/core';
+import { BLOCK_ID, NotFoundError, linkOk, hasMarks, plainText, type Block, type Content, type Kind, type OutlineRow, type Props, type Store } from '@wastebook/core';
 import type { Around, BlockType, FoldRequest, FoldResult, Found, PageBelow, PageChunk, PageRow, RefTarget } from './rows.ts';
 import { subtreeOf } from './renderer/doc.ts'; // pure, no imports at run time: shared with the page
 
@@ -108,15 +108,42 @@ export function parseId(v: unknown): string {
 const inSight = (store: Store, b: Block | undefined): b is Block =>
   b !== undefined && b.deletedAt === null && store.ancestors(b.id).every((a) => a.deletedAt === null);
 
-/** The blocks these references point at, as they are now (step 17). */
+/** A block's own words: its text without the words of the references in it (step 17). */
+export const ownWords = (c: Content): string => c.runs.map((r) => (r.r === undefined ? r.t : '')).join('');
+
+/**
+ * What a reference to block `b` shows, and keeps as its copy (step 17): `b`'s
+ * words, where a reference inside `b` shows only its own block's own words,
+ * going no deeper (that block gone: the copy `b` keeps).
+ *
+ * Never `plainText(b.content)`: that holds the copies `b` keeps of the blocks
+ * it refers to. Two blocks that refer to each other would then each copy the
+ * other's copy of itself, one level deeper on every refresh, for ever. Made
+ * only of blocks' own words, what a reference shows does not change when a
+ * copy is refreshed, so each change is copied once.
+ */
+export function shownWords(store: Store, b: Block): string {
+  return b.content.runs.map((r) => {
+    if (r.r === undefined) return r.t;
+    const inner = store.get(r.r);
+    return inSight(store, inner) ? ownWords(inner.content) : r.t;
+  }).join('');
+}
+
+/**
+ * The blocks these references point at, as they are now (step 17): what a
+ * reference to each shows (`shownWords`), and its own words (`ownWords`: what
+ * a reference inside another block shows of it).
+ */
 export function refTargets(store: Store, ids: string[]): RefTarget[] {
   return ids.map((id) => {
     const b = store.get(id);
-    return inSight(store, b) ? { id, text: plainText(b.content) } : { id, text: '', gone: true as const };
+    return inSight(store, b) ? { id, text: shownWords(store, b), own: ownWords(b.content) } : { id, text: '', own: '', gone: true as const };
   });
 }
 
-const found = (b: Block): Found => ({ id: b.id, text: plainText(b.content), createdAt: b.createdAt });
+// Its words as a reference to it would show them (a new reference copies them).
+const found = (store: Store) => (b: Block): Found => ({ id: b.id, text: shownWords(store, b), createdAt: b.createdAt });
 
 /** How many blocks the `((` box offers at most (step 17). */
 export const SEARCH_ROWS = 8;
@@ -124,12 +151,12 @@ export const SEARCH_ROWS = 8;
 /** Blocks for the `((` box (step 17): `Store.search`, newest first. A query over 200 characters is refused. */
 export function searchBlocks(store: Store, query: unknown, limit = SEARCH_ROWS): Found[] {
   if (typeof query !== 'string' || query.length > 200) throw new Error('expected a search query');
-  return store.search(query, limit).map(found);
+  return store.search(query, limit).map(found(store));
 }
 
 /** The blocks that refer to block `id` (step 17), newest first. */
 export function referrersOf(store: Store, id: string, limit = 50): Found[] {
-  return store.referrers(id, limit).map(found);
+  return store.referrers(id, limit).map(found(store));
 }
 
 /** How many blocks refer to each of these (step 17); blocks nothing refers to are left out. */

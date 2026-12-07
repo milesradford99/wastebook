@@ -62,10 +62,13 @@ export type FoldRequest = { id: string; collapsed: boolean; fit: boolean };
 export type FoldResult = { ok: true; below: PageBelow | null } | { ok: false; reason: 'gone' | 'big' };
 
 /**
- * A block a reference points at, as it is now (step 17): its words, or
- * `gone` if it is deleted, inside a deleted block, or not in this database.
+ * A block a reference points at, as it is now (step 17): `text`, what a
+ * reference to it shows and keeps as its copy (its words; a reference inside
+ * it gives only its own block's own words); `own`, its words without the
+ * references in it. `gone` if it is deleted, inside a deleted block, or not
+ * in this database: then the reference keeps the copy it has.
  */
-export type RefTarget = { id: string; text: string; gone?: true };
+export type RefTarget = { id: string; text: string; own: string; gone?: true };
 
 /** A block found by search, or one that refers to another (step 17). */
 export type Found = { id: string; text: string; createdAt: number };

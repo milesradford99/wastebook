@@ -1,13 +1,25 @@
 // References to other blocks (step 17).
 //
 // A reference is an inline node in a line (`blockRef`): the id of the block
-// it points at, and that block's words when the reference was made. It is
-// saved as a run of the content, `{ t, r }` (core/content.ts). On the page it
-// shows the block's words as they are now: from the editor if that block is
-// on the page (typing there changes the reference as you type), else as the
-// main process last read them. A block deleted since shows the words it had,
-// struck through. Clicking a reference jumps to its block (load.ts, `jump`);
-// ⌘[ jumps back.
+// it points at, and a copy of that block's words. It is saved as a run of the
+// content, `{ t, r }` (core/content.ts). Whatever reads content alone (the
+// CLI, search, the AI) reads the copy.
+//
+// On the page it shows the block's words as they are now: from the editor if
+// that block is on the page (typing there changes the reference as you type),
+// else as the main process last read them. A block deleted since shows its
+// copy, struck through. What a reference shows of a block that refers to
+// others in turn: those parts give only their own block's own words, no
+// deeper (page.ts, `shownWords`; two blocks that refer to each other would
+// otherwise each copy the other's copy, deeper on every refresh).
+//
+// The copy is kept up to date (decided at step 17's review): the page reads
+// it at once and asks the main process for the blocks' saved words in the
+// background (when the page opens, after each save and each load); a copy
+// that differs is rewritten, once, as an ordinary edit of the block holding
+// the reference (`refreshCopies`; not in undo history; autosave saves it).
+//
+// Clicking a reference jumps to its block (load.ts, `jump`); ⌘[ jumps back.
 //
 // Made by typing '((' (or '（（', as a Chinese input method types them) and a
 // few words: a box lists the blocks they find (search, newest first); ↑ ↓
@@ -17,7 +29,7 @@
 // A block that others refer to shows how many, at the right of its line, left
 // of its time. Click the number for the list of them; click one to go there.
 import { Extension, Node } from '@tiptap/core';
-import { Plugin, PluginKey, type EditorState } from '@tiptap/pm/state';
+import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView, type NodeView } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import type { Editor } from '@tiptap/core';
@@ -40,10 +52,10 @@ export const refs: { api: RefApi | null; jump: ((id: string) => boolean) | null;
 // ---------------------------------------------------------------------------
 // The node, and what it shows.
 
-/** The blocks references point at, as the main process last read them. */
+/** The blocks references point at, as the main process last read them (as saved). */
 const known = new Map<string, RefTarget>();
 const asking = new Set<string>();
-/** The words of blocks on the page that references point at, read from the editor after each change. */
+/** What references show of blocks that are on the page, read from the editor after each change. */
 let onPage = new Map<string, string>();
 const views = new Set<RefView>();
 
@@ -81,26 +93,56 @@ class RefView implements NodeView {
     const there = known.get(this.id);
     const gone = here === undefined && there?.gone === true;
     const words = here ?? (there && !there.gone ? there.text : this.made);
-    this.dom.textContent = words === '' ? '（空白的块）' : words;
+    this.dom.textContent = words === '' ? '空白的块' : words;
     this.dom.classList.toggle('gone', gone);
-    this.dom.title = gone ? '这一块已经删掉了，这里显示的是引用时它的字' : '';
+    this.dom.classList.toggle('empty', words === '');
+    this.dom.title = gone ? '这一块已经删掉了，这里显示的是它删掉前的字' : '';
   }
 
   ignoreMutation(): boolean { return true; }
   destroy(): void { views.delete(this); }
 }
 
+/** A line's own words: its text without the references in it. */
+const ownOf = (line: PMNode): string => { let w = ''; line.forEach((c) => { if (c.isText) w += c.text; }); return w; };
+
+/**
+ * What references show of the blocks on the page that they point at: each
+ * one's line, where a reference in it shows only its own block's own words
+ * (from the page if that block is here, else as last read), as `shownWords`
+ * does in the main process.
+ */
+function shownOnPage(doc: PMNode, wanted: ReadonlySet<string>): Map<string, string> {
+  const lines = new Map<string, PMNode>();
+  doc.descendants((n) => {
+    if (n.type.name === 'line') return false;
+    const id = n.attrs.blockId as string | null;
+    if (n.type.name === 'block' && id !== null) lines.set(id, n.firstChild!);
+    return true;
+  });
+  const shown = new Map<string, string>();
+  for (const id of wanted) {
+    const line = lines.get(id);
+    if (!line) continue;
+    let w = '';
+    line.forEach((c) => {
+      if (c.isText) { w += c.text; return; }
+      if (c.type.name !== BLOCK_REF) return;
+      const inner = c.attrs.refId as string;
+      const here = lines.get(inner);
+      const there = known.get(inner);
+      w += here ? ownOf(here) : there && !there.gone ? there.own : (c.attrs.text as string);
+    });
+    shown.set(id, w);
+  }
+  return shown;
+}
+
 /** Read again which blocks references point at are on the page, and ask for the others. */
 function refresh(doc: PMNode): void {
   if (views.size === 0) return;
   const wanted = new Set([...views].map((v) => v.id));
-  const found = new Map<string, string>();
-  doc.descendants((n) => {
-    if (n.type.name === 'line') return false;
-    const id = n.attrs.blockId as string | null;
-    if (n.type.name === 'block' && id !== null && wanted.has(id)) found.set(id, n.firstChild!.textContent);
-    return true;
-  });
+  const found = shownOnPage(doc, wanted);
   onPage = found;
   for (const v of views) v.show();
   const missing = [...wanted].filter((id) => !found.has(id) && !known.has(id) && !asking.has(id));
@@ -166,7 +208,37 @@ export const BlockRef = Node.create({
 // refer to one. Drawn as text, never HTML.
 
 const p2 = (n: number) => String(n).padStart(2, '0');
-const dateOf = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+const DAY_MS = 86_400_000;
+/** When a block was written, the way you would say it: 今天 09:40, 昨天 18:02, 12月5日, 2025年3月1日. */
+export function whenOf(ms: number, now = Date.now()): string {
+  const d = new Date(ms);
+  const today = new Date(now);
+  today.setHours(0, 0, 0, 0);
+  const time = `${p2(d.getHours())}:${p2(d.getMinutes())}`;
+  if (ms >= today.getTime()) return `今天 ${time}`;
+  if (ms >= today.getTime() - DAY_MS) return `昨天 ${time}`;
+  if (d.getFullYear() === today.getFullYear()) return `${d.getMonth() + 1}月${d.getDate()}日`;
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
+/** `words` as text nodes, each stretch that matches `query` (case ignored) in a <mark>. Never HTML. */
+function highlighted(el: HTMLElement, words: string, query: string): void {
+  const q = query.trim().toLowerCase();
+  if (q === '') { el.textContent = words; return; }
+  const low = words.toLowerCase();
+  let at = 0;
+  for (let i = low.indexOf(q); i !== -1; i = low.indexOf(q, at)) {
+    if (i > at) el.append(words.slice(at, i));
+    const m = document.createElement('mark');
+    m.textContent = words.slice(i, i + q.length);
+    el.append(m);
+    at = i + q.length;
+  }
+  if (at < words.length) el.append(words.slice(at));
+}
+
+/** What a box shows besides its list: a title on top, words to highlight, key hints at the bottom. */
+type Frame = { head: string; query?: string; keys?: boolean };
 
 class Picker {
   el: HTMLElement;
@@ -184,16 +256,25 @@ class Picker {
       const li = (e.target as HTMLElement).closest<HTMLElement>('[data-i]');
       if (li) this.onPick(this.items[Number(li.dataset.i)]!);
     });
+    // The mouse chooses too, so one item is ever marked.
+    this.el.addEventListener('mousemove', (e) => {
+      const li = (e.target as HTMLElement).closest<HTMLElement>('[data-i]');
+      if (li && Number(li.dataset.i) !== this.chosen) { this.chosen = Number(li.dataset.i); this.mark(false); }
+    });
     document.body.append(this.el);
   }
 
   get open(): boolean { return !this.el.hidden; }
 
   /** Show `items` (or `hint` if there are none) under the point x, y (viewport pixels). */
-  show(x: number, y: number, items: Found[], hint: string): void {
+  show(x: number, y: number, items: Found[], hint: string, frame: Frame): void {
     this.items = items;
     this.chosen = 0;
     this.el.replaceChildren();
+    const head = document.createElement('div');
+    head.className = 'head';
+    head.textContent = frame.head;
+    this.el.append(head);
     if (items.length === 0) {
       const p = document.createElement('div');
       p.className = 'hint';
@@ -205,15 +286,28 @@ class Picker {
       li.className = 'item';
       li.dataset.i = String(i);
       li.dataset.id = f.id;
-      const words = document.createElement('span');
+      const words = document.createElement('div');
       words.className = 'words';
-      words.textContent = f.text.replaceAll('\n', ' ') || '（空白的块）';
-      const when = document.createElement('span');
+      const flat = f.text.replaceAll('\n', ' ');
+      if (flat === '') { words.textContent = '空白的块'; words.classList.add('empty'); } else highlighted(words, flat, frame.query ?? '');
+      const when = document.createElement('div');
       when.className = 'when';
-      when.textContent = dateOf(f.createdAt);
+      when.textContent = whenOf(f.createdAt);
       li.append(words, when);
       this.el.append(li);
     });
+    if (frame.keys && items.length > 0) {
+      const foot = document.createElement('div');
+      foot.className = 'foot';
+      for (const [k, what] of [['↑↓', '选择'], ['↵', '引用'], ['esc', '关闭']] as const) {
+        const span = document.createElement('span');
+        const kbd = document.createElement('kbd');
+        kbd.textContent = k;
+        span.append(kbd, what);
+        foot.append(span);
+      }
+      this.el.append(foot);
+    }
     this.mark();
     this.el.hidden = false;
     this.el.style.left = `${Math.max(8, Math.min(x, window.innerWidth - this.el.offsetWidth - 8))}px`;
@@ -227,9 +321,9 @@ class Picker {
     this.mark();
   }
 
-  mark(): void {
+  mark(scroll = true): void {
     this.el.querySelectorAll<HTMLElement>('.item').forEach((li, i) => li.classList.toggle('chosen', i === this.chosen));
-    this.el.querySelector('.chosen')?.scrollIntoView({ block: 'nearest' });
+    if (scroll) this.el.querySelector('.chosen')?.scrollIntoView({ block: 'nearest' });
   }
 
   close(): void { this.el.hidden = true; this.items = []; }
@@ -265,7 +359,6 @@ export const RefSearch = Extension.create({
       const q = queryAt(view.state);
       close();
       if (!q) return;
-      known.set(f.id, { id: f.id, text: f.text });
       const node = view.state.schema.nodes[BLOCK_REF]!.create({ refId: f.id, text: f.text });
       view.dispatch(view.state.tr.replaceWith(q.from, q.to, node).scrollIntoView());
       view.focus();
@@ -277,7 +370,7 @@ export const RefSearch = Extension.create({
       picker ??= Object.assign(new Picker('search'), { onPick: pick });
       const at = view.coordsAtPos(q.from);
       const words = q.query.trim();
-      if (words === '') { asked = ''; picker.show(at.left, at.bottom, [], '输入几个字，找要引用的块'); return; }
+      if (words === '') { asked = ''; picker.show(at.left, at.bottom, [], '输入几个字，找要引用的块', { head: '引用一块' }); return; }
       if (words === asked && picker.open) return;
       asked = words;
       clearTimeout(timer);
@@ -286,7 +379,7 @@ export const RefSearch = Extension.create({
         void refs.api!.search(words).then((found) => {
           if (asked !== words || !queryAt(view.state)) return; // typed on meanwhile, or the (( is gone
           const pos = view.coordsAtPos(queryAt(view.state)!.from);
-          picker!.show(pos.left, pos.bottom, found.filter((f) => f.id !== self), '没有找到');
+          picker!.show(pos.left, pos.bottom, found.filter((f) => f.id !== self), '没有找到含这几个字的块', { head: '引用一块', query: words, keys: true });
         });
       }, SEARCH_DELAY_MS);
     };
@@ -336,7 +429,7 @@ function citedWidget(id: string, n: number): HTMLElement {
     const r = el.getBoundingClientRect();
     void refs.api.referrers(id).then((list) => {
       listPicker ??= Object.assign(new Picker('referrers'), { onPick: (f: Found) => { listPicker!.close(); refs.jump?.(f.id); } });
-      listPicker.show(r.left - 240, r.bottom, list, '没有块引用它了');
+      listPicker.show(r.right - 400, r.bottom, list, '没有块引用它了', { head: list.length ? `${list.length} 处引用了这一块` : '引用了这一块的' });
     });
   });
   return el;
@@ -373,12 +466,48 @@ export const Cited = Extension.create({
   ],
 });
 
+// ---------------------------------------------------------------------------
+// Keeping the copies up to date.
+
+/** The blocks the references on the page point at, each once. */
+export function refIds(doc: PMNode): string[] {
+  const ids = new Set<string>();
+  doc.descendants((n) => {
+    if (n.type.name === BLOCK_REF) ids.add(n.attrs.refId as string);
+    return true;
+  });
+  return [...ids];
+}
+
 /**
- * Keep the numbers up to date (main.ts): read them for every block on the page
- * when the page opens, after each save (a save may add or take out a
- * reference) and after each load (new blocks on the page).
+ * The edit that brings the copies of references up to date: every reference
+ * whose block is in `targets` (as saved), not gone, and shows words other
+ * than its copy gets those words as its copy. Null if every copy is up to
+ * date. Not in undo history (you did not type it); autosave saves it as an
+ * ordinary edit of the block holding the reference. A block gone keeps its
+ * copy: it is all that is left of it.
  */
-export function startCited(editor: Editor, saved: string): void {
+export function refreshCopies(state: EditorState, targets: ReadonlyMap<string, RefTarget>): Transaction | null {
+  const tr = state.tr;
+  state.doc.descendants((n, pos) => {
+    if (n.type.name !== BLOCK_REF) return true;
+    const t = targets.get(n.attrs.refId as string);
+    if (t && !t.gone && t.text !== n.attrs.text) tr.setNodeAttribute(pos, 'text', t.text);
+    return false;
+  });
+  return tr.docChanged ? tr.setMeta('addToHistory', false) : null;
+}
+
+/**
+ * When the page opens, after each save (a save may add or take out a
+ * reference, or change a block others refer to) and after each load (new
+ * blocks on the page), read in the background (main.ts):
+ * - how many blocks refer to each block on the page (the numbers);
+ * - the saved words of every block a reference on the page points at; then
+ *   rewrite the copies that differ (`refreshCopies`). Not while an input
+ *   method is composing: then once it is done.
+ */
+export function startRefs(editor: Editor, saved: string): void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const read = () => {
     const api = refs.api;
@@ -392,6 +521,19 @@ export function startCited(editor: Editor, saved: string): void {
     void api.counts(ids.slice(0, 1000)).then((list) => {
       editor.view.dispatch(editor.state.tr.setMeta(citedKey, new Map(list)).setMeta('addToHistory', false));
     });
+    const wanted = refIds(editor.state.doc).slice(0, 1000);
+    if (wanted.length === 0) return;
+    void api.targets(wanted).then((got) => {
+      for (const t of got) known.set(t.id, t);
+      for (const v of views) v.show();
+      rewrite();
+    });
+  };
+  const rewrite = () => {
+    if (editor.isDestroyed) return;
+    if (editor.view.composing) { editor.view.dom.addEventListener('compositionend', () => setTimeout(rewrite), { once: true }); return; }
+    const tr = refreshCopies(editor.state, known);
+    if (tr) editor.view.dispatch(tr);
   };
   const soon = () => { clearTimeout(timer); timer = setTimeout(read, 200); };
   editor.on('transaction', ({ transaction }) => { if (transaction.getMeta(saved) || transaction.getMeta(LOADING)) soon(); });
