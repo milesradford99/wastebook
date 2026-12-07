@@ -116,3 +116,17 @@ test('fold hides what a block holds from tail, keeps its rev, and unfold shows i
   wb('unfold', p.ref);
   assert.deepEqual(wb('tail').trim().split('\n').map((l) => parse(l).text), ['parent', '    child', 'after']);
 });
+
+test('a block with line breaks prints its later lines under its text, nested or not', () => {
+  const wb = cli();
+  wb('add', '买菜\n鸡蛋\n葱');
+  const p = parse(wb('tail').trim().split('\n')[0]!);
+  wb('add', '--under', p.ref, '第一行\n第二行');
+  const lines = wb('tail').trimEnd().split('\n');
+  assert.equal(lines.length, 5);
+  const col = lines[0]!.indexOf('买菜');
+  assert.deepEqual(lines.slice(1, 3), [' '.repeat(col) + '鸡蛋', ' '.repeat(col) + '葱']);
+  const sub = lines[3]!.indexOf('第一行');
+  assert.ok(sub > col, 'the child is indented');
+  assert.equal(lines[4], ' '.repeat(sub) + '第二行');
+});

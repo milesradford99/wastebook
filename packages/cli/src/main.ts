@@ -47,7 +47,10 @@ function stamp(ms: number): string {
 const INDENT = '    ';
 
 function line(b: Block, depth = 0): string {
-  return `${stamp(b.createdAt)}  ${ref(b.id)}  r${b.rev}  ${INDENT.repeat(depth)}${b.collapsed ? '▸ ' : ''}${plainText(b.content)}`;
+  const head = `${stamp(b.createdAt)}  ${ref(b.id)}  r${b.rev}  ${INDENT.repeat(depth)}${b.collapsed ? '▸ ' : ''}`;
+  // A block's own line breaks (Shift+Enter, step 16a): its later lines start
+  // under its text, so the columns on the left stay readable.
+  return head + plainText(b.content).replaceAll('\n', '\n' + ' '.repeat(head.length));
 }
 
 

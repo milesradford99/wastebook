@@ -591,3 +591,44 @@ test('a long drag, many screens up: rows load above as the window scrolls, the d
   assert.deepEqual(seen.db.slice(0, 2), ['第 249 句', '第 0 句']);
   assert.equal(seen.db.length, 250, 'nothing lost, nothing added');
 });
+
+test('Shift+Enter breaks the line inside the block; ⌘⇧V pastes several lines into one block', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('早上开会'), { now: at(6, 8, 0) });
+  store.add(text('晚上'), { now: at(6, 20, 0) });
+  store.add(text('写在别处的两行\n第二行'), { now: at(6, 21, 0) });
+  store.close();
+
+  const seen = await open(db, [
+    { caret: 0, at: 2 },
+    { key: 'Enter', shift: true }, // 早上|开会 → 早上\n|开会
+    { type: '：' },
+    { caret: 1, at: 'end' },
+    { clipboard: '读了两章\r\n记下三处\n\n明天接着' }, // Windows line ends too, and a blank line
+    { key: 'v', meta: true, shift: true },
+    { caret: 2, at: 8 }, // just after the '\n' of a block loaded with one
+    { key: 'Backspace' },
+    { key: 'Enter', shift: true },
+    { key: 'Enter', shift: true }, // two in a row: an empty line in the middle
+    { wait: 700 },
+  ]);
+  const want = ['早上\n：开会', '晚上读了两章\n记下三处\n\n明天接着', '写在别处的两行\n\n第二行'];
+  assert.deepEqual(view(seen.rows), want, 'still three blocks: a break stays inside its block');
+  assert.deepEqual(seen.db, want, 'saved as one block each, the breaks in the text');
+  assert.deepEqual(seen.rows.map((r) => r.unsaved), [false, false, false]);
+  assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
+});
+
+test('⌘V of several lines still makes the second line a child block (step 16b changes this)', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('晚上'), { now: at(6, 20, 0) });
+  store.close();
+  const seen = await open(db, [
+    { caret: 0, at: 'end' },
+    { clipboard: '读了两章\n记下三处' },
+    { key: 'v', meta: true },
+    { wait: 700 },
+  ]);
+  assert.deepEqual(view(seen.rows), ['晚上读了两章', '  记下三处'], 'not pasted as one block: only ⌘⇧V does that');
+  assert.deepEqual(seen.db, ['晚上读了两章', '  记下三处']);
+});

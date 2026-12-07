@@ -3,6 +3,7 @@
 import { Editor, Extension, Node } from '@tiptap/core';
 import { history, redo, undo } from '@tiptap/pm/history';
 import { Plugin, TextSelection } from '@tiptap/pm/state';
+import { Fragment, Slice } from '@tiptap/pm/model';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import type { DocJSON } from './doc.ts';
@@ -23,6 +24,9 @@ const Text = Node.create({ name: 'text', group: 'inline' });
 const Line = Node.create({
   name: 'line',
   content: 'text*',
+  // Keep spaces and '\n' as written (Shift+Enter). Without this, whenever the
+  // editor reads typed text back from the page it turns a '\n' into a space.
+  whitespace: 'pre',
   parseHTML: () => [{ tag: 'div.line' }],
   renderHTML: () => ['div', { class: 'line' }, 0],
 });
@@ -88,6 +92,17 @@ const Block = Node.create({
         }
         return this.editor.commands.splitListItem('block');
       },
+      // A line break inside the block: the block's text holds a '\n' (shown
+      // by the editor's white-space: pre-wrap), not a node of its own, so the
+      // saved content, search and the AI all see an ordinary newline. Always
+      // handled: the browser's own Shift+Enter would insert a <br>.
+      'Shift-Enter': () => {
+        const { state, view } = this.editor;
+        const { $from, $to } = state.selection;
+        if ($from.parent.type.name !== 'line' || $to.parent !== $from.parent) return true;
+        view.dispatch(state.tr.insertText('\n').scrollIntoView());
+        return true;
+      },
       // Indent, outdent, move past a sibling (outline.ts). Always handled:
       // Tab is never passed on to the browser. Under a folded block, or on
       // one with blocks after it, Tab and Shift+Tab unfold it first (fold.ts).
@@ -126,6 +141,25 @@ const Stub = Node.create({
   parseHTML: () => [],
   renderHTML: ({ HTMLAttributes }) => ['div', { ...HTMLAttributes, class: 'block stub' }, 0],
   addProseMirrorPlugins: () => [keepEdges],
+});
+
+// Pasting plain text. ⌘⇧V (the app menu's "Paste and Match Style", app.ts;
+// ProseMirror knows it from the Shift held on the key) puts all of it, line
+// breaks included, into the line where the caret is: one block. Any other
+// paste is left to the editor (step 16b splits lines into blocks).
+const PastePlain = Extension.create({
+  name: 'pastePlain', // not 'paste': Tiptap has a built-in extension by that name
+  addProseMirrorPlugins: () => [
+    new Plugin({
+      props: {
+        clipboardTextParser(text, $context, plain) {
+          if (!plain || $context.parent.type.name !== 'line') return null as unknown as Slice; // null: the editor's own parsing
+          const t = text.replace(/\r\n?/g, '\n');
+          return new Slice(t ? Fragment.from($context.doc.type.schema.text(t)) : Fragment.empty, 0, 0);
+        },
+      },
+    }),
+  ],
 });
 
 const History = Extension.create({
@@ -167,7 +201,7 @@ const DayHeaders = Extension.create({
 });
 
 /** The editor's schema and behaviour, without a window: tests build the schema from this with `getSchema`. */
-export const extensions = [Doc, Text, Line, Block, Stub, History, DayHeaders, FoldToggles, Dragging];
+export const extensions = [Doc, Text, Line, Block, Stub, PastePlain, History, DayHeaders, FoldToggles, Dragging];
 
 export function createEditor(element: HTMLElement, content: DocJSON, more: Extension[] = []): Editor {
   return new Editor({

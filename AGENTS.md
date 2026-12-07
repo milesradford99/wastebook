@@ -89,6 +89,14 @@
 - `dropAt` refuses a drop into the block itself or under it, and one that leaves it in place. `keepEdges` and `keepFolded` still refuse what they refuse.
 - The block being dragged is found through a node decoration, which maps through loading. While `dragging.on`, the window loads but never trims (load.ts): the block may be screens away.
 
+## Line breaks and paste (step 16a)
+
+- A line break inside a block is a `'\n'` in its text: in the saved content, `plain_text` and the editor alike. Never add a hard-break node or a break run: search, the CLI and the AI read the text as it is.
+- The `line` node is `whitespace: 'pre'`. Without it the editor turns a typed-back `'\n'` into a space. Shift+Enter is always handled by the editor (the browser's own inserts a `<br>`).
+- ⌘⇧V is the app menu's `pasteAndMatchStyle` (app.ts). ProseMirror marks a paste made with Shift held as `plain`, and `clipboardTextParser` (editor.ts) then puts the whole text into the current line. Any other paste is the editor's own until step 16b.
+- In Electron, clipboard shortcuts are carried out by the app menu. Scripted keys (`sendInputEvent`) never reach it, and on macOS `MenuItem.click()` does nothing for these roles: the smoke script finds the menu item for the shortcut and runs its role (`wc.paste()`, `wc.pasteAndMatchStyle()`). Do not replace that with calling `wc.paste()` directly: then a wrong accelerator in the menu would pass.
+- Tiptap has built-in extensions (`paste`, `keymap`, `commands`, ...). Name ours so they do not clash: a duplicate name is only a console warning, and which one wins is not defined. The window tests fail on page warnings in the 16a test; keep that check.
+
 ## Editor (Tiptap, ADR 0002)
 
 - One document. A `block` node holds its `line` first, then the blocks under it (`line block*`), mirroring `parent_id`. The document (and a stub) is `block+ | (stub block*)`: `block+` stays first, because ProseMirror fills gaps with the first type listed.

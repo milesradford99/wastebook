@@ -1,6 +1,6 @@
 // The desktop shell: the main process owns the database; the window only asks
 // for data, and sends its changes, through what preload.cjs exposes (ADR 0003).
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu } from 'electron';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,10 +16,31 @@ export type OpenOptions = {
   devUrl?: string | null;
 };
 
+// Electron's default menu, except that "Paste and Match Style" is ⌘⇧V (as
+// in Notion and Logseq) instead of ⌥⇧⌘V: it pastes several lines as one
+// block (renderer/editor.ts). Clipboard shortcuts in Electron are carried
+// out by these menu items, after the page has seen the key.
+const menu = (): Menu => Menu.buildFromTemplate([
+  ...(process.platform === 'darwin' ? [{ role: 'appMenu' as const }] : []),
+  { role: 'fileMenu' },
+  {
+    label: 'Edit',
+    submenu: [
+      { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
+      { role: 'cut' }, { role: 'copy' }, { role: 'paste' },
+      { role: 'pasteAndMatchStyle', accelerator: 'CommandOrControl+Shift+V' },
+      { role: 'delete' }, { role: 'selectAll' },
+    ],
+  },
+  { role: 'viewMenu' },
+  { role: 'windowMenu' },
+]);
+
 /** Open the database and one window onto it. Call after `app.whenReady()`. */
 export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promise<BrowserWindow> {
   mkdirSync(dirname(dbPath), { recursive: true });
   const store = new Store(dbPath);
+  Menu.setApplicationMenu(menu());
   app.on('will-quit', () => store.close());
   ipcMain.handle('page:before', (_e, id: unknown) => pageBefore(store, parseAnchor(id), CHUNK_ROWS));
   ipcMain.handle('page:after', (_e, id: unknown) => pageAfter(store, parseAnchor(id), CHUNK_ROWS));
