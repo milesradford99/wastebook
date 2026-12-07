@@ -342,6 +342,9 @@ app.whenReady().then(async () => {
       await js(`(() => {
         const line = document.querySelectorAll('.block:not(.stub)')[${a.rowTop.row}].querySelector(':scope > .line');
         window.scrollBy(0, line.getBoundingClientRect().top - ${a.rowTop.y});
+        // Chromium sends scroll events on animation frames, which a hidden
+        // window may not run (Linux): send the one a person's scroll would.
+        window.dispatchEvent(new Event('scroll'));
       })()`);
       await settled();
       await sleep(60);
