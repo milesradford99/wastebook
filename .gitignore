@@ -13,3 +13,4 @@ node_modules/
 *.p12
 secrets/
 packages/desktop/build/
+packages/desktop/dist/

@@ -16,6 +16,8 @@ export type OpenOptions = {
   devUrl?: string | null;
   /** How a link the page asks to open is opened: the system's browser (or mail app) by default; the window tests record it instead. */
   openExternal?: (url: string) => void | Promise<void>;
+  /** Where to copy the database before upgrading it (step 18b; `StoreOptions.backups`). */
+  backups?: string;
 };
 
 
@@ -42,7 +44,7 @@ const menu = (): Menu => Menu.buildFromTemplate([
 /** Open the database and one window onto it. Call after `app.whenReady()`. */
 export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promise<BrowserWindow> {
   mkdirSync(dirname(dbPath), { recursive: true });
-  const store = new Store(dbPath);
+  const store = new Store(dbPath, opts.backups === undefined ? {} : { backups: opts.backups });
   Menu.setApplicationMenu(menu());
   app.on('will-quit', () => store.close());
   ipcMain.handle('page:before', (_e, id: unknown) => pageBefore(store, parseAnchor(id), CHUNK_ROWS));

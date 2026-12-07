@@ -150,6 +150,14 @@
 - A found block (`Found`) carries `path`: the blocks it sits in, outermost first, each by its own words cut to `PATH_CHARS`. `foundItem` (refs.ts) draws an item for both boxes, as text.
 - When the caret's row leaves the page, `steady` (load.ts) remembers where it was (`lost`: block id and offset), only if the editor had the focus: once it let go, its selection was mapped to wherever the row went, which means nothing. A key that types (a character, or `Process` for an input method) while nothing has the focus jumps back there with `jump(id, offset)` and lands there; Enter, Backspace and Delete jump back and do nothing else. The editor taking the focus forgets it. The smoke script's `press` sends real key events for this (`type` only inserts text).
 
+## The packaged app and the data you keep (step 18b)
+
+- `npm run package` (packages/desktop/package.ts) makes `packages/desktop/dist/Wastebook.app` from what the repo has: Vite builds the page and bundles the main process into one ES module (`src/main.js`, `@wastebook/core` inside, `electron` and `node:*` outside), Electron's own app is copied and renamed, and the bundle is signed ad hoc. No packager dependency. The packaged app runs no TypeScript; anything the main process imports must bundle (no `.ts` read from disk at run time, no native module).
+- Where data lives is fixed: packaged, `~/Library/Application Support/Wastebook/wastebook.db` (`app.getPath('appData')` + `Wastebook`); from the repo, `.local/dev.db`; `WASTEBOOK_DB` overrides both. Chromium's own files go to `~/Library/Caches/Wastebook` (`userData`), never next to the data. Do not move the data file in a later version: every version must open the one the last one wrote.
+- `new Store(path, { backups })`: before running migrations on a database that already has a schema, a `VACUUM INTO` copy goes to `backups/wastebook-v<version>-<time>.db` next to the database; the app never deletes them. A migration that throws is rolled back (`MigrationError`) and nothing after it runs. A database whose `user_version` is above `SCHEMA_VERSION` is refused, untouched (`NewerDatabaseError`); the packaged app shows the message in a dialog. `test/upgrade.test.ts` holds all three.
+- The packaged app holds a single-instance lock; a second launch quits and brings the first window forward. Only when packaged: the window tests and `npm run dev` start many Electrons.
+- The app's version is `packages/desktop/package.json`'s `version` (0.18.0 = after step 18).
+
 ## Editor (Tiptap, ADR 0002)
 
 - One document. A `block` node holds its `line` first, then the blocks under it (`line block*`), mirroring `parent_id`. The document (and a stub) is `block+ | (stub block*)`: `block+` stays first, because ProseMirror fills gaps with the first type listed.

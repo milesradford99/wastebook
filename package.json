@@ -14,7 +14,8 @@
     "wb": "node packages/cli/src/main.ts",
     "desktop": "npm run -s build:renderer && electron packages/desktop",
     "dev": "node packages/desktop/dev.ts",
-    "build:renderer": "vite build --config packages/desktop/vite.config.ts"
+    "build:renderer": "vite build --config packages/desktop/vite.config.ts",
+    "package": "node packages/desktop/package.ts"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",

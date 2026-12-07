@@ -1,4 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { uuidv7 } from './ids.ts';
 import { appendKey, between } from './order-key.ts';
 import { normalize, plainText, type Content } from './content.ts';
@@ -407,15 +409,60 @@ export const REF_COUNTS_SQL = `SELECT r.dst_id AS dst, b.parent_id AS parent_id,
   FROM block_refs r CROSS JOIN blocks b ON b.rid = r.src_rid
   WHERE r.dst_id IN (SELECT value FROM json_each(?)) AND b.space_id = ? AND b.deleted_at IS NULL`;
 
+/**
+ * The database was written by a newer Wastebook than this one: it has run
+ * migrations this version does not know. Opening it would read and write a
+ * schema this code was not written for, so it is refused, untouched.
+ */
+export class NewerDatabaseError extends Error {
+  readonly found: number;
+  readonly known: number;
+  constructor(found: number, known: number) {
+    super(`这份数据是更新版本的 Wastebook 写的（数据版本 ${found}），这个版本只认到 ${known}。请用新版本打开，数据没有动。`);
+    this.name = 'NewerDatabaseError';
+    this.found = found;
+    this.known = known;
+  }
+}
+
+/** A migration failed. It was rolled back: the database is as it was before it, at version `from`. */
+export class MigrationError extends Error {
+  readonly from: number;
+  readonly failed: number;
+  constructor(from: number, failed: number, cause: unknown) {
+    super(`升级数据到版本 ${failed} 时出错，已经撤回，数据还是版本 ${from}：${(cause as Error)?.message ?? String(cause)}`, { cause });
+    this.name = 'MigrationError';
+    this.from = from;
+    this.failed = failed;
+  }
+}
+
+export type StoreOptions = {
+  /**
+   * A folder to copy the database into before upgrading it (packaged app,
+   * step 18b): `wastebook-v<version>-<time>.db`, one per upgrade, never
+   * removed by the app. Only when there is something to upgrade and the
+   * database already has a schema; none for a new database or ':memory:'.
+   */
+  backups?: string;
+};
+
 export class Store {
   readonly db: DatabaseSync;
   readonly spaceId: string;
+  /** Where the copy taken before this open's upgrade went, if one was taken. */
+  readonly backup: string | null = null;
 
-  constructor(path: string) {
+  constructor(path: string, opts: StoreOptions = {}) {
     this.db = new DatabaseSync(path);
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
-    this.migrate();
-    this.spaceId = this.openSpace();
+    try {
+      this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+      this.backup = this.migrate(path, opts.backups);
+      this.spaceId = this.openSpace();
+    } catch (e) {
+      this.db.close();
+      throw e;
+    }
   }
 
   close(): void {
@@ -945,16 +992,37 @@ export class Store {
     return rows.map((r) => ({ id: r.id as string, deleted: r.deleted_at !== null }));
   }
 
-  private migrate(): void {
+  /**
+   * Bring the database up to `SCHEMA_VERSION`, one migration per transaction.
+   * Refuses a database newer than this code (`NewerDatabaseError`). Before
+   * upgrading a database that already has a schema, copies it to `backups`
+   * (if given). A migration that fails is rolled back and nothing after it
+   * runs (`MigrationError`). Returns where the copy went, or null.
+   */
+  private migrate(path: string, backups: string | undefined): string | null {
     const { user_version: done } = this.db.prepare('PRAGMA user_version').get() as { user_version: number };
+    if (done > MIGRATIONS.length) throw new NewerDatabaseError(done, MIGRATIONS.length);
+    let copy: string | null = null;
+    if (done > 0 && done < MIGRATIONS.length && backups !== undefined && path !== ':memory:' && path !== '') {
+      mkdirSync(backups, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      copy = join(backups, `wastebook-v${done}-${stamp}.db`);
+      this.db.exec(`VACUUM INTO '${copy.replaceAll("'", "''")}'`); // a consistent copy, WAL included
+    }
     for (let i = done; i < MIGRATIONS.length; i++) {
       const step = MIGRATIONS[i]!;
       this.db.exec('BEGIN');
-      if (typeof step === 'string') this.db.exec(step);
-      else step(this.db);
-      this.db.exec(`PRAGMA user_version = ${i + 1}`);
-      this.db.exec('COMMIT');
+      try {
+        if (typeof step === 'string') this.db.exec(step);
+        else step(this.db);
+        this.db.exec(`PRAGMA user_version = ${i + 1}`);
+        this.db.exec('COMMIT');
+      } catch (e) {
+        this.db.exec('ROLLBACK');
+        throw new MigrationError(i, i + 1, e);
+      }
     }
+    return copy;
   }
 
   // One database file holds one space for now. Sharing will add more later;
