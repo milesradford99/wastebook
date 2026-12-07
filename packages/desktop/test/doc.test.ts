@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rowsToDoc, docToRows } from '../src/renderer/doc.ts';
+import { getSchema } from '@tiptap/core';
+import { rowsToDoc, docToRows, pathAt } from '../src/renderer/doc.ts';
+import { extensions } from '../src/renderer/editor.ts';
 import type { PageRow } from '../src/rows.ts';
 
 const row = (id: string, depth: number, text: string): PageRow => ({ id, depth, text, createdAt: 1_800_000_000_000, rev: 1 });
@@ -41,4 +43,29 @@ test('rows that start inside blocks whose lines are further up: those blocks are
     { blockId: 'p2', depth: 1, text: 'p2' },
     { blockId: 'q', depth: 0, text: 'q' },
   ]);
+});
+
+test('a stub remembers its own line, though it does not show it in place: the path at the top of the window does', () => {
+  const doc = rowsToDoc([row('p1x', 2, 'p1.x'), row('q', 0, 'q')], [row('p', 0, '外层'), row('p1', 1, '中间')]);
+  assert.equal(doc.content![0]!.attrs!.text, '外层');
+  assert.equal(doc.content![0]!.content![0]!.attrs!.text, '中间');
+});
+
+test('the path to a row: every block it sits in, from the top level down to its parent, stubs included', () => {
+  const schema = getSchema(extensions);
+  const doc = schema.nodeFromJSON(rowsToDoc(
+    [row('p1x', 2, 'p1.x'), row('p1xa', 3, 'p1.x.a'), row('p2', 1, 'p2'), row('q', 0, 'q')],
+    [row('p', 0, '外层'), row('p1', 1, '中间')],
+  ));
+  const inLine = (id: string): number => { // a position inside that block's line
+    let at = -1;
+    doc.descendants((n, pos) => { if (n.attrs.blockId === id && n.type.name === 'block') at = pos + 2; return at < 0; });
+    return at;
+  };
+  const path = (pos: number) => pathAt(doc, pos).map((c) => `${c.depth} ${c.text}${c.stub ? ' (stub)' : ''}`);
+  assert.deepEqual(path(inLine('p1xa')), ['0 外层 (stub)', '1 中间 (stub)', '2 p1.x']);
+  assert.deepEqual(path(inLine('p1x')), ['0 外层 (stub)', '1 中间 (stub)']);
+  assert.deepEqual(path(inLine('p2')), ['0 外层 (stub)']);
+  assert.deepEqual(path(inLine('q')), [], 'a top-level row sits in nothing');
+  assert.deepEqual(path(0), [], 'between top-level rows');
 });

@@ -1,10 +1,12 @@
 // The page: loads the bottom of the stream into the editor, puts the caret at
-// the end, ready to type, saves as you go, and loads more as you scroll up.
+// the end, ready to type, saves as you go, loads more as you scroll up, and
+// shows the blocks the top row sits in at the top of the window.
 import type { PageChunk, SaveBatch, SaveResult } from '../rows.ts';
 import { startAutosave, Unsaved } from './autosave.ts';
 import { rowsToDoc } from './doc.ts';
 import { createEditor } from './editor.ts';
 import { startLoading } from './load.ts';
+import { startPath } from './path.ts';
 
 declare global {
   interface Window {
@@ -20,6 +22,7 @@ async function start(): Promise<void> {
     const chunk = await window.wastebook.before(null);
     const editor = createEditor(page, rowsToDoc(chunk.rows, chunk.context), [Unsaved]);
     const autosave = startAutosave(editor, chunk, window.wastebook, notice);
+    startPath(editor, document.querySelector<HTMLElement>('.path')!, notice);
     editor.commands.focus('end');
     // Tiptap focuses on the next animation frame. Wait for that frame (this
     // callback runs after Tiptap's) so "ready" means the caret is really there.

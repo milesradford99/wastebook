@@ -11,8 +11,12 @@ const line = (text: string): DocJSON => ({ type: 'line', content: text ? [{ type
 const block = (blockId: string | null, createdAt: number | null, text: string): DocJSON =>
   ({ type: 'block', attrs: { blockId, createdAt }, content: [line(text)] });
 
-// A block whose line is further up, not loaded: it holds only the blocks under it.
-const stub = (blockId: string, createdAt: number): DocJSON => ({ type: 'stub', attrs: { blockId, createdAt }, content: [] });
+// A block whose line is further up, not loaded: it holds only the blocks under
+// it. Its text is kept for the path at the top of the window (path.ts), never
+// shown in place: there it would look as if it sat right above its first
+// loaded child, with the rows between hidden.
+const stub = (blockId: string, createdAt: number, text: string): DocJSON =>
+  ({ type: 'stub', attrs: { blockId, createdAt, text }, content: [] });
 
 /**
  * Rows in page order, each with a depth, become nested blocks: a block holds
@@ -23,7 +27,7 @@ export function rowsToDoc(rows: PageRow[], context: PageRow[] = []): DocJSON {
   const doc: DocJSON = { type: 'doc', content: [] };
   const open: DocJSON[] = []; // open[d] = the last block seen at depth d
   for (const c of context) {
-    const s = stub(c.id, c.createdAt);
+    const s = stub(c.id, c.createdAt, c.text);
     (c.depth === 0 ? doc : open[c.depth - 1]!).content!.push(s);
     open[c.depth] = s;
   }
@@ -82,4 +86,32 @@ export function stubChain(doc: PMNode): string[] {
   const out: string[] = [];
   for (let n: PMNode | null = doc.firstChild; n?.type.name === 'stub'; n = n.firstChild) out.push(n.attrs.blockId as string);
   return out;
+}
+
+/** A block on the path to a row: one it sits in. A stub gives the line it was loaded with. */
+export type Crumb = { blockId: string | null; depth: number; text: string; createdAt: number | null; stub: boolean };
+
+/**
+ * The blocks the row at `pos` sits in, outermost (top level) first, down to
+ * its parent. A position between rows (not in a line) gives every block
+ * around it: their lines are all above it.
+ */
+export function pathAt(doc: PMNode, pos: number): Crumb[] {
+  const $p = doc.resolve(pos);
+  const around: PMNode[] = [];
+  for (let d = 1; d <= $p.depth; d++) {
+    const n = $p.node(d);
+    if (n.type.name === 'block' || n.type.name === 'stub') around.push(n);
+  }
+  if ($p.parent.type.name === 'line') around.pop(); // the row itself
+  return around.map((n, depth) => {
+    const stub = n.type.name === 'stub';
+    return {
+      blockId: (n.attrs.blockId as string | null) ?? null,
+      depth,
+      text: stub ? (n.attrs.text as string) : (n.firstChild?.textContent ?? ''),
+      createdAt: (n.attrs.createdAt as number | null) ?? null,
+      stub,
+    };
+  });
 }

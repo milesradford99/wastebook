@@ -13,9 +13,11 @@ import { Store, text } from '@wastebook/core';
 const skip = process.platform === 'linux' && !process.env.DISPLAY ? 'no display' : false;
 
 type Row = { depth: number; id: string | null; time: string; text: string; unsaved: boolean };
-type Seen = { days: string[]; rows: Row[]; stubs: string[]; images: number; scrollY: number; atBottom: boolean; notice: string;
+type Crumb = { depth: number; time: string; text: string };
+type Seen = { days: string[]; rows: Row[]; stubs: string[]; path: Crumb[]; pathBottom: number; topRow: string | null; images: number; scrollY: number; atBottom: boolean; notice: string;
   focusedAtOpen: boolean; page: { require: string; process: string; api: string[] };
-  scrolls: { id: string; before: number; after: number }[]; // per scrollTo action: a line's place on screen, before and after loading
+  scrolls: { id: string; before: number; after: number }[];
+  sweep: { stops: number; misses: unknown[] }; // per sweep action: stops where the path left out a block the row below it sits in // per scrollTo action: a line's place on screen, before and after loading
   db: string[] }; // the database, read by a second connection just before the window closes
 
 let built = false;
@@ -229,4 +231,60 @@ test('what you type into rows loaded by scrolling up is saved like anything else
   const seen = await open(db, [{ scrollTo: 0 }, { caret: 0, at: 'end' }, { type: '，改了' }, { key: 'Enter' }, { type: '新写的' }, { wait: 900 }]);
   assert.deepEqual(seen.db.slice(99, 103), ['第 99 句', '第 100 句，改了', '新写的', '第 101 句']);
   assert.equal(seen.notice, '');
+});
+
+test('reading inside a block whose line has scrolled away: a path at the top shows every block above it, up to the top level', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('前面一句'), { now: at(5, 8, 0) });
+  const a = store.add(text('项目 A'), { now: at(5, 9, 0) });
+  const b = store.add(text('第二层'), { parent: a.id, now: at(5, 9, 1) });
+  const c = store.add(text('第三层'), { parent: b.id, now: at(5, 9, 2) });
+  for (let i = 0; i < 60; i++) store.add(text(`第 ${i} 条`), { parent: c.id, now: at(5, 10, 0) + i * 1000 });
+  store.add(text('最后一句'), { now: at(6, 8, 0) });
+  store.close();
+
+  const bottom = await open(db);
+  assert.deepEqual(bottom.stubs, [], 'all of it fits in one load');
+  assert.deepEqual(bottom.path, [
+    { depth: 0, time: '09:00', text: '项目 A' },
+    { depth: 1, time: '09:01', text: '第二层' },
+    { depth: 2, time: '09:02', text: '第三层' },
+  ]);
+  assert.match(bottom.topRow ?? '', /^第 \d+ 条$/, 'the row just below the path is one of the lines inside them');
+
+  const top = await open(db, [{ scrollTo: 0 }]);
+  assert.deepEqual(top.path, [], 'at the top every line is in view: no path');
+});
+
+test('anywhere on the page, the path holds every block the row just below it sits in', { skip }, async () => {
+  const { db, store } = scratch();
+  // Blocks that open and close at different depths, so the path grows and shrinks while scrolling.
+  for (let k = 0; k < 3; k++) {
+    const a = store.add(text(`项目 ${k}`), { now: at(5, 9, k) });
+    const b = store.add(text(`项目 ${k} 第二层`), { parent: a.id, now: at(5, 9, k) });
+    const c = store.add(text(`项目 ${k} 第三层`), { parent: b.id, now: at(5, 9, k) });
+    for (let i = 0; i < 6; i++) store.add(text(`${k}-第三层下第 ${i} 条`), { parent: c.id, now: at(5, 10, i) });
+    for (let i = 0; i < 4; i++) store.add(text(`${k}-第二层下第 ${i} 条`), { parent: b.id, now: at(5, 11, i) });
+    store.add(text(`顶层第 ${k} 句`), { now: at(5, 12, k) });
+  }
+  store.close();
+  const seen = await open(db, [{ sweep: 5 }]);
+  assert.ok(seen.sweep.stops > 50, `scrolled through it in small steps (${seen.sweep.stops} stops)`);
+  assert.deepEqual(seen.sweep.misses, []);
+});
+
+test('opened inside a block whose line is not loaded yet: the path shows that line all the same', { skip }, async () => {
+  const { db, store } = scratch();
+  const p = store.add(text('一个很长的块'), { now: at(5, 9, 0) });
+  for (let i = 0; i < 250; i++) store.add(text(`第 ${i} 条`), { parent: p.id, now: at(5, 9, 1) + i * 1000 });
+  store.add(text('最后一句'), { now: at(6, 8, 0) });
+  store.close();
+
+  const opened = await open(db);
+  assert.deepEqual(opened.stubs, [p.id], 'its line is further up, not loaded');
+  assert.deepEqual(opened.path, [{ depth: 0, time: '09:00', text: '一个很长的块' }]);
+
+  const all = await open(db, [{ scrollTo: 0 }, { scrollTo: 0 }, { scrollTo: 0 }]);
+  assert.deepEqual(all.stubs, []);
+  assert.deepEqual(all.path, [], 'scrolled to the top: its line is in view itself');
 });

@@ -10,7 +10,7 @@ import { keepStubs } from './load.ts';
 
 const p2 = (n: number) => String(n).padStart(2, '0');
 export const dayOf = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
-const timeOf = (ms: number) => { const d = new Date(ms); return `${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+export const timeOf = (ms: number) => { const d = new Date(ms); return `${p2(d.getHours())}:${p2(d.getMinutes())}`; };
 
 // Either blocks, or a stub first (see Stub). block+ comes first: when the
 // editor has to make a node to fill a gap, it makes the first kind listed.
@@ -95,6 +95,7 @@ const Stub = Node.create({
   addAttributes: () => ({
     blockId: { default: null, parseHTML: () => null, renderHTML: (a) => ({ 'data-block-id': a.blockId }) },
     createdAt: { default: null, parseHTML: () => null, renderHTML: () => ({}) }, // for the day header
+    text: { default: '', parseHTML: () => '', renderHTML: () => ({}) }, // its line, for the path (path.ts); not shown in place
   }),
   parseHTML: () => [],
   renderHTML: ({ HTMLAttributes }) => ['div', { ...HTMLAttributes, class: 'block stub' }, 0],

@@ -58,6 +58,9 @@ test('loading chunk after chunk from the bottom fills the page in: each time it 
         const shown = got.filter((l) => !l.trim().startsWith('['));
         assert.deepEqual(shown, all.slice(all.length - shown.length), 'what is shown is the bottom of the page, in order');
         assert.deepEqual(stubs, chunk.context.map((c) => `${'  '.repeat(c.depth)}[${c.id}]`), 'stubs are exactly the blocks the first row sits in');
+        const stubTexts: string[] = [];
+        state.doc.descendants((n) => { if (n.type.name === 'stub') stubTexts.push(n.attrs.text as string); return n.type.name !== 'line'; });
+        assert.deepEqual(stubTexts, chunk.context.map((c) => c.text), 'and each stub remembers its own line, for the path at the top of the window');
         assert.deepEqual(caret(), at);
       }
       assert.deepEqual(lines(state), all, `seed ${seed} limit ${limit}: all of it, no stubs left`);

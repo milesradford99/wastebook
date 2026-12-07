@@ -12,6 +12,7 @@ type Action =
   | { type: string } // text, as if typed
   | { key: 'Enter' | 'Backspace' | 'z' | 'a'; meta?: boolean }
   | { scrollTo: number } // scroll to this many pixels from the top, and wait for any loading it starts to finish
+  | { sweep: number } // scroll from the top to the bottom and back, this many pixels at a time; at each stop, check the path (see below)
   | { wait: number } // ms, e.g. to let the autosave run
   | { external: { block: number; text: string } }; // another writer edits the n-th row's block in the database
 
@@ -35,6 +36,8 @@ app.whenReady().then(async () => {
   const focusedAtOpen = await js(`document.activeElement?.classList.contains('ProseMirror') ?? false`);
 
   const scrolls: { id: string; before: number; after: number }[] = [];
+  const misses: unknown[] = [];
+  let stops = 0;
   const settled = async () => { // no loading now, nor 100ms later
     for (let quiet = 0; quiet < 2; quiet++) { await sleep(50); if (await js(`document.body.dataset.loading === '1'`)) quiet = -1; }
   };
@@ -51,6 +54,31 @@ app.whenReady().then(async () => {
       await settled();
       const after = await js(`document.querySelector('[data-block-id="${first.id}"] > .line').getBoundingClientRect().top`);
       scrolls.push({ ...first, after });
+      continue;
+    }
+    if ('sweep' in a) {
+      // At each stop: the blocks the row just below the path sits in (its
+      // ancestors on the page), and what the path shows. Every one of those
+      // blocks must be in the path. Only stops where that fails are kept.
+      // Down, then back up: the path starts each update from the height it had, so both ways count.
+      const max = await js(`document.documentElement.scrollHeight - window.innerHeight`);
+      const ys: number[] = [];
+      for (let y = 0; y <= max; y += a.sweep) ys.push(y);
+      for (const y of [...ys, ...ys.toReversed()]) {
+        await js(`window.scrollTo(0, ${y})`);
+        await sleep(40); // the path updates on the next frame
+        const stop = await js(`(() => {
+          const pathEl = document.querySelector('.path');
+          const below = pathEl.getBoundingClientRect().bottom;
+          const line = [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => l.getBoundingClientRect().bottom > below);
+          const around = [];
+          for (let b = line?.parentElement.parentElement.closest('.block'); b; b = b.parentElement.closest('.block')) around.unshift(b.querySelector(':scope > .line').textContent);
+          const path = [...pathEl.querySelectorAll('.crumb')].map((c) => c.textContent);
+          return { y: ${y}, row: line?.textContent ?? null, around, path };
+        })()`);
+        if (!(stop.around as string[]).every((t, i) => stop.path[i] === t)) misses.push(stop);
+        stops++;
+      }
       continue;
     }
     if ('wait' in a) {
@@ -113,13 +141,18 @@ app.whenReady().then(async () => {
       return { depth, id: b.dataset.blockId || null, time: b.dataset.time || '', text: b.querySelector(':scope > .line').textContent, unsaved: b.classList.contains('unsaved') };
     }),
     stubs: [...document.querySelectorAll('.stub')].map((b) => b.dataset.blockId),
+    path: [...document.querySelectorAll('.path > .crumb')].map((c) => ({ depth: Number(c.dataset.depth), time: c.dataset.time, text: c.textContent })),
+    pathBottom: document.querySelector('.path')?.getBoundingClientRect().bottom ?? 0,
+    // The first line whose bottom is below the path: the row you are reading at the top of the window.
+    topRow: (() => { const y = document.querySelector('.path')?.getBoundingClientRect().bottom ?? 0;
+      return [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => l.getBoundingClientRect().bottom > y)?.textContent ?? null; })(),
     images: document.querySelectorAll('img').length,
     scrollY: window.scrollY,
     atBottom: Math.abs(window.scrollY + window.innerHeight - document.documentElement.scrollHeight) < 2,
     notice: document.querySelector('.notice')?.textContent ?? '',
     page: { require: typeof require, process: typeof process, api: Object.keys(window.wastebook) },
   })`);
-  console.log('SMOKE ' + JSON.stringify({ ...seen, focusedAtOpen, scrolls, db: dbView(process.env.WASTEBOOK_DB!) }));
+  console.log('SMOKE ' + JSON.stringify({ ...seen, focusedAtOpen, scrolls, sweep: { stops, misses }, db: dbView(process.env.WASTEBOOK_DB!) }));
   app.quit();
 }).catch((e: Error) => {
   console.error(`SMOKE-FAILED ${e.message}`);

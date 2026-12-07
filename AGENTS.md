@@ -36,6 +36,7 @@
 - Blocks the first loaded row sits in, whose own line is not loaded, are `stub` nodes: no line, only the loaded blocks under them. They are only ever first in the document or first in another stub. `keepStubs` (renderer/load.ts) rejects any edit that removes one: saving would delete the unloaded rows inside it. Do not weaken it.
 - `insertChunk` puts a chunk in place without touching what the page holds (inserts before it; a stub that gets its line becomes a block by `ReplaceAroundStep`), so the caret, undo history and marks map through. Loading is not in undo history. The page saves before each load and reads up from `anchorOf`: the first saved, non-stub row.
 - `withChunk` adds a loaded chunk to what the page knows is saved; for a stub it opens, the chunk's text and rev replace what was known.
+- A stub keeps its own line's text in its `text` attribute (from the chunk's `context`), never shown in place. `renderer/path.ts` shows it, and the lines of any blocks whose line has scrolled away, in a fixed bar at the top: the blocks the row just below the bar sits in (`pathAt` in doc.ts), outermost first. The bar is `position: fixed` so it never shifts the page. Its crumbs have class `crumb`, never `stub` (that selector means stub nodes). The window test sweeps the page down and up checking that the path holds every block the row below it sits in.
 
 ## Editor (Tiptap, ADR 0002)
 

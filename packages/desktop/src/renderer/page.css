@@ -5,9 +5,10 @@
   --rule: #d2d2d7;
   --note-bg: #f5f5f7;
   --warn: #b25000;
+  --path-bg: #fbfbfd;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --ink: #f5f5f7; --muted: #a1a1a6; --rule: #3a3a3c; --note-bg: #1c1c1e; --warn: #ffb35c; }
+  :root { --ink: #f5f5f7; --muted: #a1a1a6; --rule: #3a3a3c; --note-bg: #1c1c1e; --warn: #ffb35c; --path-bg: #161618; }
 }
 body {
   margin: 0;
@@ -60,3 +61,42 @@ h2 {
 .block.unsaved::before { content: '未存'; color: var(--warn); }
 /* A block whose line is further up, not loaded yet: a mark on its own line, where that line would be. */
 .stub::before { content: '⋯'; position: static; display: block; }
+
+/*
+ * The path (path.ts): the lines of the blocks the top row sits in, floating at
+ * the top of the window, laid out like the page (time column, then the line,
+ * 1.5em further in per level). Fixed, not sticky, so it never takes room in
+ * the page and never shifts it. One line each; a long one is cut with an ellipsis.
+ */
+body { background: Canvas; }
+.path {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 1;
+  background: var(--path-bg);
+  border-bottom: 1px solid var(--rule);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.06);
+}
+.path:empty { display: none; }
+.crumb {
+  --depth: 0;
+  box-sizing: border-box;
+  position: relative;
+  max-width: calc(680px + 2 * 24px); /* main's column: 680px wide, plus its 24px padding each side */
+  min-height: 1.6em;
+  margin: 0 auto;
+  padding: 0 24px 0 calc(24px + 3.5em + var(--depth) * 1.5em);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+.crumb::before {
+  content: attr(data-time);
+  position: absolute;
+  left: calc(24px + var(--depth) * 1.5em);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
