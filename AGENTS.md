@@ -93,10 +93,18 @@
 
 - A line break inside a block is a `'\n'` in its text: in the saved content, `plain_text` and the editor alike. Never add a hard-break node or a break run: search, the CLI and the AI read the text as it is.
 - The `line` node is `whitespace: 'pre'`. Without it the editor turns a typed-back `'\n'` into a space. Shift+Enter is always handled by the editor (the browser's own inserts a `<br>`).
-- ⌘⇧V is the app menu's `pasteAndMatchStyle` (app.ts). ProseMirror marks a paste made with Shift held as `plain`, and `clipboardTextParser` (editor.ts) then puts the whole text into the current line. Any other paste is the editor's own until step 16b.
-- In Electron, clipboard shortcuts are carried out by the app menu. Scripted keys (`sendInputEvent`) never reach it, and on macOS `MenuItem.click()` does nothing for these roles: the smoke script finds the menu item for the shortcut and runs its role (`wc.paste()`, `wc.pasteAndMatchStyle()`). Do not replace that with calling `wc.paste()` directly: then a wrong accelerator in the menu would pass.
+- ⌘⇧V is the app menu's `pasteAndMatchStyle` (app.ts). ProseMirror marks a paste made with Shift held as `plain`, and `clipboardTextParser` (renderer/paste.ts) then puts the whole text into the current line.
+- In Electron, clipboard shortcuts are carried out by the app menu. Scripted keys (`sendInputEvent`) never reach it, and on macOS `MenuItem.click()` does nothing for these roles: the smoke script finds the menu item for the shortcut and runs its role (`wc.copy()`, `wc.paste()`, `wc.pasteAndMatchStyle()`). Do not replace that with calling `wc.paste()` directly: then a wrong accelerator in the menu would pass.
 - How a block looks (page.css, step 16a, after Logseq): a bullet (`.block::before`) in a left column `--pad` wide, the line, then the blocks under it with a guide line down from the bullet; a nested block moves left by half a column so every level is 1.5em further in (drag.ts and the path bar count on that). The creation time is `.block::after`, at the right and faint; `未存` takes its place. The caret's line gets the decoration class `editing` (a background drawn by `.line.editing::before`, behind the bullet and time too). Do not change the line's own box for that: drag.ts, path.ts and the smoke script place the pointer from line rects.
 - Tiptap has built-in extensions (`paste`, `keymap`, `commands`, ...). Name ours so they do not clash: a duplicate name is only a console warning, and which one wins is not defined. The window tests fail on page warnings in the 16a test; keep that check.
+
+## Pasting several lines (step 16b)
+
+- ⌘V of text goes through `renderer/paste.ts`: `outlineOf` reads lines and levels (a tab or any deeper indentation is one level, never more than one below the line above; a list's markers come off), `outlineSlice` makes a slice of blocks open at both ends, and ProseMirror's own `replaceSelection` puts it in place. That one step keeps everything after the caret where it was on screen and never rebuilds a block already on the page. Do not place pasted blocks by deleting and re-inserting the caret's block or its children: their caret, undo history and 未存 marks would stop following them.
+- Pasted blocks have no `blockId` (the schema never reads one from a slice or HTML): they are saved as new blocks.
+- HTML from another app is ignored for its `text/plain` (`handlePaste`): blocks have no formatting yet. HTML this editor copied (it carries `data-pm-slice`) is pasted as the blocks it holds. Telling the two apart needs `readAsText`, cleared on every `paste` DOM event: a text drop runs `clipboardTextParser` without reaching `handlePaste`.
+- A paste that would put blocks inside a folded block unfolds it first with `fit`, as Tab does; if it does not fit, nothing happens (`keepFolded` refuses it anyway).
+- Electron's `clipboard` API is async here (`await clipboard.writeText`, `clipboard.write([new ClipboardItem({...})])`); the smoke script awaits it before the key that pastes.
 
 ## Editor (Tiptap, ADR 0002)
 
