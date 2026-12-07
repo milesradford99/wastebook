@@ -11,7 +11,7 @@ import { pageBefore } from '../src/page.ts';
 type Action =
   | { caret: number; at: number | 'start' | 'end' } // put the caret in the n-th block's line ('start' clicks there)
   | { type: string } // text, as if typed
-  | { key: 'Enter' | 'Backspace' | 'Tab' | 'Up' | 'Down' | 'Left' | 'Right' | 'z' | 'a' | 'c' | 'v'; meta?: boolean; shift?: boolean; alt?: boolean }
+  | { key: 'Enter' | 'Backspace' | 'Tab' | 'Up' | 'Down' | 'Left' | 'Right' | 'z' | 'a' | 'b' | 'c' | 'e' | 'v'; meta?: boolean; shift?: boolean; alt?: boolean }
   | { clipboard: string; html?: string } // put this on the clipboard (plain text, and HTML as another app would add it), for a ⌘V or ⌘⇧V that follows
   | { scrollTo: number } // scroll to this many pixels from the top, and wait for any loading it starts to finish
   | { stepDown: number; times: number } // scroll down this many pixels, `times` times; each time, check the line in view after loading settles
@@ -37,10 +37,15 @@ type Action =
 const mark = (r: { type?: { kind: string; level?: number; done?: boolean } }): string =>
   !r.type ? '' : r.type.kind === 'heading' ? '#'.repeat(r.type.level ?? 1) + ' ' : r.type.kind === 'todo' ? (r.type.done ? '[x] ' : '[ ] ') : '> ';
 
+// A row's text with its marks (step 16d) the way Markdown writes them.
+const WRAP: Record<string, string> = { b: '**', i: '*', s: '~~', code: '`' };
+const md = (r: { text: string; runs?: { t: string; m?: string[] }[] }): string =>
+  (r.runs ?? [{ t: r.text }]).map((x) => (x.m ?? []).map((m) => WRAP[m]).join('') + x.t + [...(x.m ?? [])].reverse().map((m) => WRAP[m]).join('')).join('');
+
 // The database as the page shows it, read through a separate connection.
 function dbView(path: string): string[] {
   const s = new Store(path);
-  try { return pageBefore(s, null, 1_000_000).rows.map((r) => '  '.repeat(r.depth) + mark(r) + r.text); } finally { s.close(); }
+  try { return pageBefore(s, null, 1_000_000).rows.map((r) => '  '.repeat(r.depth) + mark(r) + md(r)); } finally { s.close(); }
 }
 
 // Every item in a menu, submenus included; and a shortcut spelled one way.
@@ -352,6 +357,13 @@ app.whenReady().then(async () => {
       return { depth, id: b.dataset.blockId || null, time: b.dataset.time || '', text: b.querySelector(':scope > .line').textContent, unsaved: b.classList.contains('unsaved') };
     }),
     stubs: [...document.querySelectorAll('.stub')].map((b) => b.dataset.blockId),
+    // Each row's line with its marks as Markdown would write them (step 16d), read from the tags the page draws.
+    marked: [...document.querySelectorAll('.block:not(.stub) > .line')].map((line) => {
+      const wrap = { STRONG: '**', EM: '*', S: '~~', CODE: '\u0060' };
+      const walk = (n) => n.nodeType === 3 ? n.textContent : [...n.childNodes].map(walk).join('');
+      const out = (n) => n.nodeType === 3 ? n.textContent : (wrap[n.tagName] ?? '') + [...n.childNodes].map(out).join('') + (wrap[n.tagName] ?? '');
+      return [...line.childNodes].map(out).join('');
+    }),
     // Each row's kind as Markdown would start it (step 16c), from what the page draws: the block's data-kind, and the box in front of a to-do.
     types: [...document.querySelectorAll('.block:not(.stub)')].map((b) => {
       const k = b.dataset.kind;

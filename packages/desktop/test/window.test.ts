@@ -14,7 +14,7 @@ const skip = process.platform === 'linux' && !process.env.DISPLAY ? 'no display'
 
 type Row = { depth: number; id: string | null; time: string; text: string; unsaved: boolean };
 type Crumb = { depth: number; time: string; text: string };
-type Seen = { days: string[]; rows: Row[]; types: string[]; stubs: string[]; editing: string[]; indents: number[]; folded: { text: string; holds: number }[]; bullets: { text: string; kind: 'folded' | 'open' | 'leaf'; ring: boolean }[]; toggles: { text: string; state: 'open' | 'closed'; shown: boolean; left: boolean }[]; path: Crumb[]; pathBottom: number; topRow: string | null; images: number; scrollY: number; atBottom: boolean; notice: string;
+type Seen = { days: string[]; rows: Row[]; types: string[]; marked: string[]; stubs: string[]; editing: string[]; indents: number[]; folded: { text: string; holds: number }[]; bullets: { text: string; kind: 'folded' | 'open' | 'leaf'; ring: boolean }[]; toggles: { text: string; state: 'open' | 'closed'; shown: boolean; left: boolean }[]; path: Crumb[]; pathBottom: number; topRow: string | null; images: number; scrollY: number; atBottom: boolean; notice: string;
   focusedAtOpen: boolean; page: { require: string; process: string; api: string[] };
   scrolls: { id: string; before: number; after: number }[];
   sweep: { stops: number; misses: unknown[] };
@@ -742,4 +742,27 @@ test('ticked here while the same block was changed elsewhere: not overwritten, m
   ]);
   assert.deepEqual(seen.db, ['[ ] 交房租，周五前'], 'the change made elsewhere stays');
   assert.deepEqual(seen.rows.map((r) => r.unsaved), [true]);
+});
+
+test('typing **bold**, *italic*, ~~struck~~ or `code` marks the words and the markers go; ⌘B and ⌘E mark a selection; all saved as marks, not as text', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('今天'), { now: at(6, 8, 0) });
+  store.add(text('跑一下'), { now: at(6, 8, 1) });
+  store.add(text('选中这几个字'), { now: at(6, 8, 2) });
+  store.add(text('变量'), { now: at(6, 8, 3) });
+  store.close();
+  const seen = await open(db, [
+    { caret: 0, at: 'end' }, { type: '*' }, { type: '*' }, { type: '很重要' }, { type: '*' }, { type: '*' }, { type: '，' }, { type: '*' }, { type: '别忘' }, { type: '*' },
+    { caret: 1, at: 'end' }, { type: ' ' }, { type: '`' }, { type: 'npm test' }, { type: '`' }, { type: ' 和 ' }, { type: '~~' }, { type: '旧的' }, { type: '~' }, { type: '~' },
+    { caret: 2, at: 'end' }, { key: 'Left', shift: true }, { key: 'Left', shift: true }, { key: 'b', meta: true }, // 个字 bold
+    { key: 'Left' }, { key: 'Left', shift: true }, { key: 'Left', shift: true }, { key: 'e', meta: true }, // 这几 code
+    { caret: 3, at: 'end' }, { type: ' snake_case_' }, { type: 'name' }, // inside a word: just text
+    { wait: 800 },
+  ]);
+  const want = ['今天**很重要**，*别忘*', '跑一下 `npm test` 和 ~~旧的~~', '选中`这几`**个字**', '变量 snake_case_name'];
+  assert.deepEqual(seen.marked, want);
+  assert.deepEqual(view(seen.rows), ['今天很重要，别忘', '跑一下 npm test 和 旧的', '选中这几个字', '变量 snake_case_name'], 'the words, without markers');
+  assert.deepEqual(seen.db, want, 'saved as marks on the runs');
+  assert.deepEqual(seen.rows.map((r) => r.unsaved), [false, false, false, false]);
+  assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
 });
