@@ -15,6 +15,10 @@
 //   wb fold <ref>                  fold a block: tail shows it (marked ▸) but not what is
 //                                  inside it. Not an edit: its rev stays the same
 //   wb unfold <ref>                show what is inside it again
+//   wb kind <ref> <kind>           make block <ref> a heading (h1, h2, h3), a to-do (todo,
+//                                  or done for a ticked one), a quote, or text again. An
+//                                  edit like any other: its rev goes up by 1. tail shows
+//                                  the kind as Markdown would ('## ', '[x] ', '> ')
 //   wb trash [n]                   print the n most recently deleted blocks (default 10)
 //   wb tail [n]                    print the last n top-level blocks (default 10) and what
 //                                  sits under them, in page order, indented by depth
@@ -25,7 +29,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Store, ConflictError, CycleError, NotFoundError, text, plainText, type Block, type Place } from '@wastebook/core';
+import { Store, ConflictError, CycleError, NotFoundError, text, plainText, type Block, type Kind, type Place, type Props } from '@wastebook/core';
 
 const dbPath = process.env.WASTEBOOK_DB ?? fileURLToPath(new URL('../../../.local/dev.db', import.meta.url));
 const [cmd, ...args] = process.argv.slice(2);
@@ -46,8 +50,28 @@ function stamp(ms: number): string {
 
 const INDENT = '    ';
 
+// A block's kind (step 16c), written the way Markdown would start the line.
+// Only for showing: the stored text never holds it.
+function marker(kind: Kind, props: Props): string {
+  if (kind === 'heading') return '#'.repeat(props.level ?? 1) + ' ';
+  if (kind === 'todo') return props.done ? '[x] ' : '[ ] ';
+  if (kind === 'quote') return '> ';
+  return '';
+}
+
+// What `wb kind` takes: a name for each kind (and heading level, and done or not).
+const KIND_NAMES: Record<string, { kind: Kind; props: Props }> = {
+  text: { kind: 'text', props: {} },
+  h1: { kind: 'heading', props: { level: 1 } },
+  h2: { kind: 'heading', props: { level: 2 } },
+  h3: { kind: 'heading', props: { level: 3 } },
+  todo: { kind: 'todo', props: { done: false } },
+  done: { kind: 'todo', props: { done: true } },
+  quote: { kind: 'quote', props: {} },
+};
+
 function line(b: Block, depth = 0): string {
-  const head = `${stamp(b.createdAt)}  ${ref(b.id)}  r${b.rev}  ${INDENT.repeat(depth)}${b.collapsed ? '▸ ' : ''}`;
+  const head = `${stamp(b.createdAt)}  ${ref(b.id)}  r${b.rev}  ${INDENT.repeat(depth)}${b.collapsed ? '▸ ' : ''}${marker(b.kind, b.props)}`;
   // A block's own line breaks (Shift+Enter, step 16a): its later lines start
   // under its text, so the columns on the left stay readable.
   return head + plainText(b.content).replaceAll('\n', '\n' + ' '.repeat(head.length));
@@ -170,6 +194,22 @@ if (cmd === 'add') {
   } finally {
     store.close();
   }
+} else if (cmd === 'kind') {
+  const [code, name] = args;
+  const usage = `wb kind: usage: wb kind <ref> ${Object.keys(KIND_NAMES).join(' | ')}`;
+  if (!code || !name) fail(usage);
+  const to = KIND_NAMES[name];
+  if (!to) fail(usage);
+  const id = resolve('wb kind', code);
+  const store = open();
+  try {
+    console.log(`changed  ${line(store.update(id, store.get(id)!.rev, to))}`);
+  } catch (e) {
+    if (e instanceof NotFoundError) fail(`wb kind: ${e.message}`);
+    throw e;
+  } finally {
+    store.close();
+  }
 } else if (cmd === 'trash') {
   const store = open();
   for (const b of store.trash(count(args[0], 'wb trash'))) console.log(line(b));
@@ -189,7 +229,9 @@ if (cmd === 'add') {
   const store = open();
   for (const op of store.changesSince(after, 50)) {
     const p = op.patch;
-    const what = p.content ? plainText(p.content)
+    const kind = p.kind ? marker(p.kind, p.props ?? {}).trim() || 'text' : null; // step 16c
+    const what = p.content ? (kind && kind !== 'text' ? `${kind} ` : '') + plainText(p.content)
+      : kind ? `→ ${kind}`
       : op.kind === 'move' ? (p.parent_id ? `→ under ${ref(p.parent_id)}` : '→ top level')
       : op.kind === 'fold' ? (p.collapsed ? 'folded' : 'unfolded')
       : '';
@@ -199,5 +241,6 @@ if (cmd === 'add') {
 } else {
   fail('usage: wb add [--after <ref> | --under <ref>] <text...> | wb edit [--rev <r>] <ref> <text...> | ' +
     'wb move <ref> --after <ref2> | --under <ref2> | --top | wb rm <ref> | wb restore <ref> | wb fold|unfold <ref> | ' +
+    'wb kind <ref> text|h1|h2|h3|todo|done|quote | ' +
     'wb trash [n] | wb tail [n] | wb search <words...> | wb log [after]');
 }

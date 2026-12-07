@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { uuidv7 } from './ids.ts';
 import { appendKey, between } from './order-key.ts';
 import { plainText, type Content } from './content.ts';
+import { checkKind, type Kind, type Props } from './kind.ts';
 
 export type Block = {
   id: string;
@@ -13,6 +14,8 @@ export type Block = {
   createdAt: number; // Unix ms
   deletedAt: number | null; // set when deleted; the row itself is never removed
   collapsed: boolean; // folded: the page shows the block but not what is inside it. Not part of rev (see fold)
+  kind: Kind; // what the block is (step 16c, kind.ts): 'text' unless set
+  props: Props; // what its kind needs: a heading's level, whether a to-do is done
 };
 
 /** One entry in the op log: a change, recorded before it is applied. */
@@ -35,7 +38,12 @@ export type BlockPatch = {
   created_at?: number;
   deleted_at?: number | null;
   collapsed?: boolean; // only ever alone, in a 'fold' op
+  kind?: Kind; // kind and props always go together (step 16c)
+  props?: Props;
 };
+
+/** What `Store.update` may change in one op: the text, the kind (with its props), or both. */
+export type BlockChange = { content?: Content; kind?: Kind; props?: Props };
 
 /** The block changed since the writer read it. Nothing was written. */
 export class ConflictError extends Error {
@@ -86,6 +94,9 @@ export type AddOptions = {
   before?: string;
   /** Put the new block last under this one. Default: last on the top level, i.e. the bottom of the page. */
   parent?: string;
+  /** What kind of block (step 16c). Default 'text'. */
+  kind?: Kind;
+  props?: Props;
   now?: number;
 };
 
@@ -322,6 +333,25 @@ const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
        AND NEW.created_at IS OLD.created_at AND NEW.deleted_at IS OLD.deleted_at
      THEN OLD.rev ELSE OLD.rev + 1 END)
    BEGIN SELECT RAISE(ABORT, 'blocks: rev must increase by exactly 1 (a fold alone keeps it)'); END;`,
+
+  // 9 (step 16c): what kind of block it is, in two columns of its own beside
+  // the content (ADR 0001): 'text', 'heading', 'todo' or 'quote', and the
+  // props that kind needs as JSON ({"level":2}, {"done":false}). Not marks
+  // in the text, so search and the AI read the words, and "every open to-do"
+  // is a WHERE clause. Changing either is an edit (decided when step 16c
+  // began): it bumps rev like the text, so the fold rule now names them too.
+  `ALTER TABLE blocks ADD COLUMN kind TEXT NOT NULL DEFAULT 'text';
+   ALTER TABLE blocks ADD COLUMN props TEXT NOT NULL DEFAULT '{}';
+   DROP TRIGGER blocks_rev_steps;
+   CREATE TRIGGER blocks_rev_steps BEFORE UPDATE ON blocks
+   WHEN NEW.rev IS NOT (CASE
+     WHEN NEW.collapsed IS NOT OLD.collapsed
+       AND NEW.content IS OLD.content AND NEW.plain_text IS OLD.plain_text
+       AND NEW.kind IS OLD.kind AND NEW.props IS OLD.props
+       AND NEW.parent_id IS OLD.parent_id AND NEW.order_key IS OLD.order_key
+       AND NEW.created_at IS OLD.created_at AND NEW.deleted_at IS OLD.deleted_at
+     THEN OLD.rev ELSE OLD.rev + 1 END)
+   BEGIN SELECT RAISE(ABORT, 'blocks: rev must increase by exactly 1 (a fold alone keeps it)'); END;`,
 ];
 
 /** The schema version a fully upgraded database has. */
@@ -366,16 +396,18 @@ export class Store {
       const place: Place = opts.after !== undefined ? { after: opts.after }
         : opts.before !== undefined ? { before: opts.before }
         : { parent: opts.parent ?? null };
+      const { kind, props } = checkKind(opts.kind ?? 'text', opts.props ?? {});
       const { parentId, orderKey } = this.locate(place, now, null);
       const id = uuidv7(now);
-      const block: Block = { id, spaceId: this.spaceId, content, parentId, orderKey, rev: 1, createdAt: now, deletedAt: null, collapsed: false };
+      const block: Block = { id, spaceId: this.spaceId, content, parentId, orderKey, rev: 1, createdAt: now, deletedAt: null, collapsed: false, kind, props };
       const patch: BlockPatch = { content, order_key: orderKey, created_at: now };
       if (parentId !== null) patch.parent_id = parentId;
+      if (kind !== 'text') Object.assign(patch, { kind, props }); // a text block's op looks as it did before step 16c
       const lseq = this.appendOp(now, id, 'create', null, patch);
       this.db
-        .prepare(`INSERT INTO blocks (id, space_id, parent_id, content, plain_text, order_key, created_at, last_op_lseq)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(id, block.spaceId, parentId, JSON.stringify(content), plainText(content), orderKey, now, lseq);
+        .prepare(`INSERT INTO blocks (id, space_id, parent_id, content, plain_text, order_key, created_at, kind, props, last_op_lseq)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(id, block.spaceId, parentId, JSON.stringify(content), plainText(content), orderKey, now, kind, JSON.stringify(props), lseq);
       return block;
     });
   }
@@ -386,7 +418,23 @@ export class Store {
    * what the current rev is, so the caller can reload and decide.
    */
   edit(id: string, baseRev: number, content: Content, now: number = Date.now()): Block {
-    return this.change(id, baseRev, now, 'update', () => ({ content }));
+    return this.update(id, baseRev, { content }, now);
+  }
+
+  /**
+   * Change what a block says: its text, its kind (with the props that kind
+   * needs), or both, in one op. Ticking a to-do is this too (step 16c): it
+   * bumps rev, and a change made elsewhere from the same rev is a conflict.
+   * Kind and props go together; a kind given without props gets its defaults
+   * (a to-do not done). Nothing to change is refused.
+   */
+  update(id: string, baseRev: number, change: BlockChange, now: number = Date.now()): Block {
+    const patch: BlockPatch = {};
+    if (change.content !== undefined) patch.content = change.content;
+    if (change.kind !== undefined) Object.assign(patch, checkKind(change.kind, change.props ?? {}));
+    else if (change.props !== undefined) throw new Error('update: props go with a kind');
+    if (Object.keys(patch).length === 0) throw new Error('update: nothing to change');
+    return this.change(id, baseRev, now, 'update', () => patch);
   }
 
   /** Hide a block from the page. Its row, content, position and history stay. */
@@ -682,6 +730,9 @@ export class Store {
         if (col === 'content') {
           cols.push('content', 'plain_text');
           vals.push(JSON.stringify(val), plainText(val as Content));
+        } else if (col === 'props') {
+          cols.push(col);
+          vals.push(JSON.stringify(val));
         } else {
           cols.push(col);
           vals.push(val as string | number | null);
@@ -852,5 +903,7 @@ function toBlock(r: Row): Block {
     createdAt: r.created_at as number,
     deletedAt: (r.deleted_at as number | null) ?? null,
     collapsed: r.collapsed === 1,
+    kind: r.kind as Kind,
+    props: JSON.parse(r.props as string) as Props,
   };
 }

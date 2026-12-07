@@ -130,3 +130,24 @@ test('a block with line breaks prints its later lines under its text, nested or 
   assert.ok(sub > col, 'the child is indented');
   assert.equal(lines[4], ' '.repeat(sub) + '第二行');
 });
+
+test('kind makes a block a heading, a to-do or a quote: tail marks it, the text stays the words, rev goes up', () => {
+  const wb = cli();
+  wb('add', 'plan');
+  wb('add', 'call the bank');
+  wb('add', 'said someone');
+  const [p, c, q] = wb('tail').trim().split('\n').map(parse);
+  wb('kind', p!.ref, 'h2');
+  wb('kind', c!.ref, 'todo');
+  wb('kind', q!.ref, 'quote');
+  assert.deepEqual(wb('tail').trim().split('\n').map((l) => parse(l).text), ['## plan', '[ ] call the bank', '> said someone']);
+  wb('kind', c!.ref, 'done');
+  assert.deepEqual(parse(wb('tail').trim().split('\n')[1]!), { ref: c!.ref, rev: 3, text: '[x] call the bank' }, 'ticking is an edit');
+  assert.match(wb('log').trim().split('\n').at(-1)!, /  update  [0-9a-f]{6}  → \[x\]$/);
+  wb('edit', c!.ref, 'call the bank today');
+  assert.equal(parse(wb('tail').trim().split('\n')[1]!).text, '[x] call the bank today', 'editing the words keeps the kind');
+  assert.deepEqual(wb('search', 'bank').trim().split('\n').map((l) => parse(l).text), ['[x] call the bank today']);
+  wb('kind', p!.ref, 'text');
+  assert.equal(parse(wb('tail').trim().split('\n')[0]!).text, 'plan');
+  assert.throws(() => wb('kind', p!.ref, 'h4'), (e: { stderr: string }) => /usage/.test(e.stderr));
+});
