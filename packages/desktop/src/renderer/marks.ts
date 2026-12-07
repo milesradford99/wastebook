@@ -7,7 +7,7 @@
 // these need no space before the opening marker, so they work right after a
 // Chinese character ("今天**很重要**"). A marker inside a word of Latin
 // letters or digits ('snake_case_name') is just text. Or with keys: ⌘B, ⌘I,
-// ⌘E (code, as in Notion and Slack), ⌘⇧S (strikethrough, as in Notion).
+// ⌘E (code, as in Notion), ⌘⇧S (strikethrough, as in Notion).
 //
 // Code takes no other marks, and the markers do nothing inside it, so
 // '**' in a code span stays as written.
