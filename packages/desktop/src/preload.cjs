@@ -14,11 +14,11 @@ contextBridge.exposeInMainWorld('wastebook', {
   // Step 17: links and references.
   /** Open a link outside the app (http, https, mailto only; checked again there): true if it was opened. */
   openLink: (url) => ipcRenderer.invoke('link:open', url),
-  /** The blocks these references point at, as they are now: [{ id, text, gone? }]. */
+  /** The blocks these references point at, as they are now: [{ id, text, own, gone? }]. */
   targets: (ids) => ipcRenderer.invoke('page:targets', ids),
-  /** Blocks for the (( box: [{ id, text, createdAt }], newest first. */
-  search: (query) => ipcRenderer.invoke('page:search', query),
-  /** The blocks that refer to block `id`: [{ id, text, createdAt }], newest first. */
+  /** Blocks for the (( box and the search box (at most `limit`, default 8): [{ id, text, createdAt, path? }], own words first, then newest first. */
+  search: (query, limit) => ipcRenderer.invoke('page:search', query, limit),
+  /** The blocks that refer to block `id`: [{ id, text, createdAt, path? }], newest first. */
   referrers: (id) => ipcRenderer.invoke('page:referrers', id),
   /** How many blocks refer to each of these: [[id, n], ...]; blocks nothing refers to are left out. */
   counts: (ids) => ipcRenderer.invoke('page:counts', ids),

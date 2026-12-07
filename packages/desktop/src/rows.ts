@@ -70,8 +70,13 @@ export type FoldResult = { ok: true; below: PageBelow | null } | { ok: false; re
  */
 export type RefTarget = { id: string; text: string; own: string; gone?: true };
 
-/** A block found by search, or one that refers to another (step 17). */
-export type Found = { id: string; text: string; createdAt: number };
+/**
+ * A block found by search, or one that refers to another (step 17): what a
+ * reference to it shows, when it was written, and (step 18) the blocks it
+ * sits in, outermost first, each by its own words (cut short); absent at the
+ * top level.
+ */
+export type Found = { id: string; text: string; createdAt: number; path?: string[] };
 
 /**
  * The page around block `id`, to jump there (step 17): the rows above it, the

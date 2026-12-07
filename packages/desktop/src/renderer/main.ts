@@ -13,6 +13,7 @@ import { startWindow } from './load.ts';
 import { startPath } from './path.ts';
 import { linkOpener } from './marks.ts';
 import { forgetTargets, refs, startRefs } from './refs.ts';
+import { startSearch } from './search.ts';
 
 declare global {
   interface Window {
@@ -24,7 +25,7 @@ declare global {
       // Step 17: links and references.
       openLink(url: string): Promise<boolean>;
       targets(ids: string[]): Promise<RefTarget[]>;
-      search(query: string): Promise<Found[]>;
+      search(query: string, limit?: number): Promise<Found[]>;
       referrers(id: string): Promise<Found[]>;
       counts(ids: string[]): Promise<[string, number][]>;
       around(id: string): Around;
@@ -55,6 +56,7 @@ async function start(): Promise<void> {
     folding.run = win.fold; // the fold toggles and keys (fold.ts)
     refs.jump = (id) => { forgetTargets(); return win.jump(id); }; // a click on a reference, or on a block that refers to one (refs.ts)
     refs.back = win.back; // ⌘[
+    startSearch(editor, api, (id) => refs.jump!(id)); // ⌘K
     startRefs(editor, SAVED); // how many blocks refer to each block on the page; references' copies kept up to date
     await win.ready; // more, if that is not a screenful
   } catch (e) {

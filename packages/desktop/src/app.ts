@@ -62,7 +62,7 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
   // Step 17: links and references. Reading only, except `page:around`.
   ipcMain.handle('link:open', (_e, url: unknown) => openLink(url, opts.openExternal ?? ((u) => shell.openExternal(u))));
   ipcMain.handle('page:targets', (_e, ids: unknown) => refTargets(store, parseIds(ids)));
-  ipcMain.handle('page:search', (_e, q: unknown) => searchBlocks(store, q));
+  ipcMain.handle('page:search', (_e, q: unknown, limit: unknown) => searchBlocks(store, q, limit ?? undefined));
   ipcMain.handle('page:referrers', (_e, id: unknown) => referrersOf(store, parseId(id)));
   ipcMain.handle('page:counts', (_e, ids: unknown) => refCounts(store, parseIds(ids)));
   // Synchronous, like fold: it may unfold the blocks the target sits in, and

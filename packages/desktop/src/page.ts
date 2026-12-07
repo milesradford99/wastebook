@@ -142,16 +142,40 @@ export function refTargets(store: Store, ids: string[]): RefTarget[] {
   });
 }
 
-// Its words as a reference to it would show them (a new reference copies them).
-const found = (store: Store) => (b: Block): Found => ({ id: b.id, text: shownWords(store, b), createdAt: b.createdAt });
+/** How many characters of each block it sits in a result shows. */
+const PATH_CHARS = 24;
+
+// Its words as a reference to it would show them (a new reference copies
+// them), and the blocks it sits in, outermost first, each by its own words.
+const found = (store: Store) => (b: Block): Found => {
+  const path = store.ancestors(b.id).map((a) => {
+    const w = ownWords(a.content).replaceAll('\n', ' ');
+    return [...w].length > PATH_CHARS ? [...w].slice(0, PATH_CHARS).join('') + '…' : w;
+  });
+  return { id: b.id, text: shownWords(store, b), createdAt: b.createdAt, ...(path.length ? { path } : {}) };
+};
 
 /** How many blocks the `((` box offers at most (step 17). */
 export const SEARCH_ROWS = 8;
+/** The most a search may ask for (the search box, step 18). */
+export const SEARCH_MAX = 50;
+/** How many of the newest matches are read to put own-word matches first (step 18). */
+const SEARCH_POOL = 300;
 
-/** Blocks for the `((` box (step 17): `Store.search`, newest first. A query over 200 characters is refused. */
-export function searchBlocks(store: Store, query: unknown, limit = SEARCH_ROWS): Found[] {
+/**
+ * Blocks for the `((` box and the search box: `Store.search`, then (step 18)
+ * blocks whose own words hold every word searched for, newest first, before
+ * blocks found only through the words a reference in them copies. Among the
+ * newest `SEARCH_POOL` matches. A query over 200 characters, or a limit that
+ * is not 1 to `SEARCH_MAX`, is refused.
+ */
+export function searchBlocks(store: Store, query: unknown, limit: unknown = SEARCH_ROWS): Found[] {
   if (typeof query !== 'string' || query.length > 200) throw new Error('expected a search query');
-  return store.search(query, limit).map(found(store));
+  if (!Number.isInteger(limit) || (limit as number) < 1 || (limit as number) > SEARCH_MAX) throw new Error('expected a number of results');
+  const words = query.toLowerCase().split(/\s+/).filter((w) => w !== '');
+  const pool = store.search(query, SEARCH_POOL);
+  const ownHas = (b: Block) => { const own = ownWords(b.content).toLowerCase(); return words.every((w) => own.includes(w)); };
+  return [...pool.filter(ownHas), ...pool.filter((b) => !ownHas(b))].slice(0, limit as number).map(found(store));
 }
 
 /** The blocks that refer to block `id` (step 17), newest first. */

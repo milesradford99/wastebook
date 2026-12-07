@@ -101,7 +101,7 @@ test('what references ask the main process: the blocks as they are now, search, 
     { id: gone.id, text: '', own: '', gone: true }, { id: elsewhere, text: '', own: '', gone: true }]);
   s.delete(box.id, 1);
   assert.deepEqual(refTargets(s, [inBox.id]), [{ id: inBox.id, text: '', own: '', gone: true }], 'inside a deleted block is gone too');
-  assert.deepEqual(searchBlocks(s, '王总回复').map((f) => f.id), [r1.id, a.id]);
+  assert.deepEqual(searchBlocks(s, '王总回复').map((f) => f.id), [a.id, r1.id], 'its own words first (step 18), then the block that refers to it');
   assert.throws(() => searchBlocks(s, 'x'.repeat(201)));
   assert.deepEqual(referrersOf(s, a.id).map((f) => [f.id, f.text]), [[r1.id, '见 周五前给王总回复报价']]);
   assert.deepEqual(refCounts(s, [a.id, box.id]), [[a.id, 1]]);

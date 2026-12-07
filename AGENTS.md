@@ -143,6 +143,13 @@
 - A jump (`startWindow`'s `jump`, load.ts) replaces the page with `page:around` (synchronous, like fold; it unfolds folded blocks the target sits in) through `jumpTr`: a loading transaction, stubs on top, `BOTTOM_OPEN` unless it reaches the bottom. Like unloading, only on a clean page, then `autosave.reset`. A 未存 block stops a jump; do not weaken that.
 - The preload surface grew by six calls (`openLink`, `targets`, `search`, `referrers`, `counts`, `around`); each checks what the page sends (`parseIds`, `parseId`, a query of at most 200 characters). The window test asserts the list.
 
+## Search box and the lost caret (step 18)
+
+- ⌘K (Ctrl+K off macOS: `opensSearch`) opens the search box (renderer/search.ts) from anywhere, by a `keydown` listener in the capture phase, before the editor sees the key. Choosing a block calls the jump of step 17 (`refs.jump`); never a second way of getting there. Its class is `search-box`: `.search` is already the (( box (`picker search`).
+- `searchBlocks` (page.ts) is the one search for the (( box and the search box: blocks whose own words (`ownWords`) hold every word first, then those found only through a reference's copy; newest first within each, among the newest `SEARCH_POOL` matches; `limit` 1 to `SEARCH_MAX`. No pinyin (decided at step 18).
+- A found block (`Found`) carries `path`: the blocks it sits in, outermost first, each by its own words cut to `PATH_CHARS`. `foundItem` (refs.ts) draws an item for both boxes, as text.
+- When the caret's row leaves the page, `steady` (load.ts) remembers where it was (`lost`: block id and offset), only if the editor had the focus: once it let go, its selection was mapped to wherever the row went, which means nothing. A key that types (a character, or `Process` for an input method) while nothing has the focus jumps back there with `jump(id, offset)` and lands there; Enter, Backspace and Delete jump back and do nothing else. The editor taking the focus forgets it. The smoke script's `press` sends real key events for this (`type` only inserts text).
+
 ## Editor (Tiptap, ADR 0002)
 
 - One document. A `block` node holds its `line` first, then the blocks under it (`line block*`), mirroring `parent_id`. The document (and a stub) is `block+ | (stub block*)`: `block+` stays first, because ProseMirror fills gaps with the first type listed.

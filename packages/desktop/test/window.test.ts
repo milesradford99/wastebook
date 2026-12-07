@@ -23,7 +23,8 @@ type Seen = { bars: Bar[]; days: string[]; rows: Row[]; types: string[]; marked:
   focused: boolean; selection: { block?: string; text?: string }; // per sweep action: stops where the path left out a block the row below it sits in // per scrollTo action: a line's place on screen, before and after loading
   url: string; urlAtEnd: string; reloads: number; logs: string[]; // where the page came from (and was at the end); how many times it reloaded; what it logged
   lefts: { left: number; scrollbar: number }[]; // per measure action: where the page's column starts, and how wide the scrollbar is
-  refs: string[][]; links: (string | null)[][]; cited: string[]; picker: string[] | null; opened: string[]; // step 17: what references show, link addresses, how many refer to each row, the open box, links opened
+  refs: string[][]; links: (string | null)[][]; cited: string[]; picker: string[] | null; opened: string[];
+  search: { value: string; focused: boolean; items: string[]; chosen: number; where: string[] } | null; // step 18 // step 17: what references show, link addresses, how many refer to each row, the open box, links opened
   db: string[] }; // the database, read by a second connection just before the window closes
 
 let built = false;
@@ -931,4 +932,54 @@ test('a block not saved (changed elsewhere, marked 未存) stops a jump: the win
   assert.ok(mine?.unsaved, 'still on the page, marked');
   assert.match(seen.notice, /先不跳/);
   assert.ok(!seen.rows.some((r) => r.text === '很久以前的事'), 'the window was not replaced');
+});
+
+test('⌘K opens the search box; blocks whose own words match come first, each with where it sits; Enter jumps there, even far up and folded; Escape gives the caret back', { skip }, async () => {
+  const { db, store } = scratch();
+  const project = store.add(text('和王总的合作'), { now: at(1, 9, 0) });
+  const target = store.add(text('周五前给王总回复报价'), { parent: project.id, now: at(1, 9, 1) });
+  store.fold(project.id, true);
+  for (let i = 0; i < 300; i++) store.add(text(`中间的第 ${i} 句`), { now: at(3, 8, 0) + i * 1000 });
+  store.add({ v: 1, runs: [{ t: '王总问起 ' }, { t: '周五前给王总回复报价', r: target.id }] }, { now: at(7, 9, 0) });
+  store.add(text('最后一行'), { now: at(7, 9, 1) });
+  store.close();
+  const empty = await open(db, [{ wait: 300 }, { key: 'k', meta: true }]);
+  assert.deepEqual(empty.search, { value: '', focused: true, items: ['输入几个字，搜你写过的所有块'], chosen: -1, where: [] });
+  const box = await open(db, [{ wait: 300 }, { key: 'k', meta: true }, { type: '回复报价' }, { wait: 400 }]);
+  assert.deepEqual(box.search, { value: '回复报价', focused: true, items: ['周五前给王总回复报价', '王总问起 周五前给王总回复报价'], chosen: 0, where: ['和王总的合作', ''] },
+    'the block itself first, though the one that refers to it is newer');
+  const none = await open(db, [{ wait: 300 }, { key: 'k', meta: true }, { type: '没有这句' }, { wait: 400 }]);
+  assert.deepEqual(none.search?.items, ['没有找到含这几个字的块']);
+  // Enter: to the block, 300 rows up, inside a folded block.
+  const went = await open(db, [{ wait: 300 }, { key: 'k', meta: true }, { type: '回复报价' }, { wait: 400 }, { key: 'Enter' }, { wait: 400 }]);
+  assert.equal(went.search, null);
+  assert.deepEqual(went.editing, ['周五前给王总回复报价']);
+  assert.deepEqual(went.folded, [], 'unfolded to get there');
+  assert.ok(went.focused);
+  // ↓ then Enter: the second.
+  const second = await open(db, [{ wait: 300 }, { key: 'k', meta: true }, { type: '回复报价' }, { wait: 400 }, { key: 'Down' }, { key: 'Enter' }, { wait: 400 }]);
+  assert.deepEqual(second.editing, ['王总问起 周五前给王总回复报价']);
+  // Escape: closed, the caret where it was (the end of the last line), typing goes there.
+  const back = await open(db, [{ wait: 300 }, { key: 'k', meta: true }, { type: '回复' }, { wait: 300 }, { key: 'Escape' }, { type: '！' }, { wait: 1200 }]);
+  assert.equal(back.search, null);
+  assert.equal(back.db.at(-1), '最后一行！');
+  for (const s of [empty, box, none, went, second, back]) assert.deepEqual(s.logs.filter((l) => /^(error|warning)/.test(l)), []);
+});
+
+test('typing after the caret\'s row left the page goes back there: the caret where it was, the characters typed in place', { skip }, async () => {
+  const { db, store } = scratch();
+  for (let i = 0; i < 600; i++) store.add(text(`第 ${i} 句`), { now: at(3, 8, 0) + i * 1000 });
+  store.close();
+  const seen = await open(db, [{ caret: -1, at: 2 }, { edge: 'top' }, { press: 'xy' }, { wait: 1500 }]);
+  assert.ok(!seen.rows.some((r) => r.text === '第 0 句'), 'the window left the top for the caret');
+  assert.deepEqual(seen.editing, ['第 xy599 句']);
+  assert.ok(seen.focused);
+  assert.equal(seen.db.at(-1), '第 xy599 句', 'saved');
+  // Clicking somewhere else forgets where it was: the keys go there instead.
+  // Even once nothing has the focus again (a click outside the page): no jump back.
+  const moved = await open(db, [{ caret: -1, at: 2 }, { edge: 'top' }, { caret: 0, at: 'start' }, { press: 'z' }, { blur: true }, { press: 'w' }, { wait: 1500 }]);
+  assert.equal(moved.db[0], 'z第 0 句');
+  assert.equal(moved.db.at(-1), '第 xy599 句', 'nothing typed back there');
+  assert.ok(!moved.focused);
+  for (const s of [seen, moved]) assert.deepEqual(s.logs.filter((l) => /^(error|warning)/.test(l)), []);
 });

@@ -377,7 +377,7 @@ export function startWindow(
   autosave: Autosave,
   atTop0: boolean,
   notice: HTMLElement,
-): { ready: Promise<void>; fold: FoldRun; jump(id: string): boolean; back(): boolean } {
+): { ready: Promise<void>; fold: FoldRun; jump(id: string, at?: number): boolean; back(): boolean } {
   const { view } = editor;
   const edges = { atTop: atTop0, atBottom: true };
   let busy = false;
@@ -398,15 +398,29 @@ export function startWindow(
     const tr = view.state.tr;
     if (!change(tr)) return null;
     const head = tr.mapping.mapResult(view.state.selection.head);
+    const $was = view.state.selection.$head;
+    const hadCaret = view.hasFocus();
     view.dispatch(tr);
     // The caret went with rows that left the page: let go of it, so typing
     // does not land somewhere else. Both the focus and the selection in the
     // page: an input method can type into a selection without focus.
-    if (head.deleted) { view.dom.blur(); getSelection()?.removeAllRanges(); }
+    // Remember where it was: the next key typed goes back there (step 18).
+    // Only while the editor has the focus: once it let go, the selection it
+    // keeps has been mapped to wherever its row went, which means nothing.
+    if (head.deleted) {
+      view.dom.blur();
+      getSelection()?.removeAllRanges();
+      const id = $was.parent.type.name === 'line' ? ($was.node(-1).attrs.blockId as string | null) : null;
+      if (hadCaret) lost = id === null ? null : { id, at: $was.parentOffset };
+    }
     const moved = id ? view.dom.querySelector<HTMLElement>(`[data-block-id="${id}"] > .line`) : null;
     if (before !== undefined && moved) window.scrollBy(0, moved.getBoundingClientRect().top - before);
     return tr;
   };
+  // Where the caret was when its row left the page (step 18), until it is
+  // placed again: the next key typed while nothing has the focus jumps back
+  // there (see the keydown listener below).
+  let lost: { id: string; at: number } | null = null;
   const waitComposing = async () => { if (view.composing) await composed(); }; // changing the document mid-composition breaks the word being typed
 
   const loadAbove = async (): Promise<boolean> => {
@@ -566,7 +580,7 @@ export function startWindow(
     const first = lines().find((l) => l.getBoundingClientRect().bottom > 0);
     return first ? idOf(first) : null;
   };
-  const jump = (id: string): boolean => {
+  const jump = (id: string, offset = 0): boolean => {
     if (busy || view.composing) return false;
     const from = here();
     const at = find(view.state.doc, id);
@@ -574,7 +588,7 @@ export function startWindow(
       autosave.flush();
       if (!autosave.clean()) { notice.textContent = '有块没存上，先不跳：跳过去时窗口要换成那一块附近的内容，没存上的改动会丢。'; return false; }
       const r = api.around(id);
-      if (!r.ok) { notice.textContent = '要去的那一块已经删掉了，或者在删掉的块里。'; return false; }
+      if (!r.ok) { notice.textContent = '要去的那一块已经删掉了，或者在删掉的块里。'; if (lost?.id === id) lost = null; return false; }
       const tr = view.state.tr;
       jumpTr(tr, r);
       view.dispatch(tr);
@@ -585,16 +599,35 @@ export function startWindow(
     }
     cameFrom = from === id ? cameFrom : from;
     const pos = find(view.state.doc, id);
-    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos + 2)));
+    const line = view.state.doc.nodeAt(pos + 1)!;
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos + 2 + Math.min(offset, line.content.size))));
     view.focus();
-    const line = view.dom.querySelector<HTMLElement>(`[data-block-id="${id}"] > .line`);
-    line?.scrollIntoView({ block: 'center' });
-    line?.classList.add('flash');
-    setTimeout(() => line?.classList.remove('flash'), 1200);
+    const el = view.dom.querySelector<HTMLElement>(`[data-block-id="${id}"] > .line`);
+    el?.scrollIntoView({ block: 'center' });
+    el?.classList.add('flash');
+    setTimeout(() => el?.classList.remove('flash'), 1200);
     void slide(); // fill in above and below
     return true;
   };
   const back = (): boolean => (cameFrom === null ? false : jump(cameFrom));
+
+  // Typing after the caret's row left the page (step 18): a key that types
+  // (a character, or the input method starting) while nothing has the focus
+  // jumps back to where the caret was, and the character lands there. Enter,
+  // Backspace and Delete jump back too, but do nothing else: they would
+  // change a line you cannot see yet. Placing the caret anywhere forgets it.
+  view.dom.addEventListener('focus', () => { lost = null; });
+  window.addEventListener('keydown', (e) => {
+    if (lost === null || e.defaultPrevented || e.metaKey || e.ctrlKey) return;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return; // the search box, say
+    const types = e.key.length === 1 || [...e.key].length === 1 || e.key === 'Process';
+    if (!types && e.key !== 'Enter' && e.key !== 'Backspace' && e.key !== 'Delete') return;
+    const to = lost;
+    if (!jump(to.id, to.at)) { e.preventDefault(); return; } // not now (a 未存 block, loading) or gone: jump says which
+    lost = null;
+    if (!types) e.preventDefault();
+  });
 
   mark();
   window.addEventListener('scroll', () => { if (!busy) void slide(); }, { passive: true });

@@ -41,7 +41,7 @@ import { LOADING } from './load.ts';
 /** What references need from the main process (preload.cjs). */
 export type RefApi = {
   targets(ids: string[]): Promise<RefTarget[]>;
-  search(query: string): Promise<Found[]>;
+  search(query: string, limit?: number): Promise<Found[]>;
   referrers(id: string): Promise<Found[]>;
   counts(ids: string[]): Promise<[string, number][]>;
 };
@@ -222,7 +222,7 @@ export function whenOf(ms: number, now = Date.now()): string {
 }
 
 /** `words` as text nodes, each stretch that matches `query` (case ignored) in a <mark>. Never HTML. */
-function highlighted(el: HTMLElement, words: string, query: string): void {
+export function highlighted(el: HTMLElement, words: string, query: string): void {
   const q = query.trim().toLowerCase();
   if (q === '') { el.textContent = words; return; }
   const low = words.toLowerCase();
@@ -235,6 +235,36 @@ function highlighted(el: HTMLElement, words: string, query: string): void {
     at = i + q.length;
   }
   if (at < words.length) el.append(words.slice(at));
+}
+
+/**
+ * One found block in a list (the (( box, the list of blocks that refer to
+ * one, the search box): its words, the words searched for marked; under them
+ * the blocks it sits in and when it was written. As text, never HTML.
+ */
+export function foundItem(f: Found, i: number, query: string): HTMLElement {
+  const li = document.createElement('div');
+  li.className = 'item';
+  li.dataset.i = String(i);
+  li.dataset.id = f.id;
+  const words = document.createElement('div');
+  words.className = 'words';
+  const flat = f.text.replaceAll('\n', ' ');
+  if (flat === '') { words.textContent = '空白的块'; words.classList.add('empty'); } else highlighted(words, flat, query);
+  const meta = document.createElement('div');
+  meta.className = 'meta';
+  if (f.path?.length) {
+    const where = document.createElement('span');
+    where.className = 'where';
+    where.textContent = f.path.map((p) => p || '空白的块').join(' › ');
+    meta.append(where);
+  }
+  const when = document.createElement('span');
+  when.className = 'when';
+  when.textContent = whenOf(f.createdAt);
+  meta.append(when);
+  li.append(words, meta);
+  return li;
 }
 
 /** What a box shows besides its list: a title on top, words to highlight, key hints at the bottom. */
@@ -281,21 +311,7 @@ class Picker {
       p.textContent = hint;
       this.el.append(p);
     }
-    items.forEach((f, i) => {
-      const li = document.createElement('div');
-      li.className = 'item';
-      li.dataset.i = String(i);
-      li.dataset.id = f.id;
-      const words = document.createElement('div');
-      words.className = 'words';
-      const flat = f.text.replaceAll('\n', ' ');
-      if (flat === '') { words.textContent = '空白的块'; words.classList.add('empty'); } else highlighted(words, flat, frame.query ?? '');
-      const when = document.createElement('div');
-      when.className = 'when';
-      when.textContent = whenOf(f.createdAt);
-      li.append(words, when);
-      this.el.append(li);
-    });
+    items.forEach((f, i) => this.el.append(foundItem(f, i, frame.query ?? '')));
     if (frame.keys && items.length > 0) {
       const foot = document.createElement('div');
       foot.className = 'foot';

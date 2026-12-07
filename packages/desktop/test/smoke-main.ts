@@ -12,7 +12,7 @@ import { pageBefore } from '../src/page.ts';
 type Action =
   | { caret: number; at: number | 'start' | 'end' } // put the caret in the n-th block's line ('start' clicks there; -1: the last)
   | { type: string } // text, as if typed
-  | { key: 'Enter' | 'Backspace' | 'Tab' | 'Up' | 'Down' | 'Left' | 'Right' | 'Escape' | 'z' | 'a' | 'b' | 'c' | 'e' | 'v' | '['; meta?: boolean; shift?: boolean; alt?: boolean }
+  | { key: 'Enter' | 'Backspace' | 'Tab' | 'Up' | 'Down' | 'Left' | 'Right' | 'Escape' | 'z' | 'a' | 'b' | 'c' | 'e' | 'k' | 'v' | '['; meta?: boolean; shift?: boolean; alt?: boolean }
   | { clipboard: string; html?: string } // put this on the clipboard (plain text, and HTML as another app would add it), for a ⌘V or ⌘⇧V that follows
   | { scrollTo: number } // scroll to this many pixels from the top, and wait for any loading it starts to finish
   | { stepDown: number; times: number } // scroll down this many pixels, `times` times; each time, check the line in view after loading settles
@@ -51,7 +51,12 @@ type Action =
   | { rowTop: { row: number; y: number } }
   // A picture of the window, in the light or dark theme, written as PNG to
   // this path (for build logs; no test asserts on pixels).
-  | { shot: string; theme?: 'light' | 'dark' };
+  | { shot: string; theme?: 'light' | 'dark' }
+  // Step 18: type these characters as real key presses (key down, the
+  // character, key up), so a page listening for keys sees them; `type` only
+  // inserts text into whatever has the focus.
+  | { press: string }
+  | { blur: true }; // nothing has the focus any more, as after a click outside the page
 
 // A block's kind as Markdown would start its line (step 16c): '## ', '[ ] ', '[x] ', '> ', or nothing for text.
 const mark = (r: { type?: { kind: string; level?: number; done?: boolean } }): string =>
@@ -209,6 +214,21 @@ app.whenReady().then(async () => {
     }
     if ('wait' in a) {
       await sleep(a.wait);
+      continue;
+    }
+    if ('blur' in a) {
+      await js(`(document.activeElement instanceof HTMLElement && document.activeElement.blur(), true)`);
+      await sleep(60);
+      continue;
+    }
+    if ('press' in a) {
+      for (const ch of a.press) {
+        wc.sendInputEvent({ type: 'keyDown', keyCode: ch });
+        wc.sendInputEvent({ type: 'char', keyCode: ch });
+        wc.sendInputEvent({ type: 'keyUp', keyCode: ch });
+        await sleep(30);
+      }
+      await sleep(60);
       continue;
     }
     if ('shot' in a) {
@@ -554,6 +574,11 @@ app.whenReady().then(async () => {
     cited: [...document.querySelectorAll('.block:not(.stub)')].map((b) => b.querySelector(':scope > .cited')?.textContent ?? ''),
     picker: (() => { const p = document.querySelector('.picker:not([hidden])'); return p ? [...p.querySelectorAll('.words, .hint')].map((x) => x.textContent) : null; })(),
     focused: document.activeElement?.classList.contains('ProseMirror') ?? false,
+    // Step 18: the search box, if open: what is typed in it, its items' words (or its hint), which one is chosen, the path of each.
+    search: (() => { const b = document.querySelector('.search-box:not([hidden])'); if (!b) return null;
+      return { value: b.querySelector('input').value, focused: document.activeElement === b.querySelector('input'),
+        items: [...b.querySelectorAll('.words, .hint')].map((x) => x.textContent), chosen: [...b.querySelectorAll('.item')].findIndex((x) => x.classList.contains('chosen')),
+        where: [...b.querySelectorAll('.item')].map((x) => x.querySelector('.where')?.textContent ?? '') }; })(),
     selection: (() => {
       const node = document.querySelector('.ProseMirror-selectednode');
       if (node) return { block: node.querySelector(':scope > .line').textContent };
