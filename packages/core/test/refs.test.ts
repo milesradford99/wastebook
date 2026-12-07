@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Store, ContentError, normalize, plainText, hasMarks, refsOf, linkOk, text, uuidv7, SCHEMA_VERSION, type Content } from '../src/index.ts';
+import { Store, REF_COUNTS_SQL, ContentError, normalize, plainText, hasMarks, refsOf, linkOk, text, uuidv7, SCHEMA_VERSION, type Content } from '../src/index.ts';
 
 const c = (...runs: Content['runs']): Content => ({ v: 1, runs });
 
@@ -110,4 +110,11 @@ test('ancestors: the blocks one sits in, outermost first', () => {
   assert.deepEqual(s.ancestors(c1.id).map((x) => x.id), [a.id, b.id]);
   assert.deepEqual(s.ancestors(a.id), []);
   assert.throws(() => s.ancestors(uuidv7()));
+});
+
+test('counting who refers to the blocks on the page starts from the references, not from every block', () => {
+  const s = new Store(':memory:');
+  const plan = (s.db.prepare(`EXPLAIN QUERY PLAN ${REF_COUNTS_SQL}`).all('[]', s.spaceId) as { detail: string }[]).map((r) => r.detail);
+  assert.match(plan[0]!, /^SEARCH r USING PRIMARY KEY \(dst_id=\?\)/, plan.join(' | '));
+  assert.ok(plan.some((d) => /^SEARCH b USING INTEGER PRIMARY KEY/.test(d)), plan.join(' | '));
 });

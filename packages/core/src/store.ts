@@ -399,6 +399,14 @@ export const NEXT_SIBLING_SQL = `SELECT * FROM blocks WHERE space_id = ? AND par
 export const FIRST_CHILD_SQL = `SELECT * FROM blocks WHERE space_id = ? AND parent_id IS ? AND deleted_at IS NULL
   ORDER BY order_key, id LIMIT 1`;
 
+// Who refers to these blocks (step 17). CROSS JOIN keeps block_refs as the
+// outer table: left to itself, SQLite walks every live block in the space
+// and looks each up in block_refs (1.1 s for 300 ids in 50,000 blocks,
+// instead of under a millisecond). Exported for the query-plan test.
+export const REF_COUNTS_SQL = `SELECT r.dst_id AS dst, b.parent_id AS parent_id, b.id AS id
+  FROM block_refs r CROSS JOIN blocks b ON b.rid = r.src_rid
+  WHERE r.dst_id IN (SELECT value FROM json_each(?)) AND b.space_id = ? AND b.deleted_at IS NULL`;
+
 export class Store {
   readonly db: DatabaseSync;
   readonly spaceId: string;
@@ -749,10 +757,7 @@ export class Store {
   refCounts(ids: string[]): Map<string, number> {
     const out = new Map<string, number>();
     if (ids.length === 0) return out;
-    const rows = this.db
-      .prepare(`SELECT r.dst_id AS dst, b.parent_id AS parent_id, b.id AS id FROM block_refs r JOIN blocks b ON b.rid = r.src_rid
-                WHERE r.dst_id IN (SELECT value FROM json_each(?)) AND b.space_id = ? AND b.deleted_at IS NULL`)
-      .all(JSON.stringify(ids), this.spaceId) as Row[];
+    const rows = this.db.prepare(REF_COUNTS_SQL).all(JSON.stringify(ids), this.spaceId) as Row[];
     for (const r of rows) if (this.inSight(r)) out.set(r.dst as string, (out.get(r.dst as string) ?? 0) + 1);
     return out;
   }

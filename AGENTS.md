@@ -124,6 +124,16 @@
 - The editor's mark names (`bold`, `italic`, `strike`, `code`) map to the stored ones through `MARK_NAMES` (doc.ts) only. The marks are ours (renderer/marks.ts), not Tiptap's packages: the typed patterns must work right after a Chinese character, which Tiptap's own (a space before the opening marker) do not. `code` excludes the other marks and runs no input rules.
 - The CLI shows marks as Markdown (`markdown` in main.ts); `wb edit` writes plain text, so it drops marks.
 
+## Links and references (step 17)
+
+- A link is a run's `h` (its address); a reference to another block is a run `{ t, r }`: `r` the block's id, `t` its words when the reference was made. Never `[..](..)` or `((..))` in the text. `normalize` (core/content.ts) refuses any address `linkOk` refuses (only http, https, mailto) and any `r` that is not a block id; a reference has no marks or link, is never joined to a neighbour, and is kept even with no words. `plain_text` holds `t` of both (search finds a block by the words of what it refers to); never the address or the id.
+- `linkOk` has two copies, core's and `renderer/links.ts` (the page must not import core); `test/refs.test.ts` keeps them in step. The main process opens a link only through `openLink` (page.ts), which checks it again; `shell.openExternal` is never called anywhere else, and the window itself never navigates (app.ts).
+- `block_refs` (migration 10) lists who refers to whom: derived (ADR 0001), local, rebuilt from content, kept by the triggers `block_refs_insert` / `block_refs_update`. No foreign key: the block referred to may not be here yet. A migration that rebuilds `blocks` must write those triggers out again. `Store.referrers` and `Store.refCounts` count only live blocks in sight.
+- On the page a reference is the inline atom node `blockRef` (refs.ts; attrs `refId`, `text`), `marks: ''`, with `leafText` = its words, so a line's `textContent` is its text. What it shows is a node view (`RefView`): the block's words now, from the editor if that block is on the page, else from `page:targets`; never document content, so it never schedules a save. The `line` node's content is `inline*`.
+- The link mark is ours (marks.ts: `Link`, name `link`, `inclusive: false`), not `@tiptap/extension-link`. A plain click edits; ⌘-click opens (`linkOpener`, main.ts). Autolinking happens on a space or Chinese punctuation, never on Enter: the input rules run on Enter with '\n', and a rule that matched would type it into the block.
+- A jump (`startWindow`'s `jump`, load.ts) replaces the page with `page:around` (synchronous, like fold; it unfolds folded blocks the target sits in) through `jumpTr`: a loading transaction, stubs on top, `BOTTOM_OPEN` unless it reaches the bottom. Like unloading, only on a clean page, then `autosave.reset`. A 未存 block stops a jump; do not weaken that.
+- The preload surface grew by six calls (`openLink`, `targets`, `search`, `referrers`, `counts`, `around`); each checks what the page sends (`parseIds`, `parseId`, a query of at most 200 characters). The window test asserts the list.
+
 ## Editor (Tiptap, ADR 0002)
 
 - One document. A `block` node holds its `line` first, then the blocks under it (`line block*`), mirroring `parent_id`. The document (and a stub) is `block+ | (stub block*)`: `block+` stays first, because ProseMirror fills gaps with the first type listed.
