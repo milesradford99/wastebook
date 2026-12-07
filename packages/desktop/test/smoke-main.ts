@@ -2,7 +2,7 @@
 // WASTEBOOK_DB, waits for the editor, then plays WASTEBOOK_ACTIONS the way a
 // person would (caret placed by the DOM selection, text and keys sent as real
 // input events), prints what the page shows, and quits.
-import { app, clipboard, Menu, type MenuItem } from 'electron';
+import { app, clipboard, ClipboardItem, Menu, type MenuItem } from 'electron';
 import { Store, text } from '@wastebook/core';
 import { openWindow } from '../src/app.ts';
 import { parseDevUrl } from '../src/dev-url.ts';
@@ -11,8 +11,8 @@ import { pageBefore } from '../src/page.ts';
 type Action =
   | { caret: number; at: number | 'start' | 'end' } // put the caret in the n-th block's line ('start' clicks there)
   | { type: string } // text, as if typed
-  | { key: 'Enter' | 'Backspace' | 'Tab' | 'Up' | 'Down' | 'Left' | 'Right' | 'z' | 'a' | 'v'; meta?: boolean; shift?: boolean; alt?: boolean }
-  | { clipboard: string } // put this text on the clipboard (as plain text only), for a ⌘V or ⌘⇧V that follows
+  | { key: 'Enter' | 'Backspace' | 'Tab' | 'Up' | 'Down' | 'Left' | 'Right' | 'z' | 'a' | 'c' | 'v'; meta?: boolean; shift?: boolean; alt?: boolean }
+  | { clipboard: string; html?: string } // put this on the clipboard (plain text, and HTML as another app would add it), for a ⌘V or ⌘⇧V that follows
   | { scrollTo: number } // scroll to this many pixels from the top, and wait for any loading it starts to finish
   | { stepDown: number; times: number } // scroll down this many pixels, `times` times; each time, check the line in view after loading settles
   | { edge: 'top' | 'bottom' } // keep scrolling to the top (or bottom) until the page has no more to load there
@@ -166,7 +166,8 @@ app.whenReady().then(async () => {
       continue;
     }
     if ('clipboard' in a) {
-      clipboard.writeText(a.clipboard);
+      if (a.html === undefined) await clipboard.writeText(a.clipboard);
+      else await clipboard.write([new ClipboardItem({ 'text/plain': a.clipboard, 'text/html': a.html })]);
       continue;
     }
     if ('wait' in a) {
@@ -300,15 +301,15 @@ app.whenReady().then(async () => {
       const modifiers = [a.meta && 'meta', a.shift && 'shift', a.alt && 'alt'].filter((m): m is 'meta' | 'shift' | 'alt' => typeof m === 'string');
       wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
       // Scripted keys never reach the app menu, which is what carries out
-      // ⌘V and ⌘⇧V in Electron. So: after the page has had the key, find the
+      // ⌘C, ⌘V and ⌘⇧V in Electron. So: after the page has had the key, find the
       // menu item the shortcut belongs to and do what its role does. (On
       // macOS the system does that for a real key; item.click() does nothing.)
-      if (a.key === 'v' && a.meta) {
-        const want = accel(modifiers, 'v');
+      if ((a.key === 'v' || a.key === 'c') && a.meta) {
+        const want = accel(modifiers, a.key);
         const item = items(Menu.getApplicationMenu()).find((i) => i.accelerator && accel(i.accelerator.split('+'), '') === want);
-        const roles: Record<string, () => void> = { paste: () => wc.paste(), pasteandmatchstyle: () => wc.pasteAndMatchStyle() };
+        const roles: Record<string, () => void> = { copy: () => wc.copy(), paste: () => wc.paste(), pasteandmatchstyle: () => wc.pasteAndMatchStyle() };
         const run = item?.role ? roles[item.role.toLowerCase()] : undefined;
-        if (!run) throw new Error(`no paste menu item for ${want} (found ${item?.label ?? 'none'})`);
+        if (!run) throw new Error(`no clipboard menu item for ${want} (found ${item?.label ?? 'none'})`);
         await sleep(30);
         run();
         await sleep(30);

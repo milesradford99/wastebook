@@ -624,16 +624,71 @@ test('Shift+Enter breaks the line inside the block; ⌘⇧V pastes several lines
   assert.deepEqual(seen.editing, ['写在别处的两行\n\n第二行'], 'the block the caret is in, and only it, is drawn as being edited');
 });
 
-test('⌘V of several lines still makes the second line a child block (step 16b changes this)', { skip }, async () => {
+test('⌘V of an indented outline: one block per line, at its depth; what came after the caret stays after it; ⌘Z takes it back', { skip }, async () => {
+  const outline = '读了两章\n\t记下三处\n\t\t第一处\n睡前';
+  const page = () => {
+    const { db, store } = scratch();
+    store.add(text('晚上'), { now: at(6, 20, 0) });
+    store.add(text('明天'), { now: at(6, 21, 0) });
+    store.close();
+    return db;
+  };
+  const seen = await open(page(), [{ caret: 0, at: 'end' }, { clipboard: outline }, { key: 'v', meta: true }, { type: '！' }, { wait: 700 }]);
+  const want = ['晚上读了两章', '  记下三处', '    第一处', '睡前！', '明天'];
+  assert.deepEqual(view(seen.rows), want, 'the caret ends after the last pasted line');
+  assert.deepEqual(seen.db, want);
+  assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
+
+  const undone = await open(page(), [{ caret: 0, at: 1 }, { clipboard: outline }, { key: 'v', meta: true }, { wait: 700 }, { key: 'z', meta: true }, { wait: 700 }]);
+  assert.deepEqual(undone.db, ['晚上', '明天'], 'one ⌘Z takes the whole paste back');
+});
+
+test('⌘V from another app pastes its plain text, not its HTML; blocks copied here paste as those blocks', { skip }, async () => {
   const { db, store } = scratch();
+  const p = store.add(text('清单'), { now: at(6, 9, 0) });
+  store.add(text('牛奶'), { parent: p.id, now: at(6, 9, 1) });
   store.add(text('晚上'), { now: at(6, 20, 0) });
   store.close();
   const seen = await open(db, [
-    { caret: 0, at: 'end' },
-    { clipboard: '读了两章\n记下三处' },
+    { caret: 2, at: 'end' },
+    { clipboard: '网页上的一段\n第二段', html: '<meta charset="utf-8"><p>网页上的<b>一段</b></p><p>第二段</p>' },
+    { key: 'v', meta: true },
+    { caret: 0, at: 1 },
+    { key: 'a', meta: true },
+    { key: 'a', meta: true }, // the whole block 清单, with 牛奶 under it
+    { key: 'c', meta: true },
+    { caret: 3, at: 'end' }, // 第二段
+    { key: 'Enter' },
     { key: 'v', meta: true },
     { wait: 700 },
   ]);
-  assert.deepEqual(view(seen.rows), ['晚上读了两章', '  记下三处'], 'not pasted as one block: only ⌘⇧V does that');
-  assert.deepEqual(seen.db, ['晚上读了两章', '  记下三处']);
+  const want = ['清单', '  牛奶', '晚上网页上的一段', '第二段', '清单', '  牛奶'];
+  assert.deepEqual(view(seen.rows), want);
+  assert.deepEqual(seen.db, want);
+  assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
+});
+
+test('⌘V of 2000 lines: all saved, in order, and the window goes back to holding a few screens', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('导入'), { now: at(6, 9, 0) });
+  store.close();
+  const lines = Array.from({ length: 2000 }, (_, i) => (i % 10 ? '\t' : '') + `第 ${i} 行`);
+  const seen = await open(db, [{ caret: 0, at: 'end' }, { clipboard: lines.join('\n') }, { key: 'v', meta: true }, { wait: 1500 }, { scrollTo: 0 }, { wait: 300 }]);
+  assert.equal(seen.db.length, 2000, "the first line went into 导入");
+  assert.deepEqual(seen.db.slice(0, 4), ['导入第 0 行', '  第 1 行', '  第 2 行', '  第 3 行']);
+  assert.deepEqual(seen.db.slice(-2), ['  第 1998 行', '  第 1999 行']);
+  assert.ok(seen.rows.length < 600, `the editor holds ${seen.rows.length} blocks once saved`);
+});
+
+test('⌘V into a folded block with lines indented under the first: it unfolds first, as Tab does', { skip }, async () => {
+  const { db, store } = scratch();
+  const p = store.add(text('清单'), { now: at(6, 9, 0) });
+  store.add(text('牛奶'), { parent: p.id, now: at(6, 9, 1) });
+  store.fold(p.id, true);
+  store.add(text('下午'), { now: at(6, 15, 0) });
+  store.close();
+  const seen = await open(db, [{ caret: 0, at: 'end' }, { clipboard: '：\n\t鸡蛋\n\t面包' }, { key: 'v', meta: true }, { wait: 700 }]);
+  const want = ['清单：', '  鸡蛋', '  面包', '  牛奶', '下午'];
+  assert.deepEqual(view(seen.rows), want);
+  assert.deepEqual(seen.db, want);
 });
