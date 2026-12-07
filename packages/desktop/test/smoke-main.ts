@@ -11,7 +11,7 @@ import { pageBefore } from '../src/page.ts';
 type Action =
   | { caret: number; at: number | 'start' | 'end' } // put the caret in the n-th block's line ('start' clicks there)
   | { type: string } // text, as if typed
-  | { key: 'Enter' | 'Backspace' | 'Tab' | 'Up' | 'Down' | 'Left' | 'Right' | 'z' | 'a' | 'b' | 'c' | 'e' | 'v'; meta?: boolean; shift?: boolean; alt?: boolean }
+  | { key: 'Enter' | 'Backspace' | 'Tab' | 'Up' | 'Down' | 'Left' | 'Right' | 'Escape' | 'z' | 'a' | 'b' | 'c' | 'e' | 'v'; meta?: boolean; shift?: boolean; alt?: boolean }
   | { clipboard: string; html?: string } // put this on the clipboard (plain text, and HTML as another app would add it), for a ⌘V or ⌘⇧V that follows
   | { scrollTo: number } // scroll to this many pixels from the top, and wait for any loading it starts to finish
   | { stepDown: number; times: number } // scroll down this many pixels, `times` times; each time, check the line in view after loading settles
@@ -31,7 +31,15 @@ type Action =
   // `cancel`: press Escape before letting go.
   | { drag: { from: number; to: number | string; where: 'before' | 'after' | 'child'; viaTop?: number; cancel?: boolean } }
   | { pressBullet: number } // press and release on the n-th row's bullet without moving: a click, not a drag
-  | { check: number }; // click the box in front of the n-th row's to-do (step 16c)
+  | { check: number } // click the box in front of the n-th row's to-do (step 16c)
+  // Format bar (step 16e). Select the n-th row's characters [from, to) with
+  // the real mouse (press, drag, release); press one of the bar's buttons
+  // with the real mouse; note what the bar shows (in `bars`); scroll so the
+  // n-th row's line starts this many pixels from the window's top.
+  | { selectText: { row: number; from: number; to: number } }
+  | { bar: 'bold' | 'italic' | 'strike' | 'code' }
+  | { snapBar: true }
+  | { rowTop: { row: number; y: number } };
 
 // A block's kind as Markdown would start its line (step 16c): '## ', '[ ] ', '[x] ', '> ', or nothing for text.
 const mark = (r: { type?: { kind: string; level?: number; done?: boolean } }): string =>
@@ -79,6 +87,7 @@ app.whenReady().then(async () => {
   const count = async () => { maxBlocks = Math.max(maxBlocks, await js(`document.querySelectorAll('.block').length`)); };
   let stops = 0;
   const lefts: { left: number; scrollbar: number }[] = [];
+  const bars: unknown[] = [];
   const settled = async () => { // no loading now, nor 100ms later
     for (let quiet = 0; quiet < 2; quiet++) { await sleep(50); if (await js(`document.body.dataset.loading === '1'`)) quiet = -1; }
   };
@@ -261,6 +270,83 @@ app.whenReady().then(async () => {
       await settled();
       continue;
     }
+    if ('selectText' in a) {
+      const { row, from, to } = a.selectText;
+      // The window points of characters `from` and `to` of the row's line (marks split its text into several nodes).
+      const p = await js(`(() => {
+        const line = document.querySelectorAll('.block:not(.stub)')[${row}].querySelector(':scope > .line');
+        line.scrollIntoView({ block: 'center' });
+        const point = (i) => {
+          const w = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+          for (let n = w.nextNode(); n; n = w.nextNode()) {
+            if (i <= n.length) {
+              const r = document.createRange();
+              r.setStart(n, Math.min(i, n.length - 1)); r.setEnd(n, Math.min(i, n.length - 1) + 1);
+              const b = r.getBoundingClientRect();
+              return { x: Math.round(i < n.length ? b.left + 1 : b.right - 1), y: Math.round(b.top + b.height / 2) };
+            }
+            i -= n.length;
+          }
+          throw new Error('row ${row} has no character ' + i);
+        };
+        return { a: point(${from}), b: point(${to}) };
+      })()`);
+      wc.sendInputEvent({ type: 'mouseMove', x: p.a.x, y: p.a.y });
+      wc.sendInputEvent({ type: 'mouseDown', x: p.a.x, y: p.a.y, button: 'left', clickCount: 1 });
+      await sleep(30);
+      for (let k = 1; k <= 4; k++) {
+        wc.sendInputEvent({ type: 'mouseMove', x: Math.round(p.a.x + ((p.b.x - p.a.x) * k) / 4), y: Math.round(p.a.y + ((p.b.y - p.a.y) * k) / 4), modifiers: ['leftbuttondown'] });
+        await sleep(30);
+      }
+      bars.push({ whilePressed: await js(`!document.querySelector('.format-bar').hidden`) }); // must not show before the release
+      wc.sendInputEvent({ type: 'mouseUp', x: p.b.x, y: p.b.y, button: 'left', clickCount: 1 });
+      await sleep(100); // the bar shows on the next frame
+      continue;
+    }
+    if ('bar' in a) {
+      const p = await js(`(() => {
+        const bar = document.querySelector('.format-bar');
+        if (bar.hidden) throw new Error('no format bar to press ${a.bar} on');
+        const r = bar.querySelector('[data-mark="${a.bar}"]').getBoundingClientRect();
+        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+      })()`);
+      wc.sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y });
+      await sleep(30);
+      wc.sendInputEvent({ type: 'mouseDown', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+      wc.sendInputEvent({ type: 'mouseUp', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+      await sleep(100);
+      continue;
+    }
+    if ('snapBar' in a) {
+      bars.push(await js(`(() => {
+        const bar = document.querySelector('.format-bar');
+        const s = getSelection();
+        const sel = s.rangeCount ? s.getRangeAt(0).getBoundingClientRect() : null;
+        const r = bar.getBoundingClientRect();
+        const marks = (q) => [...bar.querySelectorAll(q)].map((b) => b.dataset.mark);
+        return {
+          shown: !bar.hidden, side: bar.dataset.side ?? null,
+          pressed: marks('[aria-pressed="true"]'), disabled: marks(':disabled'),
+          selected: s.toString(),
+          focused: document.activeElement?.classList.contains('ProseMirror') ?? false,
+          // Clear of the selected words, on the side it says, and over them.
+          clear: !!sel && (bar.dataset.side === 'above' ? r.bottom <= sel.top : r.top >= sel.bottom),
+          centred: !!sel && Math.abs((r.left + r.right) / 2 - (sel.left + sel.right) / 2) < 2,
+          inWindow: r.top >= 0 && r.bottom <= innerHeight,
+          underPath: r.top < (document.querySelector('.path')?.getBoundingClientRect().bottom ?? 0),
+        };
+      })()`));
+      continue;
+    }
+    if ('rowTop' in a) {
+      await js(`(() => {
+        const line = document.querySelectorAll('.block:not(.stub)')[${a.rowTop.row}].querySelector(':scope > .line');
+        window.scrollBy(0, line.getBoundingClientRect().top - ${a.rowTop.y});
+      })()`);
+      await settled();
+      await sleep(60);
+      continue;
+    }
     if ('check' in a) {
       const at = await js(`(() => {
         const b = document.querySelectorAll('.block:not(.stub)')[${a.check}];
@@ -416,7 +502,7 @@ app.whenReady().then(async () => {
     notice: document.querySelector('.notice')?.textContent ?? '',
     page: { require: typeof require, process: typeof process, api: Object.keys(window.wastebook) },
   })`);
-  console.log('SMOKE ' + JSON.stringify({ ...seen, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
+  console.log('SMOKE ' + JSON.stringify({ ...seen, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
   app.quit();
 }).catch((e: Error) => {
   console.error(`SMOKE-FAILED ${e.message}`);
