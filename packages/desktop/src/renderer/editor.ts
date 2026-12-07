@@ -7,6 +7,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import type { DocJSON } from './doc.ts';
 import { keepEdges } from './load.ts';
+import { keepFolded } from './fold.ts';
 import { indent, moveDown, moveUp, outdent } from './outline.ts';
 import { selectMore } from './select.ts';
 
@@ -45,9 +46,19 @@ const Block = Node.create({
       parseHTML: () => null,
       renderHTML: (a) => (a.createdAt ? { 'data-time': timeOf(a.createdAt as number) } : {}),
     },
+    // Folded (step 15c, fold.ts): what it holds is not on the page. Stored
+    // on the block, set only from the database: a split leaves it on the
+    // first half (which keeps the id and what it holds), paste never brings it.
+    collapsed: {
+      default: false,
+      keepOnSplit: false,
+      parseHTML: () => false,
+      renderHTML: (a) => (a.collapsed ? { 'data-folded': '' } : {}),
+    },
   }),
   parseHTML: () => [{ tag: 'div.block' }],
   renderHTML: ({ HTMLAttributes }) => ['div', { ...HTMLAttributes, class: 'block' }, 0],
+  addProseMirrorPlugins: () => [keepFolded],
 
   addKeyboardShortcuts() {
     return {

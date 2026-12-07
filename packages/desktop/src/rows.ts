@@ -8,6 +8,7 @@ export type PageRow = {
   text: string;
   createdAt: number; // Unix ms
   rev: number; // what a save of this block checks against
+  collapsed?: true; // folded: the rows inside it are not sent (step 15c). Absent when not folded
 };
 
 /**

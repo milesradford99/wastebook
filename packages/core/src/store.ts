@@ -12,6 +12,7 @@ export type Block = {
   rev: number; // 1 when created, +1 on every change; edits name the rev they started from
   createdAt: number; // Unix ms
   deletedAt: number | null; // set when deleted; the row itself is never removed
+  collapsed: boolean; // folded: the page shows the block but not what is inside it. Not part of rev (see fold)
 };
 
 /** One entry in the op log: a change, recorded before it is applied. */
@@ -22,7 +23,7 @@ export type Op = {
   at: number; // Unix ms
   entity: 'block';
   entityId: string;
-  kind: 'create' | 'update' | 'delete' | 'restore' | 'move';
+  kind: 'create' | 'update' | 'delete' | 'restore' | 'move' | 'fold';
   baseRev: number | null; // for an update: the rev the writer saw; null for a create
   patch: BlockPatch; // the columns this op set, in the block table's own names
 };
@@ -33,6 +34,7 @@ export type BlockPatch = {
   order_key?: string;
   created_at?: number;
   deleted_at?: number | null;
+  collapsed?: boolean; // only ever alone, in a 'fold' op
 };
 
 /** The block changed since the writer read it. Nothing was written. */
@@ -288,7 +290,7 @@ const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
         SELECT 1 FROM up WHERE id = NEW.id)
       BEGIN SELECT RAISE(ABORT, 'blocks: a block cannot sit under itself (cycle)'); END;
 
-      -- New:
+      -- New (step 9):
       CREATE TRIGGER blocks_fixed BEFORE UPDATE ON blocks
       WHEN NEW.rid IS NOT OLD.rid OR NEW.id IS NOT OLD.id
       BEGIN SELECT RAISE(ABORT, 'blocks: rid and id never change'); END;
@@ -303,6 +305,23 @@ const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
         INSERT INTO blocks_fts(rowid, plain_text) VALUES (NEW.rid, NEW.plain_text);
       END;`);
   },
+
+  // 8 (step 15c): folding. Whether a block is folded is stored on the block,
+  // but it is how the block is shown, not what it says or where it is: a
+  // fold is its own op ('fold') that changes only this column and keeps rev,
+  // so folding on one device and editing on another is not a conflict. Every
+  // other change still adds exactly 1. The rule names the columns a fold
+  // must leave alone: a column added later must be added to it.
+  `ALTER TABLE blocks ADD COLUMN collapsed INTEGER NOT NULL DEFAULT 0;
+   DROP TRIGGER blocks_rev_steps;
+   CREATE TRIGGER blocks_rev_steps BEFORE UPDATE ON blocks
+   WHEN NEW.rev IS NOT (CASE
+     WHEN NEW.collapsed IS NOT OLD.collapsed
+       AND NEW.content IS OLD.content AND NEW.plain_text IS OLD.plain_text
+       AND NEW.parent_id IS OLD.parent_id AND NEW.order_key IS OLD.order_key
+       AND NEW.created_at IS OLD.created_at AND NEW.deleted_at IS OLD.deleted_at
+     THEN OLD.rev ELSE OLD.rev + 1 END)
+   BEGIN SELECT RAISE(ABORT, 'blocks: rev must increase by exactly 1 (a fold alone keeps it)'); END;`,
 ];
 
 /** The schema version a fully upgraded database has. */
@@ -349,7 +368,7 @@ export class Store {
         : { parent: opts.parent ?? null };
       const { parentId, orderKey } = this.locate(place, now, null);
       const id = uuidv7(now);
-      const block: Block = { id, spaceId: this.spaceId, content, parentId, orderKey, rev: 1, createdAt: now, deletedAt: null };
+      const block: Block = { id, spaceId: this.spaceId, content, parentId, orderKey, rev: 1, createdAt: now, deletedAt: null, collapsed: false };
       const patch: BlockPatch = { content, order_key: orderKey, created_at: now };
       if (parentId !== null) patch.parent_id = parentId;
       const lseq = this.appendOp(now, id, 'create', null, patch);
@@ -389,6 +408,22 @@ export class Store {
     return this.change(id, baseRev, now, 'move', () => {
       const { parentId, orderKey } = this.locate(to, now, id);
       return { parent_id: parentId, order_key: orderKey };
+    });
+  }
+
+  /**
+   * Fold a block (the page shows it, but not what is inside it), or unfold it.
+   * Not an edit: it takes no rev, keeps the block's rev, and never conflicts
+   * with an edit or move made elsewhere. Between two folds the later one wins.
+   */
+  fold(id: string, collapsed: boolean, now: number = Date.now()): Block {
+    return this.tx(() => {
+      const row = this.db.prepare('SELECT * FROM blocks WHERE space_id = ? AND id = ?').get(this.spaceId, id) as Row | undefined;
+      if (!row || row.deleted_at !== null) throw new NotFoundError(`block ${id}`);
+      this.mustBeInSight(row.parent_id as string | null, id);
+      const lseq = this.appendOp(now, id, 'fold', row.rev as number, { collapsed });
+      this.db.prepare('UPDATE blocks SET collapsed = ?, last_op_lseq = ? WHERE id = ?').run(collapsed ? 1 : 0, lseq, id);
+      return this.get(id)!;
     });
   }
 
@@ -445,7 +480,7 @@ export class Store {
   outline(top: Block[]): OutlineRow[] {
     const kids = new Map<string, Block[]>();
     for (let level = top; level.length > 0; ) {
-      const found = this.children(level.map((b) => b.id));
+      const found = this.children(level.filter((b) => !b.collapsed).map((b) => b.id)); // not inside a folded block
       for (const [id, list] of found) kids.set(id, list);
       level = [...found.values()].flat();
     }
@@ -476,8 +511,9 @@ export class Store {
     const prevSibling = this.db.prepare(PREV_SIBLING_SQL);
     const lastChild = this.db.prepare(LAST_CHILD_SQL);
     const byId = this.db.prepare('SELECT * FROM blocks WHERE space_id = ? AND id = ?');
+    // Never into a folded block: what it holds is not on the page.
     const deepestLast = (r: Row, depth: number): { r: Row; depth: number } => {
-      for (let kid; (kid = lastChild.get(this.spaceId, r.id as string) as Row | undefined); depth++) r = kid;
+      for (let kid; r.collapsed !== 1 && (kid = lastChild.get(this.spaceId, r.id as string) as Row | undefined); depth++) r = kid;
       return { r, depth };
     };
     const above = (r: Row, depth: number): { r: Row; depth: number } | null => {
@@ -531,7 +567,8 @@ export class Store {
     const byId = this.db.prepare('SELECT * FROM blocks WHERE space_id = ? AND id = ?');
     // path: the current row, with the blocks it sits in above it, top level first.
     const below = (path: Row[]): boolean => {
-      const kid = firstChild.get(this.spaceId, path[path.length - 1]!.id as string) as Row | undefined;
+      const at = path[path.length - 1]!;
+      const kid = at.collapsed === 1 ? undefined : firstChild.get(this.spaceId, at.id as string) as Row | undefined; // never into a folded block
       if (kid) { path.push(kid); return true; }
       while (path.length) {
         const r = path.pop()!;
@@ -814,5 +851,6 @@ function toBlock(r: Row): Block {
     rev: r.rev as number,
     createdAt: r.created_at as number,
     deletedAt: (r.deleted_at as number | null) ?? null,
+    collapsed: r.collapsed === 1,
   };
 }

@@ -14,6 +14,7 @@ const toRow = ({ block, depth }: OutlineRow): PageRow => ({
   text: plainText(block.content),
   createdAt: block.createdAt,
   rev: block.rev,
+  ...(block.collapsed ? { collapsed: true as const } : {}),
 });
 
 /** The `limit` rows of the page just above block `id` (null: the bottom of the page). See `Store.rowsBefore`. */

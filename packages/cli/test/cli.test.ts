@@ -102,3 +102,17 @@ test('search prints matching lines, newest first', () => {
   assert.deepEqual(wb('search', '登录').trim().split('\n').map((l) => parse(l).text), ['修了登录按钮', '登录页重构交给 Codex 了']);
   assert.equal(wb('search', '没有这个词').trim(), '');
 });
+
+test('fold hides what a block holds from tail, keeps its rev, and unfold shows it again', () => {
+  const wb = cli();
+  wb('add', 'parent');
+  const p = parse(wb('tail').trim());
+  wb('add', '--under', p.ref, 'child');
+  wb('add', 'after');
+  wb('fold', p.ref);
+  assert.deepEqual(wb('tail').trim().split('\n').map((l) => parse(l).text), ['▸ parent', 'after']);
+  assert.equal(parse(wb('tail').trim().split('\n')[0]!).rev, 1, 'folding is not an edit');
+  assert.match(wb('log').trim().split('\n').at(-1)!, /  fold  [0-9a-f]{6}  folded$/);
+  wb('unfold', p.ref);
+  assert.deepEqual(wb('tail').trim().split('\n').map((l) => parse(l).text), ['parent', '    child', 'after']);
+});

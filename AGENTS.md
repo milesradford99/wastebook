@@ -4,7 +4,7 @@
 
 - `npm install` once after cloning. Dev-only dependencies: `typescript`, `@types/node`, and, in `packages/desktop` (all pinned), `electron` and `vite`. The page's runtime dependencies are `@tiptap/core` and `@tiptap/pm` (pinned).
 - `npm test` runs every package's tests with `node --test`.
-- `npm run -s wb -- <add|edit|move|rm|restore|trash|tail|search|log> ...`: the dev CLI (run with no arguments for usage). Data goes to `.local/dev.db` unless `WASTEBOOK_DB` is set; tests always set it to a temp file.
+- `npm run -s wb -- <add|edit|move|rm|restore|fold|unfold|trash|tail|search|log> ...`: the dev CLI (run with no arguments for usage). Data goes to `.local/dev.db` unless `WASTEBOOK_DB` is set; tests always set it to a temp file.
 - `npm run desktop` builds the page (`npm run build:renderer`: Vite, `packages/desktop/vite.config.ts`, from `src/renderer/index.html` into the gitignored `packages/desktop/build/`; the window loads `build/index.html`) and opens the Electron window on the same database as the CLI. The Electron binary (~260MB) is downloaded on first use, not at install, and checked against the checksums in the package.
 - `npm run dev` is `npm run desktop` with the page served by Vite's dev server (`packages/desktop/dev.ts`): a change under `src/renderer/` reloads the window (CSS is swapped in place). Main-process changes still need a restart.
 - `npm run typecheck` runs `tsc` twice (no output files): the Node config, and `packages/desktop/src/renderer/tsconfig.json` for the page (DOM types, no Node types). Node runs `.ts` directly but does not check types, so a test can pass with a type error: run both. CI runs both.
@@ -65,6 +65,15 @@
 - The commands always return true, so Tab never leaves the editor. `keepEdges` still refuses changes at the bottom edge while rows below are not loaded.
 - Saving needs nothing new: `planSave` already moves any block whose parent or order changed. `test/outline.test.ts` checks each command against what it means for the rows; the save tests' random edits do the same row changes against the database.
 
+## Folding (step 15c)
+
+- Whether a block is folded is `blocks.collapsed`, stored on the block. It is how the block is shown, not what it says: `Store.fold` writes its own op (kind `fold`, patch `{ collapsed }`) and keeps `rev`, so a fold never conflicts with an edit or move made from the rev before it. Never fold through `Store.change` or bump `rev` for it.
+- The trigger `blocks_rev_steps` (migration 8) allows a change that keeps `rev` only if `collapsed` changed and every other column it names is unchanged. A column added to `blocks` later must be added to that list (in a new migration), or a "fold" could change it without a rev.
+- Page reads never go inside a folded block: `rowsBefore` (`deepestLast`), `rowsAfter` (`below`) and `outline` each check `collapsed`. A new way of reading the page must too, or a folded block with thousands of rows costs thousands of rows.
+- On the page a folded block holds only its line (`collapsed` attribute, `data-folded`, marked ▸ in page.css). `keepFolded` (renderer/fold.ts) refuses any edit that leaves a folded block holding a block: it would be saved after the rows the page never loaded, then hidden. Do not weaken it; to put something inside, the block must be unfolded first (step 15d).
+- A stub that opens (insertChunk) is never folded, even if it was folded elsewhere since its rows were loaded: it holds them.
+- `PageRow.collapsed` is present only when true.
+
 ## Editor (Tiptap, ADR 0002)
 
 - One document. A `block` node holds its `line` first, then the blocks under it (`line block*`), mirroring `parent_id`. The document (and a stub) is `block+ | (stub block*)`: `block+` stays first, because ProseMirror fills gaps with the first type listed.
@@ -81,8 +90,8 @@
 
 - Every change to `blocks` is preceded, in the same transaction, by its row in `ops`, and the block's `last_op_lseq` points at it. Use `Store` methods; raw `INSERT`/`UPDATE` on `blocks` fails.
 - `ops` are append-only. `blocks` are never hard-deleted.
-- Every change bumps `blocks.rev` by exactly 1 (trigger). Writers pass the rev they read (`baseRev`); a mismatch is a `ConflictError` and nothing is written. Never retry by re-reading the rev and overwriting without showing the user.
-- Deleting sets `deleted_at` (op kind `delete`); `restore` clears it. Deleted blocks keep their position and still count when computing order keys. Page reads filter `deleted_at IS NULL`. All changes after creation go through `Store.change`.
+- Every change bumps `blocks.rev` by exactly 1 (trigger), except a fold (below). Writers pass the rev they read (`baseRev`); a mismatch is a `ConflictError` and nothing is written. Never retry by re-reading the rev and overwriting without showing the user.
+- Deleting sets `deleted_at` (op kind `delete`); `restore` clears it. Deleted blocks keep their position and still count when computing order keys. Page reads filter `deleted_at IS NULL`. All changes after creation go through `Store.change`, except a fold (`Store.fold`).
 - Several writes that belong together go in `Store.transaction(fn)`. Inside it each `Store` write is a savepoint: a failed one (stale rev, say) undoes only itself, and the caller may catch it and go on.
 - Nesting: a block points at its parent (`parent_id`, NULL = top level). A `Place` is `{ after }`, `{ before }` (same parent as that block) or `{ parent }` (last under it). `move` (op kind `move`) sets `parent_id` and `order_key`; children follow because they point at it. A block with a deleted ancestor is out of sight: it cannot be changed, restored or written next to. A parent that is the block itself or inside it is refused in `Store` (`CycleError`) and by the trigger `blocks_no_cycle`.
 - Search: `plain_text` is derived from `content` (set by `Store` on every write, never in an op patch). `blocks_fts` (FTS5, `trigram`) reads it by `rid`, kept in step by triggers. `rid` and `id` never change (trigger). Words under 3 characters cannot use trigrams; `search` matches them with `LIKE`. A migration that rebuilds `blocks` must keep `rid` and write out every index and trigger again (see migration 7).

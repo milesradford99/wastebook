@@ -58,6 +58,8 @@ h2 {
   user-select: none;
 }
 .block .block { margin-left: -2em; }
+/* A folded block (step 15c): what it holds is not shown. */
+.block[data-folded] > .line::before { content: "▸ "; color: var(--muted); user-select: none; }
 .line { min-height: 1.6em; overflow-wrap: anywhere; }
 .note { color: var(--muted); }
 /* A block whose change was refused: the time column says so in words, not only in colour. */

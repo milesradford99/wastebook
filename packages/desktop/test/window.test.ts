@@ -14,7 +14,7 @@ const skip = process.platform === 'linux' && !process.env.DISPLAY ? 'no display'
 
 type Row = { depth: number; id: string | null; time: string; text: string; unsaved: boolean };
 type Crumb = { depth: number; time: string; text: string };
-type Seen = { days: string[]; rows: Row[]; stubs: string[]; path: Crumb[]; pathBottom: number; topRow: string | null; images: number; scrollY: number; atBottom: boolean; notice: string;
+type Seen = { days: string[]; rows: Row[]; stubs: string[]; folded: { text: string; marker: string; holds: number }[]; path: Crumb[]; pathBottom: number; topRow: string | null; images: number; scrollY: number; atBottom: boolean; notice: string;
   focusedAtOpen: boolean; page: { require: string; process: string; api: string[] };
   scrolls: { id: string; before: number; after: number }[];
   sweep: { stops: number; misses: unknown[] };
@@ -426,4 +426,48 @@ test('Tab and Shift+Tab indent and outdent, ⌥⇧↑ moves a block up past its 
   assert.deepEqual(view(seen.rows), ['丙', '  丁', '甲', '乙！']);
   assert.deepEqual(seen.db, ['丙', '  丁', '甲', '乙！'], 'saved as shown');
   assert.equal(seen.focused, true, 'Tab never sent the caret out of the editor');
+});
+
+test('a folded block shows as one marked line: what it holds is never loaded, nothing can be put inside it, and typing in it is saved', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('之前'), { now: at(6, 8, 0) });
+  const big = store.add(text('三千行的读书笔记'), { now: at(6, 8, 1) });
+  store.transaction(() => { for (let i = 0; i < 3000; i++) store.add(text(`第 ${i} 行`), { parent: big.id, now: at(6, 8, 2) }); });
+  store.add(text('之后'), { now: at(6, 9, 0) });
+  store.fold(big.id, true);
+  store.close();
+  const seen = await open(db, [
+    { caret: 2, at: 'end' }, { key: 'Tab' }, // 之后 under the folded block: refused
+    { caret: 1, at: 'end' }, { type: '（已读完）' },
+    { wait: 900 },
+  ]);
+  assert.deepEqual(view(seen.rows), ['之前', '三千行的读书笔记（已读完）', '之后'], 'the 3000 lines are not on the page, and Tab changed nothing');
+  assert.deepEqual(seen.folded, [{ text: '三千行的读书笔记（已读完）', marker: '"▸ "', holds: 0 }]);
+  assert.equal(seen.focused, true);
+  const s = new Store(db);
+  const b = s.get(big.id)!;
+  assert.deepEqual([b.rev, b.collapsed, s.outline([b]).length], [2, true, 1], 'saved, still folded, its lines still inside it');
+  assert.equal(s.rowsAfter(big.id, 1).rows[0]!.block.parentId, null, 'and 之后 is still at the top level');
+  s.close();
+});
+
+test('folded elsewhere while the window is open (`wb fold`): typing in that block and in a line inside it is saved, no conflict', { skip }, async () => {
+  const { db, store } = scratch();
+  const p = store.add(text('项目'), { now: at(6, 8, 0) });
+  const c1 = store.add(text('第一件'), { parent: p.id, now: at(6, 8, 1) });
+  store.add(text('别的'), { now: at(6, 8, 2) });
+  store.close();
+  const seen = await open(db, [
+    { externalFold: 0 },
+    { caret: 0, at: 'end' }, { type: '，还在做' },
+    { caret: 1, at: 'end' }, { type: '：完成' },
+    { wait: 900 },
+  ]);
+  assert.deepEqual(view(seen.rows), ['项目，还在做', '  第一件：完成', '别的'], 'the page goes on showing what it loaded');
+  assert.deepEqual(seen.rows.map((r) => r.unsaved), [false, false, false], 'nothing marked 未存: a fold is not an edit');
+  assert.equal(seen.notice, '');
+  const s = new Store(db);
+  assert.deepEqual([s.get(p.id)!.collapsed, s.get(p.id)!.rev, s.get(c1.id)!.rev], [true, 2, 2]);
+  assert.deepEqual(seen.db, ['项目，还在做', '别的'], 'the database, read as a page, has it folded');
+  s.close();
 });

@@ -8,8 +8,8 @@ import type { PageRow } from '../rows.ts';
 export type DocJSON = { type: string; attrs?: Record<string, unknown>; content?: DocJSON[]; text?: string };
 
 const line = (text: string): DocJSON => ({ type: 'line', content: text ? [{ type: 'text', text }] : [] });
-export const block = (blockId: string | null, createdAt: number | null, text: string): DocJSON =>
-  ({ type: 'block', attrs: { blockId, createdAt }, content: [line(text)] });
+export const block = (blockId: string | null, createdAt: number | null, text: string, collapsed = false): DocJSON =>
+  ({ type: 'block', attrs: { blockId, createdAt, collapsed }, content: [line(text)] });
 
 // A block whose line is further up, not loaded: it holds only the blocks under
 // it. Its text is kept for the path at the top of the window (path.ts), never
@@ -34,7 +34,7 @@ export function rowsToDoc(rows: PageRow[], context: PageRow[] = []): DocJSON {
   for (const r of rows) {
     const parent = r.depth === 0 ? doc : open[r.depth - 1];
     if (!parent) throw new Error(`row ${r.id} is at depth ${r.depth}, but no row before it is at depth ${r.depth - 1}`);
-    const b = block(r.id, r.createdAt, r.text);
+    const b = block(r.id, r.createdAt, r.text, r.collapsed === true);
     parent.content!.push(b);
     open[r.depth] = b;
     open.length = r.depth + 1;

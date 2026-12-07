@@ -19,7 +19,8 @@ type Action =
   | { wait: number } // ms, e.g. to let the autosave run
   | { navigate: string } // the page tries to go to this URL; the window must refuse
   | { serverReload: true } // print SMOKE-RELOAD-PLEASE (the test then has the dev server tell the page to reload) and wait until the page is back
-  | { external: { block: number; text: string } }; // another writer edits the n-th row's block in the database
+  | { external: { block: number; text: string } } // another writer edits the n-th row's block in the database
+  | { externalFold: number }; // another writer folds the n-th row's block in the database (`wb fold`)
 
 // The database as the page shows it, read through a separate connection.
 function dbView(path: string): string[] {
@@ -151,6 +152,12 @@ app.whenReady().then(async () => {
       await sleep(a.wait);
       continue;
     }
+    if ('externalFold' in a) {
+      const s = new Store(process.env.WASTEBOOK_DB!);
+      s.fold(pageBefore(s, null, 1_000_000).rows[a.externalFold]!.id, true);
+      s.close();
+      continue;
+    }
     if ('external' in a) {
       const s = new Store(process.env.WASTEBOOK_DB!);
       const target = pageBefore(s, null, 1_000_000).rows[a.external.block]!;
@@ -207,6 +214,10 @@ app.whenReady().then(async () => {
       return { depth, id: b.dataset.blockId || null, time: b.dataset.time || '', text: b.querySelector(':scope > .line').textContent, unsaved: b.classList.contains('unsaved') };
     }),
     stubs: [...document.querySelectorAll('.stub')].map((b) => b.dataset.blockId),
+    folded: [...document.querySelectorAll('.block[data-folded]')].map((b) => {
+      const line = b.querySelector(':scope > .line');
+      return { text: line.textContent, marker: getComputedStyle(line, '::before').content, holds: b.querySelectorAll('.block').length };
+    }),
     path: [...document.querySelectorAll('.path > .crumb')].map((c) => ({ depth: Number(c.dataset.depth), time: c.dataset.time, text: c.textContent })),
     pathBottom: document.querySelector('.path')?.getBoundingClientRect().bottom ?? 0,
     // The first line whose bottom is below the path: the row you are reading at the top of the window.

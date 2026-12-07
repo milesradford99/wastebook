@@ -12,6 +12,9 @@
 //   wb move <ref> --after <ref2>   move block <ref> (and everything under it) right after <ref2>
 //   wb move <ref> --under <ref2>   ... last under <ref2>
 //   wb move <ref> --top            ... to the bottom of the page, at the top level
+//   wb fold <ref>                  fold a block: tail shows it (marked ▸) but not what is
+//                                  inside it. Not an edit: its rev stays the same
+//   wb unfold <ref>                show what is inside it again
 //   wb trash [n]                   print the n most recently deleted blocks (default 10)
 //   wb tail [n]                    print the last n top-level blocks (default 10) and what
 //                                  sits under them, in page order, indented by depth
@@ -44,7 +47,7 @@ function stamp(ms: number): string {
 const INDENT = '    ';
 
 function line(b: Block, depth = 0): string {
-  return `${stamp(b.createdAt)}  ${ref(b.id)}  r${b.rev}  ${INDENT.repeat(depth)}${plainText(b.content)}`;
+  return `${stamp(b.createdAt)}  ${ref(b.id)}  r${b.rev}  ${INDENT.repeat(depth)}${b.collapsed ? '▸ ' : ''}${plainText(b.content)}`;
 }
 
 
@@ -151,6 +154,19 @@ if (cmd === 'add') {
   } finally {
     store.close();
   }
+} else if (cmd === 'fold' || cmd === 'unfold') {
+  const code = args[0];
+  if (!code) fail(`wb ${cmd}: which block? give the code tail prints`);
+  const id = resolve(`wb ${cmd}`, code);
+  const store = open();
+  try {
+    console.log(`${cmd}ed  ${line(store.fold(id, cmd === 'fold'))}`);
+  } catch (e) {
+    if (e instanceof NotFoundError) fail(`wb ${cmd}: ${e.message}`);
+    throw e;
+  } finally {
+    store.close();
+  }
 } else if (cmd === 'trash') {
   const store = open();
   for (const b of store.trash(count(args[0], 'wb trash'))) console.log(line(b));
@@ -172,12 +188,13 @@ if (cmd === 'add') {
     const p = op.patch;
     const what = p.content ? plainText(p.content)
       : op.kind === 'move' ? (p.parent_id ? `→ under ${ref(p.parent_id)}` : '→ top level')
+      : op.kind === 'fold' ? (p.collapsed ? 'folded' : 'unfolded')
       : '';
     console.log(`#${op.lseq}  ${stamp(op.at)}  ${op.kind}  ${ref(op.entityId)}  ${what}`);
   }
   store.close();
 } else {
   fail('usage: wb add [--after <ref> | --under <ref>] <text...> | wb edit [--rev <r>] <ref> <text...> | ' +
-    'wb move <ref> --after <ref2> | --under <ref2> | --top | wb rm <ref> | wb restore <ref> | ' +
+    'wb move <ref> --after <ref2> | --under <ref2> | --top | wb rm <ref> | wb restore <ref> | wb fold|unfold <ref> | ' +
     'wb trash [n] | wb tail [n] | wb search <words...> | wb log [after]');
 }

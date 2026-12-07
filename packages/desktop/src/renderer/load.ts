@@ -139,8 +139,10 @@ export function insertChunk(tr: Transaction, chunk: PageChunk): boolean {
       continue;
     }
     // Wrap what the stub holds in the full block: its line and the new children first.
+    // Never folded, even if it was folded elsewhere since its rows were
+    // loaded: it holds them, so the page shows it open (keepFolded).
     const head = [from.firstChild!, ...kids];
-    const block = from.type.create(from.attrs, Fragment.fromArray(head));
+    const block = from.type.create({ ...from.attrs, collapsed: false }, Fragment.fromArray(head));
     const insertAt = 1 + head.reduce((n, c) => n + c.nodeSize, 0);
     tr.step(new ReplaceAroundStep(pos, pos + stub.nodeSize, pos + 1, pos + stub.nodeSize - 1, new Slice(Fragment.from(block), 0, 0), insertAt, true));
   }
@@ -176,7 +178,7 @@ export function insertBelow(tr: Transaction, chunk: PageBelow): boolean {
   for (const r of chunk.rows) {
     const parent = r.depth === 0 ? -1 : open[r.depth - 1];
     if (parent === undefined) return false;
-    const node = block(r.id, r.createdAt, r.text);
+    const node = block(r.id, r.createdAt, r.text, r.collapsed === true);
     if (typeof parent === 'number') { const l = atEdge.get(parent) ?? []; l.push(node); atEdge.set(parent, l); }
     else parent.content!.push(node);
     open[r.depth] = node;
