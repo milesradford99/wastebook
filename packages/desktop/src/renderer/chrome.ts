@@ -10,36 +10,19 @@
 // menu; the page only shows them (applySettings).
 import { THEMES, type Appearance, type Settings, type SettingsPatch, type ThemeId } from '../rows.ts';
 import { clock, offsetOf, timeOf } from './clock.ts';
+import { icon, PATHS } from './icons.ts';
 
 export type ChromeApi = {
   settings(): Promise<Settings>;
   setSettings(patch: SettingsPatch): Promise<Settings>;
 };
 
-const SVG = 'http://www.w3.org/2000/svg';
-
-/** A small line icon, 16 by 16, in the text's colour. Paths only: built with the DOM, never from HTML. */
-function icon(paths: string[], fill = false): SVGSVGElement {
-  const svg = document.createElementNS(SVG, 'svg');
-  svg.setAttribute('viewBox', '0 0 16 16');
-  svg.setAttribute('width', '16');
-  svg.setAttribute('height', '16');
-  svg.setAttribute('aria-hidden', 'true');
-  for (const d of paths) {
-    const p = document.createElementNS(SVG, 'path');
-    p.setAttribute('d', d);
-    if (fill) p.setAttribute('fill', 'currentColor');
-    svg.append(p);
-  }
-  return svg;
-}
-
 const ICONS = {
-  search: () => icon(['M7 2.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 1 0 0-9Z', 'M10.3 10.3 13.5 13.5']),
-  pin: () => icon(['M6 2.5h4l-.6 4 2.1 2.1v1H4.5v-1L6.6 6.5Z', 'M8 9.6v4']),
-  sun: () => icon(['M8 5a3 3 0 1 0 0 6a3 3 0 1 0 0-6Z', 'M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M3.2 12.8l1.1-1.1M11.7 4.3l1.1-1.1']),
-  moon: () => icon(['M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8Z']),
-  gear: () => icon(['M8 5.8a2.2 2.2 0 1 0 0 4.4a2.2 2.2 0 1 0 0-4.4Z', 'M8 1.5l1.1 1.7 2-.4.4 2 1.7 1.1-1 1.8 1 1.8-1.7 1.1-.4 2-2-.4L8 14.5l-1.1-1.8-2 .4-.4-2-1.7-1.1 1-1.8-1-1.8 1.7-1.1.4-2 2 .4Z']),
+  search: () => icon([...PATHS.search]),
+  pin: () => icon([...PATHS.pin]),
+  sun: () => icon([...PATHS.sun]),
+  moon: () => icon([...PATHS.moon]),
+  gear: () => icon([...PATHS.settings]),
 };
 
 function button(cls: string, label: string, ic: SVGSVGElement, onPress: () => void): HTMLButtonElement {

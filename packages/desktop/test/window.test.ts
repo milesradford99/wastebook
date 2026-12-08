@@ -23,7 +23,7 @@ type Seen = { bars: Bar[]; days: string[]; rows: Row[]; types: string[]; marked:
   focused: boolean; selection: { block?: string; text?: string }; // per sweep action: stops where the path left out a block the row below it sits in // per scrollTo action: a line's place on screen, before and after loading
   url: string; urlAtEnd: string; reloads: number; logs: string[]; // where the page came from (and was at the end); how many times it reloaded; what it logged
   lefts: { left: number; scrollbar: number }[]; // per measure action: where the page's column starts, and how wide the scrollbar is
-  refs: string[][]; links: (string | null)[][]; cited: string[]; picker: string[] | null; opened: string[];
+  refs: string[][]; links: (string | null)[][]; cited: string[]; picker: string[] | null; slash: { items: string[]; chosen: number } | null; opened: string[];
   search: { value: string; focused: boolean; items: string[]; chosen: number; where: string[] } | null; // step 18 // step 17: what references show, link addresses, how many refer to each row, the open box, links opened
   db: string[] }; // the database, read by a second connection just before the window closes
 
@@ -827,6 +827,58 @@ test('selecting words shows the format bar over them (after the mouse is let go)
   assert.deepEqual(seen.marked.slice(0, 3), want);
   assert.deepEqual(seen.db.slice(0, 3), want, 'saved as marks');
   assert.deepEqual(seen.rows.slice(0, 3).map((r) => r.unsaved), [false, false, false]);
+  assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
+});
+
+test('the format bar links selected words through its own field; Escape there leaves them as they were', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('看文档再说'), { now: at(6, 8, 0) });
+  store.add(text('别的'), { now: at(6, 8, 1) });
+  store.close();
+  const seen = await open(db, [
+    // A press inside a selection drags it, so each selecting starts from a caret elsewhere.
+    { selectText: { row: 0, from: 1, to: 3 } }, { bar: 'link' }, { type: 'nope' }, { key: 'Escape' }, { snapBar: true }, // 文档, nothing linked
+    { caret: 1, at: 'end' }, { selectText: { row: 0, from: 1, to: 3 } }, { bar: 'link' }, { type: 'javascript:alert(1)' }, { key: 'Enter' }, { snapBar: true }, { key: 'Escape' }, // refused: the field stays
+    { caret: 1, at: 'end' }, { selectText: { row: 0, from: 1, to: 3 } }, { bar: 'link' }, { type: 'example.com/docs' }, { key: 'Enter' }, { snapBar: true },
+    { wait: 800 },
+  ]);
+  assert.deepEqual(seen.links[0], ['https://example.com/docs']);
+  assert.deepEqual(seen.db.slice(0, 2), ['看[文档](https://example.com/docs)再说', '别的']);
+  const snaps = seen.bars.filter((x) => !('whilePressed' in x));
+  assert.deepEqual([snaps[0]!.shown, snaps[0]!.selected, snaps[0]!.focused], [true, '文档', true], 'Escape in the field: back to the buttons, the words still selected');
+  assert.deepEqual([snaps[1]!.shown, snaps[1]!.focused], [true, false], 'an address that cannot be a link: the field stays, with the focus');
+  const last = snaps.at(-1)!;
+  assert.deepEqual([last.shown, last.selected, last.focused], [true, '文档', true], 'linked: the words still selected in the editor, the bar back to its buttons');
+  assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
+});
+
+test('a / at the start of a line opens a menu of what the block can be; typing narrows it, Enter or a click takes one, Escape leaves the /', { skip }, async () => {
+  const fresh = () => {
+    const { db, store } = scratch();
+    store.add(text('周五前给王总回复报价'), { now: at(6, 8, 0) });
+    store.add(text('最后一行'), { now: at(6, 8, 1) });
+    store.close();
+    return db;
+  };
+  const newLine = [{ caret: 1, at: 'end' }, { key: 'Enter' }] as const;
+  const all = await open(fresh(), [...newLine, { type: '/' }]);
+  assert.deepEqual(all.slash, { items: ['正文', '一级标题', '二级标题', '三级标题', '待办', '引述', '引用'], chosen: 0 });
+  const h2 = await open(fresh(), [...newLine, { type: '/h' }, { key: 'Down' }]);
+  assert.deepEqual(h2.slash, { items: ['一级标题', '二级标题', '三级标题'], chosen: 1 }, 'narrowed; ↓ chooses the next');
+  const escaped = await open(fresh(), [...newLine, { type: '/' }, { key: 'Escape' }, { type: 'a' }]);
+  assert.equal(escaped.slash, null, 'Escape closes it, and it stays closed while typing on');
+  const seen = await open(fresh(), [
+    ...newLine, { type: '/h2' }, { key: 'Enter' }, { type: '计划' },
+    { key: 'Enter' }, { type: '、待办' }, { key: 'Enter' }, { type: '买票' }, // as the Chinese input method types /
+    { key: 'Enter' }, { type: '/' }, { pick: 5 }, { type: '一句话' }, // 引述, by the mouse, on the to-do Enter made
+    { key: 'Enter' }, { type: '/' }, { pick: 0 }, { type: '正文' }, // 正文 on a plain block: plain still
+    { key: 'Enter' }, { type: '/' }, { key: 'Escape' }, { type: 'a' },
+    { key: 'Enter' }, { type: '/引用' }, { key: 'Enter' }, { type: '王总回复' }, { wait: 400 }, { key: 'Enter' },
+    { key: 'Enter' }, { type: '/ref' }, { key: 'Enter' }, { wait: 300 }, { key: 'Escape' }, { type: '留下' }, // Escape in the (( box: its (( goes too
+    { wait: 1200 },
+  ]);
+  assert.equal(seen.slash, null);
+  assert.deepEqual(seen.db, ['周五前给王总回复报价', '最后一行', '## 计划', '[ ] 买票', '> 一句话', '正文', '/a', '((周五前给王总回复报价))', '留下']);
   assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
 });
 

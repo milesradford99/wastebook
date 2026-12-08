@@ -349,6 +349,12 @@ export function queryAt(state: EditorState): { from: number; to: number; query: 
 
 const searchKey = new PluginKey('refSearch');
 
+/**
+ * Where the / menu's 引用 put a '((' (slash.ts), so the box opens. Escape
+ * then takes that '((' out again, as if it had never been asked for.
+ */
+export const fromMenu: { at: number } = { at: -1 };
+
 export const RefSearch = Extension.create({
   name: 'refSearch',
   priority: 1000, // its keys (↑ ↓ Enter Escape, while the box is open) come before the editor's own
@@ -362,6 +368,7 @@ export const RefSearch = Extension.create({
       const view = editor.view;
       const q = queryAt(view.state);
       close();
+      fromMenu.at = -1;
       if (!q) return;
       const node = view.state.schema.nodes[BLOCK_REF]!.create({ refId: f.id, text: f.text });
       view.dispatch(view.state.tr.replaceWith(q.from, q.to, node).scrollIntoView());
@@ -402,7 +409,14 @@ export const RefSearch = Extension.create({
               if (f) { pick(f); return true; }
               return event.key === 'Tab'; // nothing to choose: Enter is Enter; Tab does nothing
             }
-            if (event.key === 'Escape') { dismissed = queryAt(view.state)?.from ?? -1; close(); return true; }
+            if (event.key === 'Escape') {
+              const q = queryAt(view.state);
+              close();
+              if (q && q.from === fromMenu.at) view.dispatch(view.state.tr.delete(q.from, q.from + 2)); // the menu's '((' out again
+              else dismissed = q?.from ?? -1;
+              fromMenu.at = -1;
+              return true;
+            }
             return false;
           },
           handleDOMEvents: { blur: () => { close(); return false; } },

@@ -47,7 +47,7 @@ type Action =
   // with the real mouse; note what the bar shows (in `bars`); scroll so the
   // n-th row's line starts this many pixels from the window's top.
   | { selectText: { row: number; from: number; to: number } }
-  | { bar: 'bold' | 'italic' | 'strike' | 'code' }
+  | { bar: 'bold' | 'italic' | 'strike' | 'code' | 'link' }
   | { snapBar: true }
   | { rowTop: { row: number; y: number } }
   // A picture of the window, in the light or dark theme, written as PNG to
@@ -484,7 +484,7 @@ app.whenReady().then(async () => {
       const p = await js(`(() => {
         const bar = document.querySelector('.format-bar');
         if (bar.hidden) throw new Error('no format bar to press ${a.bar} on');
-        const r = bar.querySelector('[data-mark="${a.bar}"]').getBoundingClientRect();
+        const r = bar.querySelector('[data-act="${a.bar}"]').getBoundingClientRect();
         return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
       })()`);
       wc.sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y });
@@ -500,7 +500,8 @@ app.whenReady().then(async () => {
         const s = getSelection();
         const sel = s.rangeCount ? s.getRangeAt(0).getBoundingClientRect() : null;
         const r = bar.getBoundingClientRect();
-        const marks = (q) => [...bar.querySelectorAll(q)].map((b) => b.dataset.mark);
+        const marks = (q) => [...bar.querySelectorAll(q)].filter((b) => b.dataset.mark).map((b) => b.dataset.mark); // the format buttons; the others: acts
+        const acts = (q) => [...bar.querySelectorAll(q)].filter((b) => !b.dataset.mark).map((b) => b.dataset.act);
         return {
           shown: !bar.hidden, side: bar.dataset.side ?? null,
           pressed: marks('[aria-pressed="true"]'), disabled: marks(':disabled'),
@@ -706,6 +707,9 @@ app.whenReady().then(async () => {
     links: [...document.querySelectorAll('.block:not(.stub) > .line')].map((l) => [...l.querySelectorAll('a')].map((x) => x.getAttribute('href'))),
     cited: [...document.querySelectorAll('.block:not(.stub)')].map((b) => b.querySelector(':scope > .cited')?.textContent ?? ''),
     picker: (() => { const p = document.querySelector('.picker:not([hidden])'); return p ? [...p.querySelectorAll('.words, .hint')].map((x) => x.textContent) : null; })(),
+    // The / menu, if open: its items' names and which one is chosen.
+    slash: (() => { const m = document.querySelector('.picker.slash:not([hidden])'); if (!m) return null;
+      const items = [...m.querySelectorAll('.item')]; return { items: items.map((x) => x.querySelector('.name').textContent), chosen: items.findIndex((x) => x.classList.contains('chosen')) }; })(),
     focused: document.activeElement?.classList.contains('ProseMirror') ?? false,
     // Step 18: the search box, if open: what is typed in it, its items' words (or its hint), which one is chosen, the path of each.
     search: (() => { const b = document.querySelector('.search-box:not([hidden])'); if (!b) return null;

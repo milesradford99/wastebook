@@ -9,6 +9,7 @@ import { parseType, type DocJSON } from './doc.ts';
 import type { BlockType } from '../rows.ts';
 import { Link, Marks } from './marks.ts';
 import { BlockRef, Cited, RefSearch } from './refs.ts';
+import { SlashMenu } from './slash.ts';
 import { BlockKinds, clearTypeAtStart, clearTypeWhenEmpty, setType, typeAfterEnter } from './kinds.ts';
 import { keepEdges } from './load.ts';
 import { Dragging } from './drag.ts';
@@ -273,7 +274,7 @@ export const redrawTimes = (editor: Editor): void => {
 };
 
 /** The editor's schema and behaviour, without a window: tests build the schema from this with `getSchema`. */
-export const extensions = [Doc, Text, Line, Block, Stub, Images, PasteText, EditingBlock, History, Days, FoldToggles, Dragging, BlockKinds, ...Marks, Link, BlockRef, RefSearch, Cited];
+export const extensions = [Doc, Text, Line, Block, Stub, Images, PasteText, EditingBlock, History, Days, FoldToggles, Dragging, BlockKinds, ...Marks, Link, BlockRef, RefSearch, SlashMenu, Cited];
 
 export function createEditor(element: HTMLElement, content: DocJSON, more: Extension[] = []): Editor {
   return new Editor({

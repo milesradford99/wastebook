@@ -34,7 +34,7 @@
   --code-ink: #eb5757;
   --warn: #b25000;
   --bar-bg: #ffffff;          /* boxes over the page: format bar, (( box, search, settings */
-  --chrome-bg: rgb(255 255 255 / 0.86); /* the top bar and the path */
+  --chrome-bg: rgb(255 255 255 / 0.86); /* the top bar */
   --bullet: rgb(55 53 47 / 0.85);
   --bullet-size: 5px;
   --quote-bar: var(--ink);
@@ -54,6 +54,11 @@
   --time-opacity: 0.45;
   --radius: 4px;
   --bar-h: 38px;              /* the window's top bar */
+  /* The path (and the top bar while the path shows): solid, so nothing on
+     the page shows through it, and a shade off the page, just enough to tell
+     it from the lines scrolling under it. From each theme's own colours. */
+  --path-bg: color-mix(in srgb, var(--bg) 97%, var(--ink));
+  --path-ink: color-mix(in srgb, var(--ink) 82%, var(--path-bg));
 }
 /* Bear: Red Graphite. Avenir Next, red bullets, links and marks. */
 [data-theme="bear"] {
@@ -461,11 +466,14 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
   left: 0;
   right: 0;
   top: 0;
-  z-index: 1;
-  background: var(--chrome-bg);
-  -webkit-backdrop-filter: saturate(180%) blur(14px);
-  backdrop-filter: saturate(180%) blur(14px);
+  z-index: 2; /* over what the page lifts to 1 (to-do boxes, fold toggles, counts); under the format bar and boxes (3) */
+  /* Its height stays the crumbs plus the 1px hairline, nothing more: path.ts
+     settles the path by the rows that height uncovers, and the window tests'
+     sweep found it picking the wrong row with any other height. */
+  background: var(--path-bg);
+  color: var(--path-ink);
   border-bottom: 1px solid var(--rule);
+  box-shadow: 0 6px 12px -10px rgb(0 0 0 / 0.28); /* a short soft shadow: it lies over the page, not in it */
 }
 .path:empty { display: none; }
 .crumb {
@@ -480,6 +488,10 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
   overflow: hidden;
   text-overflow: ellipsis;
   user-select: none;
+  /* The guide lines of the levels above, where the page draws them (one per
+     level, 1.5em apart, through each bullet's middle), so the crumbs read as
+     the same tree. The crumbs sit flush, so the lines join up. */
+  background: repeating-linear-gradient(to right, var(--rule) 0 1px, transparent 1px 1.5em) no-repeat calc(24px + 0.75em) 0 / calc(var(--depth) * 1.5em) 100%;
 }
 .crumb::before { /* the bullet, where it is on the page */
   content: '';
@@ -490,6 +502,7 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
   height: var(--bullet-size);
   border-radius: 50%;
   background: var(--bullet);
+  opacity: 0.75;
 }
 .crumb::after { /* the time, at the right as on the page */
   content: attr(data-time);
@@ -519,37 +532,55 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 
 /*
  * The format bar (format-bar.ts, step 16e): floats over selected words, with
- * the four formats of step 16d. Fixed, placed by script; above the path bar.
+ * the formats of step 16d and a link. Fixed, placed by script; above the path bar.
  */
 .format-bar {
   position: fixed;
   z-index: 3;
   display: flex;
-  gap: 2px;
+  gap: 1px;
   padding: 3px;
   background: var(--bar-bg);
-  border: 1px solid var(--rule);
   border-radius: 8px;
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.14);
+  /* A hairline ring and a soft drop, as the other boxes over the page. */
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 10%, transparent), 0 6px 16px -4px rgb(0 0 0 / 0.16);
 }
 .format-bar[hidden] { display: none; }
+/* Four square buttons, each the same kind of line icon as the top bar's, in one colour. */
 .format-bar button {
-  min-width: 30px;
+  width: 28px;
   height: 28px;
-  padding: 0 6px;
+  display: grid;
+  place-items: center;
+  padding: 0;
   border: 0;
   border-radius: 5px;
   background: none;
-  color: var(--ink);
-  font: 600 14px/1 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  color: var(--muted);
+  transition: background-color 0.12s, color 0.12s;
 }
-.format-bar button:hover:not(:disabled) { background: var(--hover); }
-.format-bar button[aria-pressed="true"] { color: var(--accent); background: var(--selected); }
-.format-bar button:disabled { opacity: 0.3; }
-.format-bar [data-mark="bold"] { font-weight: 800; }
-.format-bar [data-mark="italic"] { font-style: italic; font-family: Georgia, "Times New Roman", serif; font-weight: 400; font-size: 15px; }
-.format-bar [data-mark="strike"] { text-decoration: line-through; font-weight: 400; }
-.format-bar [data-mark="code"] { font: 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.format-bar svg { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.format-bar [data-mark="bold"] svg { stroke-width: 1.8; }
+.format-bar button:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+.format-bar button[aria-pressed="true"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); }
+.format-bar button:disabled { opacity: 0.35; }
+/* Between the formats and the link. */
+.format-bar .sep { flex: none; width: 1px; margin: 6px 3px; background: var(--rule); }
+/* The link's address, typed in place of the buttons. */
+.format-bar .link-row { display: none; }
+.format-bar[data-mode="link"] > :not(.link-row) { display: none; }
+.format-bar[data-mode="link"] .link-row { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px 0 7px; color: var(--muted); }
+.format-bar .link-row input {
+  width: 240px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--ink);
+  font: 13px/28px var(--font);
+}
+.format-bar .link-row input[aria-invalid="true"] { color: var(--warn); }
 
 /* Links (step 17, marks.ts): in the accent colour, underlined faintly. A
    plain click edits the words, so the pointer is the text caret; with ⌘ held
@@ -654,6 +685,13 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .picker .when, .search-box .when { flex: none; font-variant-numeric: tabular-nums; }
 .picker .where + .when::before, .search-box .where + .when::before { content: '·'; margin-right: 8px; }
 .picker .hint { padding: 4px 10px 8px; color: var(--muted); }
+/* The / menu (slash.ts): narrower, one line an item: its icon, its name, the marker typing takes for it. */
+.picker.slash { width: 220px; padding: 4px; border-radius: 10px; }
+.picker.slash .item { display: flex; align-items: center; gap: 10px; padding: 5px 8px; border-radius: 6px; }
+.picker.slash svg { flex: none; color: var(--muted); fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.picker.slash .item.chosen svg { color: var(--ink); }
+.picker.slash .name { flex: 1; color: var(--ink); }
+.picker.slash .key { color: var(--muted); font: 11.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .picker .foot {
   position: sticky;
   bottom: -6px;
@@ -779,14 +817,14 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   -webkit-backdrop-filter: saturate(180%) blur(14px);
   backdrop-filter: saturate(180%) blur(14px);
   border-bottom: 1px solid transparent;
-  transition: border-color 0.15s;
+  transition: border-color 0.15s, background-color 0.15s;
   -webkit-app-region: drag;
   user-select: none;
 }
 .topbar.scrolled { border-bottom-color: var(--rule); }
 .topbar.no-lights { padding-left: 10px; }
-/* The path sits right under the bar, the same glass: one band at the top. */
-.topbar.scrolled:has(~ .path:not(:empty)) { border-bottom-color: transparent; }
+/* While the path shows, the bar is solid and the path's colour: one band at the top. */
+.topbar:has(~ .path:not(:empty)) { background: var(--path-bg); border-bottom-color: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .topbar .tools { display: flex; gap: 2px; -webkit-app-region: no-drag; }
 .tool {
   width: 28px;

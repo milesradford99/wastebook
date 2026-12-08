@@ -9,7 +9,7 @@ import { Store, text } from '@wastebook/core';
 import { pageBefore } from '../src/page.ts';
 import { extensions } from '../src/renderer/editor.ts';
 import { rowsToDoc, MARK_NAMES } from '../src/renderer/doc.ts';
-import { barFor, BUTTONS } from '../src/renderer/format-bar.ts';
+import { barFor, BUTTONS, hrefOf } from '../src/renderer/format-bar.ts';
 import { MARKS } from '../src/rows.ts';
 
 const schema = getSchema(extensions);
@@ -72,4 +72,26 @@ test('across blocks: the bar shows, and says what all the selected words have in
   const both = barFor(select(st, a.from, b.to));
   assert.ok(both);
   assert.deepEqual(pressed(both), []);
+});
+
+test('the link button: pressed on linked words, not possible over code', () => {
+  const s = new Store(':memory:');
+  s.add({ v: 1, runs: [{ t: '看 ' }, { t: '文档', h: 'https://example.com' }, { t: ' 和 ' }, { t: 'npm', m: ['code'] }] });
+  const st = EditorState.create({ doc: schema.nodeFromJSON(rowsToDoc(pageBefore(s, null, 100).rows)), schema });
+  const doc = find(st, '文档');
+  assert.deepEqual(barFor(select(st, doc.from, doc.to))!.link, { on: true, disabled: false });
+  const plain = find(st, '和');
+  assert.deepEqual(barFor(select(st, plain.from, plain.to))!.link, { on: false, disabled: false });
+  const code = find(st, 'npm');
+  assert.deepEqual(barFor(select(st, code.from, code.to))!.link, { on: false, disabled: true });
+});
+
+test('the link field takes an address as typed, a bare domain as https, and nothing else', () => {
+  assert.equal(hrefOf(' https://example.com/a?b=1 '), 'https://example.com/a?b=1');
+  assert.equal(hrefOf('example.com/docs'), 'https://example.com/docs');
+  assert.equal(hrefOf('mailto:a@b.cn'), 'mailto:a@b.cn');
+  assert.equal(hrefOf('javascript:alert(1)'), null, 'only http, https and mailto (linkOk)');
+  assert.equal(hrefOf('a@b.cn'), null, 'not a guess at mailto');
+  assert.equal(hrefOf('两个 词'), null);
+  assert.equal(hrefOf(''), null);
 });
