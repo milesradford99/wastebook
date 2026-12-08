@@ -30,6 +30,7 @@ Every string the user can see says what a thing is or what happened, in as few w
 ## Working here
 
 - Build in the order of `docs/milestones.md`, one step at a time; each step gets `docs/build-log/NN-name.md` with its acceptance card.
+- A build log's decisions are always one table with exactly these columns, never grouped lists: `| 决定 | 选了 | 其他选择 | 为什么没选 | 以后改的代价 |`, costliest first (`docs/milestones.md`, rule 5).
 - `docs/adr/` holds approved decisions. Read ADR 0001 before adding a table, and ADR 0004 before anything about items, the panel, or how agents read and write notes.
 - Rules for one area are in `.claude/rules/` and load when you open a file they cover. Agents that do not load them: read the one for the area before changing it.
   - `core.md`: the store, op log, schema, order keys, content and kinds as stored.
