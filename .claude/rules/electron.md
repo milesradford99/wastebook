@@ -1,0 +1,37 @@
+---
+paths:
+  - "packages/desktop/src/*.ts"
+  - "packages/desktop/src/preload.cjs"
+  - "packages/desktop/*.ts"
+  - "packages/desktop/package.json"
+  - "packages/desktop/src/renderer/index.html"
+---
+
+# Main process, preload, packaging (ADR 0003)
+
+## Boundaries
+
+- Only the main process opens the database. The page is sandboxed, context-isolated and has no Node; it reaches the main process only through `preload.cjs`. Keep that surface narrow, send plain values, and check what the page sends (`parseIds`, `parseId`, queries ≤ 200 characters). The window test asserts the list of calls.
+- `preload.cjs` stays plain CommonJS: sandboxed preloads cannot load `.ts` or ES modules.
+- No top-level `await` in an Electron entry file (`ready` fires only after it loads): use `app.whenReady().then(...)`.
+- The built page loads from `file://`: its paths stay relative (`base: './'`). The CSP in `index.html` allows only the app's scripts and styles, and images only from `wb-file:`. Never add `file:`, `'unsafe-inline'` or `'unsafe-eval'`.
+- The window never navigates (`will-navigate` refused; in dev, only a reload of the dev URL). Links open only through `openLink` (page.ts), which checks `linkOk` again; `shell.openExternal` is called nowhere else.
+- `save`, `page:fold` and `page:around` are synchronous IPC (`sendSync`) on purpose. Their handlers must always set `returnValue`, or the page hangs.
+
+## Dev server
+
+- The window loads `WASTEBOOK_DEV_URL` only if `parseDevUrl` accepts it: `http://localhost:<port>/` or `http://127.0.0.1:<port>/`, root only. Never widen it. The server listens on `localhost` only.
+- The dev server adds only `connect-src 'self'` to the CSP (the `apply: 'serve'` plugin in `vite.config.ts`), so dev shows what the CSP refuses; that is why Vite's error overlay is off. A reload saves first, like a close.
+
+## Data and packaging
+
+- Where data lives is fixed: packaged, `app.getPath('appData')/Wastebook/wastebook.db`; from the repo, `.local/dev.db`; `WASTEBOOK_DB` overrides both. Chromium's files go to `~/Library/Caches/Wastebook` (`userData`), never next to the data. `files/` and `backups/` sit next to the database and never move.
+- `npm run package` bundles the main process into one ES module (core inside; `electron` and `node:*` outside) and copies Electron's app. The packaged app runs no TypeScript: anything the main process imports must bundle (no `.ts` read at run time, no native module).
+- The packaged app holds a single-instance lock (only when packaged: tests start many Electrons). A newer database shows the refusal in a dialog.
+- The app's version is `packages/desktop/package.json`'s `version`.
+
+## Settings and images
+
+- Settings split by what they are: the time zone is data (`Store.setTimeZone`); appearance, theme and pinned are this computer's (`settings.json` next to the database, src/settings.ts). `settings:set` routes each key to its place. On first open the zone is set to the system's, once.
+- Image files are `files/<sha256>.<ext>`, written once (tmp then rename) by `putImage`, never changed or deleted. Bytes are checked here: `sniff` by content (never name or MIME), at most `MAX_IMAGE_BYTES`; HEIC goes through `/usr/bin/sips` (macOS) and is kept as JPEG.
+- The page reads pictures only as `wb-file://img/<name>`: `protocol.handle` answers only host `img` and a name `imageFile` accepts. Never widen it.

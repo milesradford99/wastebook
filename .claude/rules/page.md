@@ -1,0 +1,33 @@
+---
+paths:
+  - "packages/desktop/src/renderer/**"
+  - "packages/desktop/src/rows.ts"
+---
+
+# The page (ADR 0002)
+
+- One Tiptap document. A `block` node is `line block*`, mirroring `parent_id`. The document (and a stub) is `block+ | (stub block*)`: `block+` first, because ProseMirror fills gaps with the first type listed.
+- `blockId` never copies: `keepOnSplit: false`, never read from pasted HTML or a slice. Blocks made by Enter or paste have none until saved. The Enter handler in `editor.ts` exists for this; do not replace it with the default split.
+- Shapes shared with the main process live in `rows.ts`, which imports nothing. `doc.ts` (rows ↔ document) is pure and tested in Node; keep DOM code out. Node tests build the schema with `getSchema(extensions)`.
+- Show block text with `textContent`, never `innerHTML`. Tiptap's `injectCSS` stays off (the CSP blocks inline styles); ProseMirror's CSS is in `page.css`. Position things with CSSOM (`el.style.left`), which the CSP allows.
+- Name our Tiptap extensions so they never clash with Tiptap's built-ins (`paste`, `keymap`, `commands`...): a clash is only a warning and which wins is undefined. The window tests fail on page warnings.
+- Day headers, times, fold toggles, to-do boxes, pictures and reference text are decorations or node views, never document content: never saved.
+
+## Guards: never weaken
+
+- `keepEdges` (load.ts): no edit removes a stub (saving would delete the unloaded rows inside it), and while rows below are unloaded the bottom edge (`tailChain`) stays the same.
+- `keepFolded` (fold.ts): no folded block ends up holding a block. To put something inside, unfold it first (`fitOnly` / `fit`).
+- `keepImages` (kinds.ts): no step turns an image into another kind or back, or changes its file. Images come in only as new blocks (`imageTr`).
+- A block marked 未存 stops trimming, folding and jumping: those take rows off the page, which needs a clean page (`autosave.clean()`).
+
+## Keep what follows a block
+
+Move or change nodes in place (`ReplaceAroundStep`, attribute steps, `replaceSelection`), never by deleting and re-inserting the blocks the user is on: their caret, undo history and 未存 marks would stop following them. Loading, unloading, folding and jumps are loading transactions: not in undo history, no save scheduled.
+
+## Geometry everything measures from
+
+- A line is 24px; the column 680px; headings 34 / 30 / 26px. `--lh` is a block's first-line height: bullet, time, fold toggle and to-do box sit in its middle. Each level is 1.5em further in (a nested block moves left by half its `--pad`). drag.ts, path.ts and the window tests place the pointer from line rects: never change a line's own box for looks (the caret's background is `.line.editing::before`). Every theme keeps this geometry.
+- The window has no title bar: `.topbar` (`--bar-h`) is the drag region. Anything that measured from the window's top measures from the bar's bottom; a new fixed element at the top must too.
+- Centre a floating panel with `left: 0; right: 0; margin: 0 auto`, never `transform: translateX(-50%)` (an entrance animation replaces it).
+- No scrollbars anywhere; the day rail is how you find your place.
+- Icons (top bar, format bar, / menu) come from `icons.ts`: one 16px line set, one stroke width. Never text or a font as an icon.
