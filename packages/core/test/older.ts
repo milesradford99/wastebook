@@ -5,4 +5,4 @@
 export const WITHOUT_STEP_19 = `
   DROP TRIGGER blocks_kind_known; DROP TRIGGER blocks_kind_known_update; DROP TRIGGER blocks_fixed_kinds;
   DROP TRIGGER blocks_item_made; DROP TRIGGER blocks_response_made;
-  DROP TABLE surfacings; DROP TABLE item_blocks; DROP TABLE items; DROP TABLE changes; DROP TABLE reviews;`;
+  DROP TABLE surfacings; DROP TABLE item_blocks; DROP TABLE items; DROP TABLE versions;`;

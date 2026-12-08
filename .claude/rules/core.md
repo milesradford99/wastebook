@@ -39,9 +39,9 @@ paths:
 
 ## The panel (step 19, ADR 0004; written from step 20)
 
-- What the AI makes of the notes, all rebuildable from them, never blocks and never in `ops`: `items`, `item_blocks` (which blocks count toward an item: role `start` / `mention` / `result`, and why), `reviews` (each version of the panel: `seen_lseq`, the opening words; `undo` reviews name what they undo), `changes` (the panel's own log), `surfacings` (an item brought back on a day, and why).
-- Every write to `items` or `item_blocks` is described first by a row in `changes` (the row before and after as JSON, a non-empty why) in the one open review, and the write names it (`last_change`). Triggers allow only a write the newest change describes: never reuse a change, never write after its review closed. To undo a review, write its changes' `before`s back, newest first, in an `undo` review: `changes` only grows.
-- One open review per space (`reviews_one_open`). A closed review never changes; an open one changes only its opening words and its end. `changes` and `surfacings` are append-only; `reviews` are never deleted.
+- What the AI makes of the notes, all rebuildable from them, never blocks and never in `ops`: `versions` (1, 2, 3...: built on the one before, `seen_lseq`, the opening words; one that goes back names what it `undoes`), `items` and `item_blocks` (one row per item, or per block of an item, that a version changed, with why; `state = 'gone'` / `role = NULL` take one off), `surfacings` (an item brought back on a day, and why).
+- A review hands in its changes at once (`wb review done`, step 20) and they become the next version, in one transaction: the version row (saying how many rows it writes), then those rows. A hand-in that names a version older than the newest is refused, never merged. Nothing in these tables is ever updated or deleted (triggers); rows go only into the newest version, no more than it said. Going back is one more version that writes back what the bad one changed.
+- A version shows each item, and each block of an item, as its newest row at or before it (`PANEL_ITEMS_SQL`, `PANEL_BLOCKS_SQL`, `Store.panel`): what a version left alone shows as before. Read the panel only that way.
 - No later migration changes these tables (decided 2026-12-08). Old-database fixtures in tests take step 19 off with `WITHOUT_STEP_19` (`core/test/older.ts`); a later migration adds its own there.
 
 ## CLI (`wb`: also how agents read, step 18d, ADR 0004)

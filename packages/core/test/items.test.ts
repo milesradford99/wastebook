@@ -1,7 +1,7 @@
 // Step 19 (ADR 0004): the tables every AI step needs, in one migration.
 // In the notes: item blocks and responses, two kinds of block the user makes
-// on the panel. On the panel: items, the blocks that count toward them, each
-// version of the panel (a review), every change with why, and surfacings.
+// on the panel. On the panel: its versions, each holding only the items and
+// blocks it changed, with why; and surfacings.
 // Step 20 writes the panel through commands; here the triggers are tried in
 // plain SQL, as any program could write, so they hold whoever writes.
 import { test } from 'node:test';
@@ -10,7 +10,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { Store, SCHEMA_VERSION, KindError, NotFoundError, NewerDatabaseError, checkKind, uuidv7, text, dayOk } from '../src/index.ts';
+import { Store, SCHEMA_VERSION, KindError, NotFoundError, NewerDatabaseError, PANEL_ITEMS_SQL, PANEL_BLOCKS_SQL, checkKind, uuidv7, text, dayOk } from '../src/index.ts';
 import { WITHOUT_STEP_19 } from './older.ts';
 
 const tmpDb = () => join(mkdtempSync(join(tmpdir(), 'wb-items-')), 'test.db');
@@ -113,163 +113,168 @@ test('a kind the database does not know is refused, even past the store', () => 
   assert.throws(() => s.db.prepare(`UPDATE blocks SET kind = 'thread', rev = 2, last_op_lseq = ? WHERE id = ?`).run(lseq, t.id), /unknown kind/);
 });
 
-// The panel, written in plain SQL as step 20's commands will: a change row
-// first (with why, in the open review), then the row it describes.
+// The panel, written in plain SQL as step 20's `wb review done` will: one
+// version, then only the rows for what it changed, all in one transaction.
+type ItemRow = { id: string; title: string; state?: string; progress?: string; due?: string; next?: string; into?: string; why: string };
+type BlockRow = { item: string; block: string; role: 'start' | 'mention' | 'result' | null; why: string };
 function panel(s: Store) {
   const db = s.db;
   let now = 1_800_000_000_000;
-  const open = (seen = 0, extra: { kind?: string; undoes?: string } = {}) => {
-    const id = uuidv7(++now);
-    db.prepare(`INSERT INTO reviews (id, space_id, kind, undoes, seen_lseq, agent, started_at) VALUES (?, ?, ?, ?, ?, 'test', ?)`)
-      .run(id, s.spaceId, extra.kind ?? 'review', extra.undoes ?? null, seen, now);
-    return id;
-  };
-  const close = (id: string, state = 'done') => db.prepare(`UPDATE reviews SET state = ?, ended_at = ? WHERE id = ?`).run(state, ++now, id);
-  const change = (review: string, item: string, block: string | null, before: unknown, after: unknown, why = '原话说了') =>
-    Number(db.prepare(`INSERT INTO changes (id, space_id, review_id, at, item_id, block_id, before, after, why) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(uuidv7(++now), s.spaceId, review, now, item, block, before === null ? null : JSON.stringify(before), after === null ? null : JSON.stringify(after), why).lastInsertRowid);
-  const row = (item: string) => db.prepare('SELECT * FROM items WHERE id = ?').get(item) as Record<string, unknown> | undefined;
-  const newItem = (review: string, title: string) => {
-    const id = uuidv7(++now);
-    const after = { id, title };
-    const seq = change(review, id, null, null, after);
-    db.prepare(`INSERT INTO items (id, space_id, title, created_at, last_change) VALUES (?, ?, ?, ?, ?)`).run(id, s.spaceId, title, now, seq);
-    return id;
-  };
-  const retitle = (review: string, item: string, title: string) => {
-    const seq = change(review, item, null, row(item), { ...row(item), title });
-    db.prepare('UPDATE items SET title = ?, last_change = ? WHERE id = ?').run(title, seq, item);
-  };
-  const addBlock = (review: string, item: string, block: string, role: string, why = '开头那句') => {
-    const seq = change(review, item, block, null, { role, why });
-    db.prepare(`INSERT INTO item_blocks (item_id, block_id, space_id, role, why, last_change) VALUES (?, ?, ?, ?, ?, ?)`).run(item, block, s.spaceId, role, why, seq);
-  };
-  const dropBlock = (review: string, item: string, block: string) => {
-    change(review, item, block, { block }, null, '不属于这件');
-    db.prepare('DELETE FROM item_blocks WHERE item_id = ? AND block_id = ?').run(item, block);
-  };
-  const dropItem = (review: string, item: string) => {
-    change(review, item, null, row(item), null, '撤销');
-    db.prepare('DELETE FROM items WHERE id = ?').run(item);
-  };
-  return { db, open, close, change, row, newItem, retitle, addBlock, dropBlock, dropItem };
+  const newest = () => (db.prepare('SELECT max(n) AS n FROM versions').get() as { n: number | null }).n ?? 0;
+  const hand = (v: { seen?: number; opening?: string; undoes?: number; items?: ItemRow[]; blocks?: BlockRow[] }) => s.transaction(() => {
+    const n = newest() + 1;
+    const items = v.items ?? [];
+    const blocks = v.blocks ?? [];
+    db.prepare(`INSERT INTO versions (id, space_id, n, based_on, seen_lseq, opening, agent, undoes, item_rows, block_rows, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'test', ?, ?, ?, ?)`)
+      .run(uuidv7(++now), s.spaceId, n, n === 1 ? null : n - 1, v.seen ?? 0, v.opening ?? null, v.undoes ?? null, items.length, blocks.length, now);
+    for (const i of items) {
+      db.prepare(`INSERT INTO items (id, n, space_id, title, progress, due, state, next_step, merged_into, why) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(i.id, n, s.spaceId, i.title, i.progress ?? '', i.due ?? null, i.state ?? 'open', i.next ?? '', i.into ?? null, i.why);
+    }
+    for (const b of blocks) {
+      db.prepare(`INSERT INTO item_blocks (item_id, block_id, n, space_id, role, why) VALUES (?, ?, ?, ?, ?, ?)`).run(b.item, b.block, n, s.spaceId, b.role, b.why);
+    }
+    return n;
+  });
+  // What a version shows, in short: each item's title, state and blocks.
+  const shown = (n?: number) => s.panel(n)!.items.map((i) => `${i.title}:${i.state}:${i.progress}` +
+    i.blocks.map((b) => ` ${b.role}=${b.blockId.slice(-4)}`).sort().join(''));
+  return { db, hand, shown, newest };
 }
 
-test('a review from start to end: each write follows its change, with why, in the one open review', () => {
+test('a version holds only what it changed, each with why; what it left alone shows as the version before left it', () => {
   const { s, start } = withItem();
+  const later = s.add(text('财务说周四给数'));
+  const lease = s.add(text('房东问续租'));
   const p = panel(s);
-  const r1 = p.open(s.changesSince(0, 100).at(-1)!.lseq);
-  const item = p.newItem(r1, '给老王报价');
-  p.addBlock(r1, item, start.id, 'start');
-  p.retitle(r1, item, '给老王报价（等财务）');
-  p.db.prepare('UPDATE reviews SET opening = ? WHERE id = ?').run('上次停在给老王报价。', r1);
-  p.close(r1);
-  assert.equal(p.row(item)!.title, '给老王报价（等财务）');
-  assert.equal(p.row(item)!.state, 'open');
-  const log = p.db.prepare('SELECT item_id, block_id, before IS NULL AS fresh, after IS NULL AS gone, why FROM changes WHERE review_id = ? ORDER BY seq').all(r1);
-  assert.equal(log.length, 3, 'every write is in the log');
-  // Which items a block counts toward: one lookup by block (ADR 0004 decision 4, "往回").
-  assert.deepEqual(p.db.prepare('SELECT item_id FROM item_blocks WHERE block_id = ?').all(start.id).map((r) => (r as { item_id: string }).item_id), [item]);
+  assert.equal(s.panel(), null, 'no version yet');
+  const quote = uuidv7();
+  const rent = uuidv7();
+  p.hand({ seen: 3, opening: '有两件事', items: [
+    { id: quote, title: '给老王报价', progress: '等财务给数', why: '答应周五前报价' },
+    { id: rent, title: '回房东续租', progress: '下周回他', why: '房东问了' },
+  ], blocks: [
+    { item: quote, block: start.id, role: 'start', why: '开头那句' },
+    { item: rent, block: lease.id, role: 'start', why: '开头那句' },
+  ] });
+  p.hand({ seen: 5, items: [{ id: quote, title: '给老王报价', progress: '财务周四给数', why: '新写了财务的话' }],
+    blocks: [{ item: quote, block: later.id, role: 'mention', why: '说到报价要等的数' }] });
+  const v2 = s.panel()!;
+  assert.deepEqual([v2.version.n, v2.version.basedOn, v2.version.seenLseq, v2.version.opening], [2, 1, 5, null]);
+  assert.deepEqual(p.shown(), [
+    `给老王报价:open:财务周四给数 mention=${later.id.slice(-4)} start=${start.id.slice(-4)}`,
+    `回房东续租:open:下周回他 start=${lease.id.slice(-4)}`,
+  ]);
+  const rentNow = v2.items.find((i) => i.id === rent)!;
+  assert.deepEqual([rentNow.n, rentNow.why], [1, '房东问了'], 'left alone by version 2: as version 1 wrote it');
+  // Version 1 is still there, as it was.
+  assert.deepEqual(p.shown(1), [`给老王报价:open:等财务给数 start=${start.id.slice(-4)}`, `回房东续租:open:下周回他 start=${lease.id.slice(-4)}`]);
+  // What version 2 changed: the rows it wrote.
+  assert.equal((p.db.prepare('SELECT count(*) AS c FROM items WHERE n = 2').get() as { c: number }).c, 1);
+  // Done, merged, taken off: a done item stays (the window decides how long), a gone one is left out, a taken-off block too.
+  p.hand({ items: [{ id: rent, title: '回房东续租', state: 'done', why: '已经回了' }, { id: quote, title: '给老王报价', state: 'gone', into: rent, why: '并进去' }],
+    blocks: [{ item: rent, block: later.id, role: 'result', why: '结果' }, { item: rent, block: lease.id, role: null, why: '其实不算' }] });
+  assert.deepEqual(p.shown(), [`回房东续租:done: result=${later.id.slice(-4)}`]);
 });
 
-test('the panel is written only as the newest change says, only while its review is open', () => {
+test('versions come one after another; rows go only into the newest, no more than it said; nothing is ever changed or deleted', () => {
   const { s, start } = withItem();
   const p = panel(s);
-  const r1 = p.open();
-  const item = p.newItem(r1, '给老王报价');
-  // No change at all.
-  assert.throws(() => p.db.prepare(`INSERT INTO items (id, space_id, title, created_at, last_change) VALUES (?, ?, 'x', 1, 0)`).run(uuidv7(), s.spaceId), /follow its change/);
-  // A change, then a write to another item than it names.
-  const seq = p.change(r1, item, null, p.row(item), { title: 'y' });
-  assert.throws(() => p.db.prepare(`INSERT INTO items (id, space_id, title, created_at, last_change) VALUES (?, ?, 'x', 1, ?)`).run(uuidv7(), s.spaceId, seq), /follow its change/);
-  // One change, two writes: the second reuses it.
-  p.db.prepare('UPDATE items SET title = ?, last_change = ? WHERE id = ?').run('y', seq, item);
-  assert.throws(() => p.db.prepare('UPDATE items SET title = ?, last_change = ? WHERE id = ?').run('z', seq, item), /follow its change/);
-  // Written again on a newer change, then once more citing the older one:
-  // the row's own last change differs, so only "the newest change" catches it.
-  const old = seq;
-  p.retitle(r1, item, 'z');
-  assert.throws(() => p.db.prepare('UPDATE items SET title = ?, last_change = ? WHERE id = ?').run('sneaked', old, item), /follow its change/);
-  // The same for a block that counts toward it.
-  p.addBlock(r1, item, start.id, 'start');
-  const reRole = (role: string) => {
-    const c = p.change(r1, item, start.id, { role: 'x' }, { role });
-    p.db.prepare(`UPDATE item_blocks SET role = ?, last_change = ? WHERE item_id = ?`).run(role, c, item);
-    return c;
-  };
-  const first = reRole('mention');
-  reRole('result');
-  assert.throws(() => p.db.prepare(`UPDATE item_blocks SET role = 'start', last_change = ? WHERE item_id = ?`).run(first, item), /follow its change/);
-  // A delete with no change saying so.
-  assert.throws(() => p.db.prepare('DELETE FROM items WHERE id = ?').run(item), /follow its change/);
-  // A change with no reason.
-  assert.throws(() => p.change(r1, item, null, null, { title: 'x' }, '  '), /CHECK constraint failed/);
-  p.close(r1);
-  // Closed: no more changes in it, and nothing written on its say.
-  assert.throws(() => p.change(r1, item, null, p.row(item), { title: 'w' }), /only in an open review/);
-  assert.throws(() => p.db.prepare(`UPDATE items SET title = 'w', last_change = last_change + 100 WHERE id = ?`).run(item), /follow its change/);
+  const a = uuidv7();
+  p.hand({ items: [{ id: a, title: '给老王报价', why: '答应了' }], blocks: [{ item: a, block: start.id, role: 'start', why: '开头' }] });
+  p.hand({});
+  const v = (n: number, based: number | null) => () => p.db.prepare(`INSERT INTO versions (id, space_id, n, based_on, seen_lseq, item_rows, block_rows, created_at) VALUES (?, ?, ?, ?, 0, 1, 0, 1)`)
+    .run(uuidv7(), s.spaceId, n, based);
+  assert.throws(v(2, 1), /right after the newest/, 'version 2 again');
+  assert.throws(v(5, 4), /right after the newest/, 'skipping ahead');
+  assert.throws(v(3, 1), /CHECK constraint failed/, 'built on an older one');
+  const row = (n: number, id = uuidv7()) => () => p.db.prepare(`INSERT INTO items (id, n, space_id, title, state, why) VALUES (?, ?, ?, 'x', 'open', '因为')`).run(id, n, s.spaceId);
+  assert.throws(row(1), /only with the newest version/, 'slipped into an old version');
+  assert.throws(row(2), /as many as it says/, 'more than the newest said (0)');
+  // Versions with room left, so only the rule under test can refuse.
+  const w = (n: number, items: number, blocks: number) => p.db.prepare(`INSERT INTO versions (id, space_id, n, based_on, seen_lseq, item_rows, block_rows, created_at) VALUES (?, ?, ?, ?, 0, ?, ?, 1)`)
+    .run(uuidv7(), s.spaceId, n, n - 1, items, blocks);
+  w(3, 2, 1);
+  row(3)();
+  assert.throws(() => p.db.prepare(`INSERT INTO item_blocks (item_id, block_id, n, space_id, role, why) VALUES (?, ?, 3, ?, 'start', '因为')`).run(uuidv7(), start.id, s.spaceId), /for an item there is/, 'a block for an item no version has');
+  w(4, 1, 0);
+  assert.throws(row(3), /only with the newest version/, 'version 3 still has room, but is no longer the newest');
+  row(4)();
+  assert.throws(row(4), /as many as it says/, 'one more than it said');
+  assert.throws(() => p.db.prepare(`UPDATE items SET title = 'y'`).run(), /stays as it was/);
+  assert.throws(() => p.db.prepare('DELETE FROM items').run(), /stays as it was/);
+  assert.throws(() => p.db.prepare(`UPDATE item_blocks SET role = 'result'`).run(), /stays as it was/);
+  assert.throws(() => p.db.prepare('DELETE FROM item_blocks').run(), /stays as it was/);
+  assert.throws(() => p.db.prepare(`UPDATE versions SET opening = 'x'`).run(), /never changed/);
+  assert.throws(() => p.db.prepare('DELETE FROM versions WHERE n = 4').run(), /never changed/);
+  assert.throws(() => p.hand({ items: [{ id: uuidv7(), title: '没有理由', why: '  ' }] }), /CHECK constraint failed/, 'every change says why');
+  assert.equal(p.newest(), 4, 'a refused hand-in writes nothing, not even its version');
+  assert.throws(() => p.hand({ items: [{ id: uuidv7(), title: 'x', state: 'maybe', why: '因为' }] }), /CHECK constraint failed/);
+  assert.throws(() => p.hand({ items: [{ id: uuidv7(), title: 'x', due: '下周五', why: '因为' }] }), /CHECK constraint failed/);
 });
 
-test('one review at a time; a closed review is as it was; changes and surfacings are never rewritten', () => {
-  const { s } = withItem();
+test('going back is one more version: it writes back what the version it takes back changed, and the panel is as before', () => {
+  const { s, start } = withItem();
+  const later = s.add(text('财务说周四给数'));
   const p = panel(s);
-  const r1 = p.open();
-  assert.throws(() => p.open(), /UNIQUE constraint failed/, 'a second open review');
-  p.close(r1);
-  const r2 = p.open();
-  assert.throws(() => p.db.prepare(`UPDATE reviews SET opening = 'x' WHERE id = ?`).run(r1), /only an open review changes/);
-  assert.throws(() => p.db.prepare(`UPDATE reviews SET seen_lseq = 5 WHERE id = ?`).run(r2), /only an open review changes/);
-  assert.throws(() => p.db.prepare('DELETE FROM reviews WHERE id = ?').run(r1), /never deleted/);
-  assert.throws(() => p.db.prepare(`UPDATE reviews SET state = 'done' WHERE id = ?`).run(r2), /CHECK constraint failed/, 'closed needs when');
-  const item = p.newItem(r2, '续签合同');
-  assert.throws(() => p.db.prepare(`UPDATE changes SET why = 'x'`).run(), /append-only/);
-  assert.throws(() => p.db.prepare('DELETE FROM changes').run(), /append-only/);
-  assert.throws(() => p.db.prepare(`INSERT INTO reviews (id, space_id, kind, seen_lseq, started_at) VALUES (?, ?, 'undo', 0, 1)`).run(uuidv7(), s.spaceId), /CHECK constraint failed/, 'an undo names what it undoes');
-  const add = (day: string) => p.db.prepare(`INSERT INTO surfacings (id, space_id, item_id, day, why, at) VALUES (?, ?, ?, ?, '说好今天回他', 1)`).run(uuidv7(), s.spaceId, item, day);
+  const a = uuidv7();
+  p.hand({ seen: 2, items: [{ id: a, title: '给老王报价', progress: '等财务', why: '答应了' }], blocks: [{ item: a, block: start.id, role: 'start', why: '开头' }] });
+  const before = JSON.stringify(s.panel()!.items.map(({ n: _n, why: _w, blocks, ...i }) => ({ ...i, blocks: blocks.map(({ n: _bn, ...b }) => b) })));
+  const b = uuidv7();
+  p.hand({ seen: 4, items: [{ id: a, title: '给老王报价（乱了）', state: 'done', why: '看错了' }, { id: b, title: '多出来的一件', why: '看错了' }],
+    blocks: [{ item: a, block: later.id, role: 'result', why: '看错了' }] });
+  // Take back version 2: each item and block it touched goes back to how version 1 shows it (or off, if new in 2).
+  const v1 = s.panel(1)!;
+  const touchedItems = p.db.prepare('SELECT id FROM items WHERE n = 2').all() as { id: string }[];
+  const touchedBlocks = p.db.prepare('SELECT item_id, block_id FROM item_blocks WHERE n = 2').all() as { item_id: string; block_id: string }[];
+  p.hand({ seen: v1.version.seenLseq, undoes: 2,
+    items: touchedItems.map(({ id }) => {
+      const was = p.db.prepare(PANEL_ITEMS_SQL + ' HAVING id = ?').get(s.spaceId, 1, id) as { title: string; state: string; progress: string } | undefined;
+      return was ? { id, title: was.title, state: was.state, progress: was.progress, why: '退回第 1 版' } : { id, title: '（退回）', state: 'gone', why: '退回第 1 版' };
+    }),
+    blocks: touchedBlocks.map(({ item_id, block_id }) => {
+      const was = p.db.prepare(PANEL_BLOCKS_SQL + ' HAVING item_id = ? AND block_id = ?').get(s.spaceId, 1, item_id, block_id) as Record<string, string> | undefined;
+      return { item: item_id, block: block_id, role: (was?.role ?? null) as BlockRow['role'], why: '退回第 1 版' };
+    }) });
+  const now = s.panel()!;
+  assert.deepEqual([now.version.n, now.version.undoes, now.version.seenLseq], [3, 2, 2]);
+  assert.equal(JSON.stringify(now.items.map(({ n: _n, why: _w, blocks, ...i }) => ({ ...i, blocks: blocks.map(({ n: _bn, ...bl }) => bl) }))), before);
+  assert.equal(p.shown(2).length, 2, 'version 2 is still there, as it was');
+});
+
+test('surfacings: once a day per item, a day on the calendar, never rewritten', () => {
+  const s = new Store(':memory:');
+  const add = (day: string) => s.db.prepare(`INSERT INTO surfacings (id, space_id, item_id, day, why, at) VALUES (?, ?, ?, ?, '说好今天回他', 1)`).run(uuidv7(), s.spaceId, 'x', day);
   add('2026-12-09');
-  assert.throws(() => add('2026-12-09'), /UNIQUE constraint failed/, 'once a day per item');
+  assert.throws(() => add('2026-12-09'), /UNIQUE constraint failed/);
   assert.throws(() => add('明天'), /CHECK constraint failed/);
-  assert.throws(() => p.db.prepare(`UPDATE surfacings SET why = 'x'`).run(), /append-only/);
-  assert.throws(() => p.db.prepare('DELETE FROM surfacings').run(), /append-only/);
+  assert.throws(() => s.db.prepare(`UPDATE surfacings SET why = 'x'`).run(), /append-only/);
+  assert.throws(() => s.db.prepare('DELETE FROM surfacings').run(), /append-only/);
 });
 
-test('a review can be undone from its changes alone: the panel goes back exactly, the log only grows', () => {
-  const { s, start } = withItem();
-  const later = s.add(text('财务说周五给数'));
+test('a year of daily reviews: reading the newest version stays quick, and only what changed was stored', () => {
+  const s = new Store(':memory:');
   const p = panel(s);
-  const r1 = p.open();
-  const a = p.newItem(r1, '给老王报价');
-  p.addBlock(r1, a, start.id, 'start');
-  p.close(r1);
-  const snapshot = () => JSON.stringify([p.db.prepare('SELECT id, title, state FROM items ORDER BY id').all(),
-    p.db.prepare('SELECT item_id, block_id, role, why FROM item_blocks ORDER BY item_id, block_id').all()]);
-  const before = snapshot();
-  const r2 = p.open();
-  p.retitle(r2, a, '给老王报价（等财务）');
-  p.addBlock(r2, a, later.id, 'mention', '说到了报价的数');
-  const b = p.newItem(r2, '催财务');
-  p.dropBlock(r2, a, start.id);
-  p.close(r2);
-  assert.notEqual(snapshot(), before);
-  // Undo r2: its changes newest first, each put back as its "before" says,
-  // in a review of its own, so the undo is in the log too.
-  const r3 = p.open(0, { kind: 'undo', undoes: r2 });
-  const changes = p.db.prepare('SELECT * FROM changes WHERE review_id = ? ORDER BY seq DESC').all(r2) as { item_id: string; block_id: string | null; before: string | null }[];
-  for (const c of changes) {
-    const was = c.before === null ? null : JSON.parse(c.before);
-    if (c.block_id === null) {
-      if (was === null) p.dropItem(r3, c.item_id);
-      else {
-        const seq = p.change(r3, c.item_id, null, p.row(c.item_id), was, '撤销');
-        p.db.prepare('UPDATE items SET title = ?, last_change = ? WHERE id = ?').run(was.title, seq, c.item_id);
-      }
-    } else if (was === null) p.dropBlock(r3, c.item_id, c.block_id);
-    else p.addBlock(r3, c.item_id, c.block_id, 'start', '开头那句');
+  const blocks = Array.from({ length: 50 }, () => uuidv7());
+  const items: string[] = [];
+  for (let day = 0; day < 365; day++) {
+    // Each review: 3 new items, 6 changed, a block or two each.
+    const fresh = [uuidv7(), uuidv7(), uuidv7()];
+    const changed = items.slice(-40).filter((_, i) => (i + day) % 7 === 0).slice(0, 6);
+    items.push(...fresh);
+    p.hand({ seen: day,
+      items: [...fresh, ...changed].map((id, k) => ({ id, title: `事 ${id.slice(-4)}`, state: k > 2 && day % 3 === 0 ? 'done' : 'open', why: '因为' })),
+      blocks: fresh.map((id, k) => ({ item: id, block: blocks[(day + k) % 50]!, role: 'start' as const, why: '开头' })) });
   }
-  p.close(r3);
-  assert.equal(snapshot(), before);
-  assert.equal(p.row(b), undefined);
-  assert.equal((p.db.prepare('SELECT count(*) AS n FROM changes').get() as { n: number }).n, 2 + 4 + 4);
+  const rows = (p.db.prepare('SELECT count(*) AS c FROM items').get() as { c: number }).c;
+  assert.ok(rows < 365 * 10, `${rows} rows: what changed, not 365 copies of the panel`);
+  const t0 = performance.now();
+  const now = s.panel()!;
+  const ms = performance.now() - t0;
+  assert.equal(now.items.length, items.length);
+  assert.ok(ms < 200, `the newest version read in ${ms.toFixed(1)} ms`);
+  console.log(`# a year: ${items.length} items, ${rows} item rows; newest version read in ${ms.toFixed(1)} ms`);
 });
 
 test('a database at version 11 (0.18.x) upgrades: its blocks as they were, the new tables empty', () => {
@@ -288,7 +293,7 @@ test('a database at version 11 (0.18.x) upgrades: its blocks as they were, the n
   assert.equal(SCHEMA_VERSION, 12);
   assert.deepEqual(s.db.prepare('SELECT * FROM blocks ORDER BY rid').all(), blocksBefore);
   assert.deepEqual(s.db.prepare('SELECT * FROM ops ORDER BY lseq').all(), opsBefore);
-  for (const t of ['reviews', 'changes', 'items', 'item_blocks', 'surfacings']) {
+  for (const t of ['versions', 'items', 'item_blocks', 'surfacings']) {
     assert.equal((s.db.prepare(`SELECT count(*) AS n FROM ${t}`).get() as { n: number }).n, 0, t);
   }
   assert.ok(s.backup);

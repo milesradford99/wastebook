@@ -50,6 +50,38 @@ export type BlockPatch = {
   props?: Props;
 };
 
+/** A version of the panel (step 19): what one review handed in, and how far into the notes it had read. */
+export type Version = {
+  n: number; // 1, 2, 3...
+  id: string;
+  basedOn: number | null; // the version it changed (always n - 1)
+  seenLseq: number; // it has read the notes up to this op (Op.lseq)
+  opening: string | null;
+  agent: string | null;
+  undoes: number | null; // going back: the version it takes back
+  createdAt: number;
+};
+
+/** An item as a version shows it: its newest row at or before that version, and the blocks that count toward it. */
+export type PanelItem = {
+  id: string;
+  n: number; // the version that last changed it
+  title: string;
+  progress: string;
+  due: string | null;
+  state: 'open' | 'done' | 'dropped';
+  nextStep: string;
+  mergedInto: string | null;
+  why: string; // why that version changed it
+  blocks: { blockId: string; role: 'start' | 'mention' | 'result'; why: string; n: number }[];
+};
+
+// The panel as version ? shows it (step 19): each item, and each block of an
+// item, at its newest row up to that version. SQLite gives the other columns
+// of the row that holds max(n). Exported for the tests.
+export const PANEL_ITEMS_SQL = `SELECT *, max(n) AS newest FROM items WHERE space_id = ? AND n <= ? GROUP BY id`;
+export const PANEL_BLOCKS_SQL = `SELECT *, max(n) AS newest FROM item_blocks WHERE space_id = ? AND n <= ? GROUP BY item_id, block_id`;
+
 /** What `Store.update` may change in one op: the text, the kind (with its props), or both. */
 export type BlockChange = { content?: Content; kind?: Kind; props?: Props };
 
@@ -421,15 +453,17 @@ const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
   // refuses the file instead of reading those blocks as text.
   //
   // The panel: what the AI makes of the notes, all of it rebuildable from
-  // them. items (one thing to do or wait for), item_blocks (which blocks
-  // count toward it, each with why), reviews (each version of the panel:
-  // how far into the op log it had read, the opening words, open while the
-  // AI works), changes (every write to items or item_blocks, with why, in
-  // the review that made it: the row before and after, so a review can be
-  // undone). Nothing writes items or item_blocks except as the newest
-  // change says, in the one open review. surfacings: which item was brought
-  // back on which day, and why then. None of these are blocks: they are
-  // not in the op log; changes is their own log.
+  // them, in versions (decided when step 19 was reviewed). A review hands in
+  // its changes at once and they become the next version: versions (which,
+  // built on which, how far into the op log it had read, the opening
+  // words); items and item_blocks hold one row per item, or per block of an
+  // item, that a version changed, with why. A version shows each item as
+  // its newest row at or before it, so what a version left alone shows as
+  // it was. Nothing is updated or deleted: a version, once written, stays as
+  // it was; going back is a new version. A version says how many rows it
+  // writes, and takes no more, so nothing is slipped into it later.
+  // surfacings: which item was brought back on which day, and why then.
+  // None of these are blocks: they are not in the op log.
   `CREATE TRIGGER blocks_kind_known BEFORE INSERT ON blocks
    WHEN NEW.kind NOT IN ('text', 'heading', 'todo', 'quote', 'image', 'item', 'response')
    BEGIN SELECT RAISE(ABORT, 'blocks: unknown kind'); END;
@@ -455,111 +489,79 @@ const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
        ELSE (SELECT count(*) FROM json_each(NEW.props)) = 1 END)
    BEGIN SELECT RAISE(ABORT, 'blocks: a response is made right under an item block, and says one of its answers'); END;
 
-   CREATE TABLE reviews (
-     id         TEXT PRIMARY KEY,                    -- UUIDv7
-     space_id   TEXT NOT NULL REFERENCES spaces(id),
-     kind       TEXT NOT NULL DEFAULT 'review' CHECK (kind IN ('review', 'undo')),
-     undoes     TEXT REFERENCES reviews(id),         -- an undo: the review it takes back
-     seen_lseq  INTEGER NOT NULL CHECK (seen_lseq >= 0), -- this version has read the notes up to this op
-     agent      TEXT,                                -- who reviewed (Claude Code, the app's own AI...)
-     opening    TEXT,                                -- the opening words, written while open
-     state      TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'done', 'dropped')),
-     started_at INTEGER NOT NULL,
-     ended_at   INTEGER,
-     CHECK ((kind = 'undo') = (undoes IS NOT NULL)),
-     CHECK ((state = 'open') = (ended_at IS NULL))
-   );
-   CREATE UNIQUE INDEX reviews_one_open ON reviews(space_id) WHERE state = 'open';
-   CREATE INDEX reviews_space ON reviews(space_id, started_at);
-   CREATE TRIGGER reviews_no_delete BEFORE DELETE ON reviews
-   BEGIN SELECT RAISE(ABORT, 'reviews are never deleted'); END;
-   CREATE TRIGGER reviews_closed BEFORE UPDATE ON reviews
-   WHEN OLD.state <> 'open'
-     OR NEW.id IS NOT OLD.id OR NEW.space_id IS NOT OLD.space_id OR NEW.kind IS NOT OLD.kind
-     OR NEW.undoes IS NOT OLD.undoes OR NEW.seen_lseq IS NOT OLD.seen_lseq
-     OR NEW.agent IS NOT OLD.agent OR NEW.started_at IS NOT OLD.started_at
-   BEGIN SELECT RAISE(ABORT, 'reviews: only an open review changes, and only its opening words and its end'); END;
-
-   CREATE TABLE changes (
-     seq       INTEGER PRIMARY KEY AUTOINCREMENT,      -- order; never reused
-     id        TEXT NOT NULL UNIQUE,                   -- UUIDv7
-     space_id  TEXT NOT NULL REFERENCES spaces(id),
-     review_id TEXT NOT NULL REFERENCES reviews(id),
-     at        INTEGER NOT NULL,
-     item_id   TEXT NOT NULL,
-     block_id  TEXT,                                   -- null: the item itself; else its item_blocks row for this block
-     before    TEXT,                                   -- the row as JSON before; null: it was not there
-     after     TEXT,                                   -- the row as JSON after; null: taken away
-     why       TEXT NOT NULL CHECK (trim(why) <> ''),
-     CHECK (before IS NOT NULL OR after IS NOT NULL)
-   );
-   CREATE INDEX changes_review ON changes(review_id, seq);
-   CREATE INDEX changes_item ON changes(item_id, seq);
-   CREATE TRIGGER changes_no_update BEFORE UPDATE ON changes
-   BEGIN SELECT RAISE(ABORT, 'changes are append-only'); END;
-   CREATE TRIGGER changes_no_delete BEFORE DELETE ON changes
-   BEGIN SELECT RAISE(ABORT, 'changes are append-only'); END;
-   CREATE TRIGGER changes_in_open_review BEFORE INSERT ON changes
-   WHEN NOT EXISTS (SELECT 1 FROM reviews WHERE id = NEW.review_id AND space_id = NEW.space_id AND state = 'open')
-   BEGIN SELECT RAISE(ABORT, 'changes: only in an open review'); END;
-
-   CREATE TABLE items (
+   CREATE TABLE versions (
      id          TEXT PRIMARY KEY,                    -- UUIDv7
      space_id    TEXT NOT NULL REFERENCES spaces(id),
+     n           INTEGER NOT NULL CHECK (n >= 1),     -- 1, 2, 3...: which version
+     based_on    INTEGER,                             -- the version it changed: always the one before
+     seen_lseq   INTEGER NOT NULL CHECK (seen_lseq >= 0), -- it has read the notes up to this op
+     opening     TEXT,                                -- the opening words
+     agent       TEXT,                                -- who reviewed (Claude Code, the app's own AI...)
+     undoes      INTEGER,                             -- going back: the version it takes back
+     item_rows   INTEGER NOT NULL CHECK (item_rows >= 0),  -- how many rows it writes to items
+     block_rows  INTEGER NOT NULL CHECK (block_rows >= 0), -- and to item_blocks
+     created_at  INTEGER NOT NULL,
+     UNIQUE (space_id, n),
+     CHECK ((n = 1 AND based_on IS NULL) OR based_on = n - 1),
+     CHECK (undoes IS NULL OR undoes < n)
+   );
+   CREATE TRIGGER versions_next BEFORE INSERT ON versions
+   WHEN NEW.n IS NOT (SELECT coalesce(max(n), 0) + 1 FROM versions WHERE space_id = NEW.space_id)
+   BEGIN SELECT RAISE(ABORT, 'versions: a new version comes right after the newest'); END;
+   CREATE TRIGGER versions_no_update BEFORE UPDATE ON versions
+   BEGIN SELECT RAISE(ABORT, 'versions are never changed'); END;
+   CREATE TRIGGER versions_no_delete BEFORE DELETE ON versions
+   BEGIN SELECT RAISE(ABORT, 'versions are never changed'); END;
+
+   CREATE TABLE items (
+     id          TEXT NOT NULL,                       -- the item (UUIDv7), the same in every version
+     n           INTEGER NOT NULL,                    -- the version that wrote this row
+     space_id    TEXT NOT NULL,
      title       TEXT NOT NULL CHECK (trim(title) <> ''), -- one line: 给老王报价
      progress    TEXT NOT NULL DEFAULT '',            -- where it is now, whose move it is: 等财务给数
      due         TEXT CHECK (due IS NULL OR due GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'), -- only when the words named a day
-     state       TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'done', 'dropped')),
+     state       TEXT NOT NULL CHECK (state IN ('open', 'done', 'dropped', 'gone')), -- gone: taken off the panel (merged, or a going back)
      next_step   TEXT NOT NULL DEFAULT '',            -- one small thing to start right away
-     merged_into TEXT,                                -- merged: the item it went into (no foreign key: an undo may take either away)
-     created_at  INTEGER NOT NULL,
-     last_change INTEGER NOT NULL                     -- changes.seq of the change that made this row what it is
-   );
-   CREATE INDEX items_space ON items(space_id, state);
-   CREATE TABLE item_blocks (
-     item_id     TEXT NOT NULL REFERENCES items(id),
-     block_id    TEXT NOT NULL,                       -- no foreign key, as block_refs: it may not be synced yet
-     space_id    TEXT NOT NULL REFERENCES spaces(id),
-     role        TEXT NOT NULL CHECK (role IN ('start', 'mention', 'result')),
-     why         TEXT NOT NULL CHECK (trim(why) <> ''),
-     last_change INTEGER NOT NULL,
-     PRIMARY KEY (item_id, block_id)
+     merged_into TEXT,                                -- merged: the item it went into
+     why         TEXT NOT NULL CHECK (trim(why) <> ''), -- why this version changed it
+     PRIMARY KEY (id, n),
+     FOREIGN KEY (space_id, n) REFERENCES versions(space_id, n)
    ) WITHOUT ROWID;
-   CREATE UNIQUE INDEX item_blocks_one_start ON item_blocks(item_id) WHERE role = 'start';
-   CREATE INDEX item_blocks_block ON item_blocks(block_id);
+   CREATE INDEX items_version ON items(space_id, n);
+   CREATE TABLE item_blocks (
+     item_id     TEXT NOT NULL,
+     block_id    TEXT NOT NULL,                       -- no foreign key, as block_refs: it may not be synced yet
+     n           INTEGER NOT NULL,                    -- the version that wrote this row
+     space_id    TEXT NOT NULL,
+     role        TEXT CHECK (role IS NULL OR role IN ('start', 'mention', 'result')), -- null: taken off in this version
+     why         TEXT NOT NULL CHECK (trim(why) <> ''), -- why it counts (or no longer does)
+     PRIMARY KEY (item_id, block_id, n),
+     FOREIGN KEY (space_id, n) REFERENCES versions(space_id, n)
+   ) WITHOUT ROWID;
+   CREATE INDEX item_blocks_block ON item_blocks(block_id, n);
+   CREATE INDEX item_blocks_version ON item_blocks(space_id, n);
 
-   CREATE TRIGGER items_insert_needs_change BEFORE INSERT ON items
-   WHEN NOT EXISTS (SELECT 1 FROM changes c JOIN reviews r ON r.id = c.review_id
-     WHERE c.seq = NEW.last_change AND c.seq = (SELECT max(seq) FROM changes) AND r.state = 'open'
-       AND c.item_id = NEW.id AND c.block_id IS NULL AND c.before IS NULL AND c.after IS NOT NULL)
-   BEGIN SELECT RAISE(ABORT, 'items: a write must follow its change'); END;
-   CREATE TRIGGER items_update_needs_change BEFORE UPDATE ON items
-   WHEN NEW.id IS NOT OLD.id OR NEW.last_change IS OLD.last_change
-     OR NOT EXISTS (SELECT 1 FROM changes c JOIN reviews r ON r.id = c.review_id
-     WHERE c.seq = NEW.last_change AND c.seq = (SELECT max(seq) FROM changes) AND r.state = 'open'
-       AND c.item_id = OLD.id AND c.block_id IS NULL AND c.before IS NOT NULL AND c.after IS NOT NULL)
-   BEGIN SELECT RAISE(ABORT, 'items: a write must follow its change'); END;
-   CREATE TRIGGER items_delete_needs_change BEFORE DELETE ON items
-   WHEN NOT EXISTS (SELECT 1 FROM changes c JOIN reviews r ON r.id = c.review_id
-     WHERE c.seq = (SELECT max(seq) FROM changes) AND r.state = 'open'
-       AND c.item_id = OLD.id AND c.block_id IS NULL AND c.after IS NULL)
-   BEGIN SELECT RAISE(ABORT, 'items: a write must follow its change'); END;
-   CREATE TRIGGER item_blocks_insert_needs_change BEFORE INSERT ON item_blocks
-   WHEN NOT EXISTS (SELECT 1 FROM changes c JOIN reviews r ON r.id = c.review_id
-     WHERE c.seq = NEW.last_change AND c.seq = (SELECT max(seq) FROM changes) AND r.state = 'open'
-       AND c.item_id = NEW.item_id AND c.block_id = NEW.block_id AND c.before IS NULL AND c.after IS NOT NULL)
-   BEGIN SELECT RAISE(ABORT, 'item_blocks: a write must follow its change'); END;
-   CREATE TRIGGER item_blocks_update_needs_change BEFORE UPDATE ON item_blocks
-   WHEN NEW.item_id IS NOT OLD.item_id OR NEW.block_id IS NOT OLD.block_id OR NEW.last_change IS OLD.last_change
-     OR NOT EXISTS (SELECT 1 FROM changes c JOIN reviews r ON r.id = c.review_id
-     WHERE c.seq = NEW.last_change AND c.seq = (SELECT max(seq) FROM changes) AND r.state = 'open'
-       AND c.item_id = OLD.item_id AND c.block_id = OLD.block_id AND c.before IS NOT NULL AND c.after IS NOT NULL)
-   BEGIN SELECT RAISE(ABORT, 'item_blocks: a write must follow its change'); END;
-   CREATE TRIGGER item_blocks_delete_needs_change BEFORE DELETE ON item_blocks
-   WHEN NOT EXISTS (SELECT 1 FROM changes c JOIN reviews r ON r.id = c.review_id
-     WHERE c.seq = (SELECT max(seq) FROM changes) AND r.state = 'open'
-       AND c.item_id = OLD.item_id AND c.block_id = OLD.block_id AND c.after IS NULL)
-   BEGIN SELECT RAISE(ABORT, 'item_blocks: a write must follow its change'); END;
+   -- Rows go only into the newest version, up to the count it gave, and
+   -- never change: a version is written whole, in one go, and then stays.
+   CREATE TRIGGER items_into_newest BEFORE INSERT ON items
+   WHEN NEW.n IS NOT (SELECT max(n) FROM versions WHERE space_id = NEW.space_id)
+     OR (SELECT count(*) FROM items WHERE space_id = NEW.space_id AND n = NEW.n)
+        >= (SELECT item_rows FROM versions WHERE space_id = NEW.space_id AND n = NEW.n)
+   BEGIN SELECT RAISE(ABORT, 'items: written only with the newest version, as many as it says'); END;
+   CREATE TRIGGER items_no_update BEFORE UPDATE ON items
+   BEGIN SELECT RAISE(ABORT, 'items: a version, once written, stays as it was'); END;
+   CREATE TRIGGER items_no_delete BEFORE DELETE ON items
+   BEGIN SELECT RAISE(ABORT, 'items: a version, once written, stays as it was'); END;
+   CREATE TRIGGER item_blocks_into_newest BEFORE INSERT ON item_blocks
+   WHEN NEW.n IS NOT (SELECT max(n) FROM versions WHERE space_id = NEW.space_id)
+     OR (SELECT count(*) FROM item_blocks WHERE space_id = NEW.space_id AND n = NEW.n)
+        >= (SELECT block_rows FROM versions WHERE space_id = NEW.space_id AND n = NEW.n)
+     OR NOT EXISTS (SELECT 1 FROM items WHERE id = NEW.item_id AND n <= NEW.n)
+   BEGIN SELECT RAISE(ABORT, 'item_blocks: written only with the newest version, as many as it says, for an item there is'); END;
+   CREATE TRIGGER item_blocks_no_update BEFORE UPDATE ON item_blocks
+   BEGIN SELECT RAISE(ABORT, 'item_blocks: a version, once written, stays as it was'); END;
+   CREATE TRIGGER item_blocks_no_delete BEFORE DELETE ON item_blocks
+   BEGIN SELECT RAISE(ABORT, 'item_blocks: a version, once written, stays as it was'); END;
 
    CREATE TABLE surfacings (
      id       TEXT PRIMARY KEY,                       -- UUIDv7
@@ -1124,6 +1126,42 @@ export class Store {
       .prepare(`INSERT INTO ops (id, space_id, at, entity, entity_id, kind, base_rev, patch) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(uuidv7(at), this.spaceId, at, entity, entityId, kind, baseRev, JSON.stringify(patch));
     return Number(lastInsertRowid);
+  }
+
+  /**
+   * The panel as version `n` shows it (default: the newest), or null before
+   * the first version. An item a version did not change shows as the version
+   * before left it; items taken off (gone) are left out. Done and dropped
+   * ones are kept: what the window shows of them is the window's to decide.
+   * Read only: versions are written by `wb review done` (step 20).
+   */
+  panel(n?: number): { version: Version; items: PanelItem[] } | null {
+    const v = (n === undefined
+      ? this.db.prepare('SELECT * FROM versions WHERE space_id = ? ORDER BY n DESC LIMIT 1').get(this.spaceId)
+      : this.db.prepare('SELECT * FROM versions WHERE space_id = ? AND n = ?').get(this.spaceId, n)) as Row | undefined;
+    if (!v) return null;
+    const at = v.n as number;
+    const blocks = new Map<string, PanelItem['blocks']>();
+    for (const r of this.db.prepare(PANEL_BLOCKS_SQL).all(this.spaceId, at) as Row[]) {
+      if (r.role === null) continue; // taken off
+      const list = blocks.get(r.item_id as string) ?? [];
+      list.push({ blockId: r.block_id as string, role: r.role as PanelItem['blocks'][number]['role'], why: r.why as string, n: r.n as number });
+      blocks.set(r.item_id as string, list);
+    }
+    const items: PanelItem[] = [];
+    for (const r of this.db.prepare(PANEL_ITEMS_SQL).all(this.spaceId, at) as Row[]) {
+      if (r.state === 'gone') continue;
+      items.push({
+        id: r.id as string, n: r.n as number, title: r.title as string, progress: r.progress as string, due: (r.due as string | null) ?? null,
+        state: r.state as PanelItem['state'], nextStep: r.next_step as string, mergedInto: (r.merged_into as string | null) ?? null,
+        why: r.why as string, blocks: blocks.get(r.id as string) ?? [],
+      });
+    }
+    return {
+      version: { n: at, id: v.id as string, basedOn: (v.based_on as number | null) ?? null, seenLseq: v.seen_lseq as number,
+        opening: (v.opening as string | null) ?? null, agent: (v.agent as string | null) ?? null, undoes: (v.undoes as number | null) ?? null, createdAt: v.created_at as number },
+      items,
+    };
   }
 
   /**
