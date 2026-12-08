@@ -3,7 +3,7 @@
 // (loading near an edge, unloading far from it), and
 // shows the blocks the top row sits in at the top of the window, and floats
 // the format bar over selected words.
-import type { Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus } from '../rows.ts';
+import type { Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus } from '../rows.ts';
 import { SAVED, startAutosave, Unsaved } from './autosave.ts';
 import { rowsToDoc } from './doc.ts';
 import { createEditor, redrawTimes } from './editor.ts';
@@ -17,6 +17,7 @@ import { linkOpener } from './marks.ts';
 import { forgetTargets, refs, startRefs } from './refs.ts';
 import { startSearch } from './search.ts';
 import { startRail } from './rail.ts';
+import { startPanel } from './panel.ts';
 
 declare global {
   interface Window {
@@ -43,6 +44,9 @@ declare global {
       // Step 18d: the skill for agents.
       skill(): Promise<SkillStatus>;
       installSkill(): Promise<SkillStatus>;
+      // Step 22: the panel, read only.
+      panel(): Promise<Panel>;
+      onPanel(fn: (p: Panel) => void): void;
     };
   }
 }
@@ -77,7 +81,8 @@ async function start(): Promise<void> {
     const search = startSearch(editor, api, (id) => refs.jump!(id)); // ⌘K
     // Step 18c: the top bar and the settings (⌘, from the menu), images in and out.
     const rail = startRail(editor, api, (id) => refs.jump!(id)); // the day rail on the right
-    const chrome = startChrome(api, settings, { onZone: () => { redrawTimes(editor); rail.refresh(); }, openSearch: () => search.open(), refocus: () => editor.commands.focus() });
+    const panel = startPanel(api, (id) => refs.jump!(id)); // step 22: the panel, from the top bar
+    const chrome = startChrome(api, settings, { onZone: () => { redrawTimes(editor); rail.refresh(); panel.redraw(); }, openSearch: () => search.open(), refocus: () => editor.commands.focus() });
     api.onSettings((s) => chrome.update(s));
     api.onCommand((c) => { if (c === 'settings') chrome.open(); });
     images.put = (bytes) => api.putImage(bytes);

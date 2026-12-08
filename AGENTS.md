@@ -39,6 +39,6 @@ Every string the user can see says what a thing is or what happened, in as few w
   - `save-load.md`: saving, loading, the sliding window, the path bar, folding.
   - `editing.md`: indent and move, dragging, line breaks, paste, kinds, marks, format bar, / menu.
   - `refs-search.md`: links, references, the search box, the day rail.
-  - `look.md`: themes, settings, images, the top bar.
+  - `look.md`: themes, settings, images, the top bar, the panel in the window.
   - `window-tests.md`: the smoke script that drives the real window.
 - Merge a PR by fast-forwarding main (`git push origin <branch>:main`), never GitHub's merge button: it rewrites the committer email.

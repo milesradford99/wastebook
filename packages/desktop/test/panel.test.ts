@@ -1,0 +1,148 @@
+// Step 22: the panel the window shows, read only (panel.ts). The items still
+// open, as the newest review wrote them with the user's newest answers laid
+// over them; those the user put off to a day still ahead, apart; each with
+// its start block and the blocks it attached later, where they sit, and how
+// many days since anything was written there; and the to-dos not ticked
+// that no item on the panel holds. Sent again only when it changes.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Store, text, uuidv7, handIn, lastLseq, type Answer } from '@wastebook/core';
+import { readPanel, watchPanel } from '../src/panel.ts';
+import type { Panel } from '../src/rows.ts';
+
+const ZONE = 'Asia/Shanghai';
+const day = (d: number, h = 10, m = 0) => Date.UTC(2026, 11, d, h - 8, m); // 2026-12-d h:m in Shanghai
+
+function answer(s: Store, item: string, start: string, a: Answer, now: number, dayTo?: string) {
+  const ib = s.add(text('…'), { kind: 'item', props: { item, start }, now });
+  return s.add(text(''), { parent: ib.id, kind: 'response', props: dayTo ? { answer: a, day: dayTo } : { answer: a }, now });
+}
+
+function notes() {
+  const s = new Store(':memory:');
+  s.setTimeZone(ZONE);
+  const meet = s.add(text('周会'), { now: day(1, 9) });
+  const quote = s.add(text('跟老王说了，周五前给他报价'), { parent: meet.id, now: day(1, 10) });
+  const money = s.add(text('财务那边先要一个大概的数'), { now: day(3, 15, 20) });
+  const under = s.add(text('数下周一给'), { parent: money.id, now: day(5, 9, 14) });
+  const lease = s.add(text('房东问续租的事'), { now: day(2, 8) });
+  const run = s.add(text('让 Codex 拿旧库试一遍升级'), { now: day(1, 11) });
+  const stand = s.add(text('买显示器支架'), { kind: 'todo', props: { done: false }, now: day(4, 12) });
+  const ticked = s.add(text('交房租'), { kind: 'todo', props: { done: true }, now: day(4, 13) });
+  const reply = s.add(text('回复房东'), { parent: lease.id, kind: 'todo', props: { done: false }, now: day(2, 9) });
+  const gone = s.add(text('删掉的待办'), { kind: 'todo', props: { done: false }, now: day(4, 14) });
+  s.delete(gone.id, gone.rev);
+  const ids = { quote: uuidv7(), lease: uuidv7(), run: uuidv7(), hike: uuidv7() };
+  handIn(s, {
+    basedOn: 0, seen: lastLseq(s),
+    items: [
+      { id: ids.quote, title: '给老王报价', progress: '等财务给数', due: '2026-12-11', why: '答应了' },
+      { id: ids.lease, title: '回房东续租', progress: '要回他', why: '房东问了' },
+      { id: ids.run, title: '旧库升级', progress: '等 Codex 跑完', due: '2026-12-10', why: '派了' },
+      { id: ids.hike, title: '爬山', progress: '', state: 'dropped', why: '没去' },
+    ],
+    blocks: [
+      { item: ids.quote, block: quote.id, role: 'start', why: '原话' },
+      { item: ids.quote, block: money.id, role: 'mention', why: '财务' },
+      { item: ids.lease, block: lease.id, role: 'start', why: '原话' },
+      { item: ids.lease, block: reply.id, role: 'mention', why: '待办' },
+      { item: ids.run, block: run.id, role: 'start', why: '原话' },
+      { item: ids.hike, block: stand.id, role: 'start', why: '…' },
+    ],
+  });
+  return { s, ids, meet, quote, money, under, lease, run, stand, ticked, reply };
+}
+
+test('the panel: open items with where they started, what came later and how quiet; to-dos not ticked', () => {
+  const n = notes();
+  const p = readPanel(n.s, day(8, 12));
+  assert.equal(p.version, 1);
+  assert.deepEqual(p.open.map((i) => i.title), ['旧库升级', '给老王报价', '回房东续租'], 'the soonest due first, then the order they came onto the panel; dropped ones are off');
+  const quote = p.open[1]!;
+  assert.deepEqual(quote.start, { id: n.quote.id, text: '跟老王说了，周五前给他报价', createdAt: day(1, 10), path: ['周会'] }, 'its start, and the blocks it sits in');
+  assert.deepEqual(quote.after.map((b) => b.text), ['财务那边先要一个大概的数']);
+  assert.equal(quote.due, '2026-12-11');
+  assert.equal(quote.progress, '等财务给数');
+  assert.equal(quote.quiet, 3, 'a block written under one it holds counts: 12-05 to 12-08');
+  assert.equal(p.open[0]!.quiet, 7, 'nothing since its start on 12-01');
+  assert.deepEqual(p.todos.map((t) => t.text), ['买显示器支架'], 'not ticked, not deleted, not held by an item on the panel');
+  assert.deepEqual(p.later, []);
+});
+
+test('the user\'s newest answers: done is off at once; later waits for its day; a deleted start shows as gone', () => {
+  const n = notes();
+  answer(n.s, n.ids.run, n.run.id, 'done', day(8, 9));
+  answer(n.s, n.ids.quote, n.quote.id, 'later', day(8, 9), '2026-12-11');
+  let p = readPanel(n.s, day(8, 12));
+  assert.deepEqual(p.open.map((i) => i.title), ['回房东续租'], 'done off without a review; later apart');
+  assert.deepEqual(p.later.map((i) => [i.title, i.back]), [['给老王报价', '2026-12-11']]);
+  p = readPanel(n.s, day(11, 8));
+  assert.deepEqual(p.open.map((i) => i.title), ['给老王报价', '回房东续租'], 'back on its day, in its place');
+  assert.deepEqual(p.later, []);
+
+  n.s.delete(n.lease.id, n.lease.rev);
+  p = readPanel(n.s, day(11, 8));
+  const lease = p.open.find((i) => i.title === '回房东续租')!;
+  assert.equal(lease.start?.gone, true, 'its start was deleted: shown as gone, not dropped');
+  assert.equal(lease.start?.text, '房东问续租的事');
+  assert.deepEqual(lease.after, [], 'a block under a deleted one is out of sight too');
+  assert.deepEqual(p.todos.map((t) => t.text), ['买显示器支架'], 'nor is a to-do under a deleted block');
+});
+
+test('before any review: no items, the to-dos all the same', () => {
+  const s = new Store(':memory:');
+  s.setTimeZone(ZONE);
+  s.add(text('买菜'), { kind: 'todo', props: { done: false }, now: day(1) });
+  assert.deepEqual(readPanel(s, day(1)), { version: 0, open: [], later: [], todos: [readPanel(s, day(1)).todos[0]!] });
+  assert.equal(readPanel(s, day(1)).todos[0]!.text, '买菜');
+});
+
+test('sent again when a review comes in or a to-do is ticked, and only when it changed', async () => {
+  const n = notes();
+  const sent: Panel[] = [];
+  const w = watchPanel(n.s, (p) => sent.push(p), 10);
+  const wait = () => new Promise((r) => setTimeout(r, 40));
+  try {
+    assert.equal(w.read().open.length, 3);
+    await wait();
+    assert.equal(sent.length, 0, 'nothing changed since it was read');
+    n.s.add(text('随便写一句'), { now: Date.now() });
+    await wait();
+    assert.equal(sent.length, 0, 'a new op that changes nothing on the panel sends nothing');
+    n.s.update(n.stand.id, n.stand.rev, { kind: 'todo', props: { done: true } });
+    await wait();
+    assert.deepEqual(sent.at(-1)?.todos, [], 'a to-do ticked on the page');
+    const ran = n.s.add(text('Codex 跑完了'), { now: Date.now() });
+    await wait();
+    handIn(n.s, { basedOn: 1, seen: lastLseq(n.s), items: [{ id: n.ids.run, state: 'done', why: '跑完了' }], blocks: [{ item: n.ids.run, block: ran.id, role: 'result', why: '…' }] });
+    await wait();
+    assert.deepEqual(sent.at(-1)?.open.map((i) => i.title), ['给老王报价', '回房东续租'], 'a review handed in');
+    assert.equal(sent.length, 2);
+  } finally {
+    w.stop();
+  }
+});
+
+test('while ops keep coming in (typing), the panel is not read again; it is once they stop, and a review at once', async () => {
+  const n = notes();
+  const sent: Panel[] = [];
+  const w = watchPanel(n.s, (p) => sent.push(p), 30);
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  try {
+    w.read();
+    n.s.update(n.stand.id, n.stand.rev, { kind: 'todo', props: { done: true } });
+    let b = n.s.add(text('打'), { now: Date.now() });
+    for (let i = 0; i < 20; i++) { await sleep(8); b = n.s.edit(b.id, b.rev, text('打' + '字'.repeat(i))); }
+    assert.equal(sent.length, 0, 'an op came in between every two looks');
+    await sleep(100);
+    assert.deepEqual(sent.at(-1)?.todos, [], 'read once the ops stopped');
+    for (let i = 0; i < 10; i++) { await sleep(8); b = n.s.edit(b.id, b.rev, text('又' + i)); }
+    const ran = n.s.add(text('Codex 跑完了'), { now: Date.now() });
+    handIn(n.s, { basedOn: 1, seen: lastLseq(n.s), items: [{ id: n.ids.run, state: 'done', why: '跑完了' }], blocks: [{ item: n.ids.run, block: ran.id, role: 'result', why: '…' }] });
+    const t = Date.now();
+    while (sent.length < 2 && Date.now() - t < 500) { await sleep(8); b = n.s.edit(b.id, b.rev, text('还在打' + Date.now())); }
+    assert.equal(sent.at(-1)?.open.length, 2, 'a review handed in is read at once, typing or not');
+  } finally {
+    w.stop();
+  }
+});

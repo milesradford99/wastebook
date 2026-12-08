@@ -12,6 +12,7 @@ import { loadLocal, parsePatch, saveLocal, type LocalSettings } from './settings
 import { appOf, defaultSkills, installSkill, skillStatus, type SkillSource } from './skill.ts';
 import { CHUNK_ROWS, dayStarts, foldRequest, openLink, pageAfter, pageAround, pageBefore, parseAnchor, parseFold, parseId, parseIds, refCounts, referrersOf, refTargets, searchBlocks } from './page.ts';
 import { applySave, parseBatch } from './save.ts';
+import { watchPanel } from './panel.ts';
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
@@ -29,6 +30,8 @@ export type OpenOptions = {
   files?: string;
   /** Where agents look for skills (step 18d). Default: ~/.claude/skills; the window tests give a temp folder. */
   skills?: string;
+  /** How often, in ms, to look whether the panel changed (step 22). Default 2000; the window tests give less. */
+  panelEvery?: number;
 };
 
 // The window asks for images by name at wb-file://img/<name> (step 18c): the
@@ -226,6 +229,12 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
     }
   });
 
+  // Step 22: the panel, read only. The page asks for it once; after that it
+  // is sent whenever it changes, whoever changed it (a review handed in by
+  // wb from another process, an answer, a to-do ticked on the page).
+  const panel = watchPanel(store, (p) => win?.webContents.send('panel:changed', p), opts.panelEvery);
+  ipcMain.handle('panel:get', () => panel.read());
+
   win = new BrowserWindow({
     width: 760,
     height: 900,
@@ -249,7 +258,7 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => { if (!(opts.devUrl && e.url === opts.devUrl)) e.preventDefault(); });
   win.setAlwaysOnTop(local.pinned, 'floating');
-  win.on('closed', () => { win = null; });
+  win.on('closed', () => { win = null; panel.stop(); });
   const w = win;
   if (opts.devUrl) await w.loadURL(opts.devUrl); // reloads itself when the page's code changes
   else await w.loadFile(here('../build/index.html')); // built by Vite (`npm run build:renderer`)

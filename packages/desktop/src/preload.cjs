@@ -38,6 +38,11 @@ contextBridge.exposeInMainWorld('wastebook', {
   skill: () => ipcRenderer.invoke('skill:get'),
   /** Point it at this app and this database (replacing a link that was there; never a folder of its own): the same, as it is now, or with `error`. */
   installSkill: () => ipcRenderer.invoke('skill:install'),
+  // Step 22: the panel, read only.
+  /** The panel: { version, open, later, todos } (rows.ts, Panel). */
+  panel: () => ipcRenderer.invoke('panel:get'),
+  /** Call `fn` with the panel whenever it changes (a review handed in, an answer, a to-do ticked, a new day). */
+  onPanel: (fn) => { ipcRenderer.on('panel:changed', (_e, p) => fn(p)); },
   /** Call `fn` with the settings whenever they change (from the menu, say). Only the value crosses, never the event. */
   onSettings: (fn) => { ipcRenderer.on('settings:changed', (_e, s) => fn(s)); },
   /** Call `fn` when the menu asks the page to do something: 'settings' (open them). */

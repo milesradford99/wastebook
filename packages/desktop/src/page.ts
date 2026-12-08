@@ -111,7 +111,7 @@ export function parseId(v: unknown): string {
 }
 
 /** A block is in sight: it exists, it is not deleted, and nothing it sits in is. */
-const inSight = (store: Store, b: Block | undefined): b is Block =>
+export const inSight = (store: Store, b: Block | undefined): b is Block =>
   b !== undefined && b.deletedAt === null && store.ancestors(b.id).every((a) => a.deletedAt === null);
 
 /** A block's own words: its text without the words of the references in it (step 17). */
@@ -153,8 +153,10 @@ const PATH_CHARS = 24;
 
 // Its words as a reference to it would show them (a new reference copies
 // them), and the blocks it sits in, outermost first, each by its own words.
-const found = (store: Store) => (b: Block): Found => {
-  const path = store.ancestors(b.id).map((a) => {
+// `foundUnder` takes those blocks already read (the panel, step 22).
+export const found = (store: Store) => (b: Block): Found => foundUnder(store)(b, store.ancestors(b.id));
+export const foundUnder = (store: Store) => (b: Block, above: Block[]): Found => {
+  const path = above.map((a) => {
     const w = ownWords(a.content).replaceAll('\n', ' ');
     return [...w].length > PATH_CHARS ? [...w].slice(0, PATH_CHARS).join('') + '…' : w;
   });
