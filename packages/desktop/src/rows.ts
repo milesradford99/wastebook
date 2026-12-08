@@ -52,6 +52,24 @@ export type Settings = { appearance: Appearance; theme: ThemeId; pinned: boolean
 /** What the page may change: any of the settings, not `systemZone`. */
 export type SettingsPatch = Partial<Omit<Settings, 'systemZone'>>;
 
+/**
+ * The skill for agents (step 18d, src/skill.ts), as the settings show it:
+ * where its link is (`~/.claude/skills/wastebook`), and whether it is not
+ * there, this app on this database, something else Wastebook installed
+ * (which database, which app, which version), or a folder of someone
+ * else's that is left alone.
+ */
+export type SkillStatus = {
+  link: string;
+  state: 'none' | 'this' | 'other' | 'taken';
+  to?: string;
+  db?: string;
+  app?: string;
+  version?: string;
+  /** Why installing failed, if it did. */
+  error?: string;
+};
+
 /** What the app menu asks the page to do (step 18c). */
 export type Command = 'settings';
 

@@ -479,7 +479,11 @@ export class Store {
   constructor(path: string, opts: StoreOptions = {}) {
     this.db = new DatabaseSync(path);
     try {
-      this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+      // Step 18d: the app and `wb` (an agent's hands) share the file. A
+      // write that finds another process writing waits for it (up to 5 s)
+      // instead of failing with "database is locked". First, so that even
+      // switching to WAL waits.
+      this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
       this.backup = this.migrate(path, opts.backups);
       this.spaceId = this.openSpace();
     } catch (e) {
@@ -643,11 +647,14 @@ export class Store {
    * These blocks in page order, each followed by everything under it (live
    * blocks only), with its depth below them: the page as it is shown.
    * Children are fetched one level at a time: one query per level, not per block.
+   * Not inside a folded block, as the window shows it; `insideFolded` (step
+   * 18d, `wb`) goes in anyway: folding is how the window shows a block, and
+   * whoever reads the notes through `wb` sees all of them.
    */
-  outline(top: Block[]): OutlineRow[] {
+  outline(top: Block[], opts: { insideFolded?: boolean } = {}): OutlineRow[] {
     const kids = new Map<string, Block[]>();
     for (let level = top; level.length > 0; ) {
-      const found = this.children(level.filter((b) => !b.collapsed).map((b) => b.id)); // not inside a folded block
+      const found = this.children(level.filter((b) => opts.insideFolded || !b.collapsed).map((b) => b.id));
       for (const [id, list] of found) kids.set(id, list);
       level = [...found.values()].flat();
     }
@@ -865,6 +872,23 @@ export class Store {
     return row ? toBlock(row) : undefined;
   }
 
+  /** Every block's id, deleted ones too (step 18d: `wb` prints each as few of its last characters as tell it apart). */
+  ids(): string[] {
+    return (this.db.prepare('SELECT id FROM blocks WHERE space_id = ?').all(this.spaceId) as Row[]).map((r) => r.id as string);
+  }
+
+  /**
+   * When block `id` last changed: its newest op that is not a fold (folding
+   * is how the window shows it, not a change; see `fold`). Undefined if it
+   * does not exist. Step 18d, `wb show`.
+   */
+  changedAt(id: string): number | undefined {
+    const row = this.db
+      .prepare(`SELECT at FROM ops WHERE entity = 'block' AND entity_id = ? AND kind != 'fold' ORDER BY lseq DESC LIMIT 1`)
+      .get(id) as { at: number } | undefined;
+    return row?.at;
+  }
+
   /** Ids ending in `suffix`: lets a person type a few characters instead of a whole id. */
   idsEndingWith(suffix: string): string[] {
     const rows = this.db
@@ -1069,7 +1093,17 @@ export class Store {
     }
     for (let i = done; i < MIGRATIONS.length; i++) {
       const step = MIGRATIONS[i]!;
-      this.db.exec('BEGIN');
+      // IMMEDIATE takes the write lock first (waiting, if the app or `wb` is
+      // upgrading the same file right now), then the version is read again:
+      // whoever got there first may have done this step already (step 18d).
+      this.db.exec('BEGIN IMMEDIATE');
+      const { user_version: now } = this.db.prepare('PRAGMA user_version').get() as { user_version: number };
+      if (now !== i) {
+        this.db.exec('ROLLBACK');
+        if (now > MIGRATIONS.length) throw new NewerDatabaseError(now, MIGRATIONS.length);
+        i = now - 1;
+        continue;
+      }
       try {
         if (typeof step === 'string') this.db.exec(step);
         else step(this.db);

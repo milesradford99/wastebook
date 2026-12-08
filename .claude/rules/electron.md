@@ -29,6 +29,13 @@ paths:
 - `npm run package` bundles the main process into one ES module (core inside; `electron` and `node:*` outside) and copies Electron's app. The packaged app runs no TypeScript: anything the main process imports must bundle (no `.ts` read at run time, no native module).
 - The packaged app holds a single-instance lock (only when packaged: tests start many Electrons). A newer database shows the refusal in a dialog.
 - The app's version is `packages/desktop/package.json`'s `version`.
+- `wb` is bundled too (step 18d): `Contents/Resources/app/wb.mjs`, with `__WB_PACKAGED__` defined so that, unset, `WASTEBOOK_DB` defaults to the packaged data path. It runs as Node in the app's own executable (`ELECTRON_RUN_AS_NODE`): do not turn off Electron's RunAsNode fuse.
+
+## The skill for agents (step 18d, src/skill.ts)
+
+- 安装 in the settings writes `skill/` next to the database (`SKILL.md`, and a `wb` shell script naming this executable, wb and the database, paths single-quoted, with `WASTEBOOK_READONLY=1`: agents only read) and points `~/.claude/skills/wastebook` (`$CLAUDE_CONFIG_DIR/skills`) at it, replacing a link that is there. A real folder or file there is someone else's: never replace or delete it.
+- `SKILL.md` says only to run `wb help`; what wb does is written once, in wb.
+- Tests never touch the real `~/.claude`: `openWindow`'s `skills` option; `smoke-main.ts` puts it next to the test's database.
 
 ## Settings and images
 

@@ -67,6 +67,8 @@ type Action =
   | { clipboardImage: { w: number; h: number } }
   | { clickImage: number }
   | { look: true }
+  // Step 18d: a real click on the settings' 安装 (the settings must be open).
+  | { clickInstall: true }
   | { waitImages: number } // until this many pictures on the page have loaded
   // Ask wb-file: from the page for the first picture's file, and for names and
   // places the main process must refuse; note in `looks` which of them loaded.
@@ -110,7 +112,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // leaving the window open until the test's timeout.
 app.whenReady().then(async () => {
   const opened: string[] = []; // links the page asked to open (step 17): recorded, never opened
-  const win = await openWindow(process.env.WASTEBOOK_DB!, { show: false, devUrl: parseDevUrl(process.env.WASTEBOOK_DEV_URL), openExternal: (u) => { opened.push(u); } });
+  // Skills go next to the test's database (step 18d): never the real ~/.claude.
+  const skills = join(dirname(process.env.WASTEBOOK_DB!), 'claude', 'skills');
+  const win = await openWindow(process.env.WASTEBOOK_DB!, { show: false, devUrl: parseDevUrl(process.env.WASTEBOOK_DEV_URL), openExternal: (u) => { opened.push(u); }, skills });
   const wc = win.webContents;
   const url = wc.getURL();
   let reloads = 0;
@@ -152,6 +156,12 @@ app.whenReady().then(async () => {
       lightbox: !!document.querySelector('.lightbox'),
       captionHint: [...document.querySelectorAll('.line.caption-empty')].length,
       settingsPin: !!document.querySelector('.settings-box input[type="checkbox"]'),
+      skill: (() => {
+        const k = document.querySelector('.settings-box .skill'); if (!k) return null;
+        return { state: k.querySelector('.skill-state').textContent,
+          details: [...k.querySelectorAll('.skill-details > div')].map((d) => d.textContent),
+          button: k.querySelector('button').hidden ? null : k.querySelector('button').textContent };
+      })(),
       scrollbars: getComputedStyle(document.documentElement).scrollbarWidth,
       rail: (() => {
         const r = document.querySelector('.day-rail'); if (!r) return null;
@@ -205,6 +215,13 @@ app.whenReady().then(async () => {
     }
     if ('look' in a) {
       looks.push(await look());
+      continue;
+    }
+    if ('clickInstall' in a) {
+      const at = await js(`(() => { const r = document.querySelector('.settings-box .skill button').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+      wc.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      wc.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      await sleep(300);
       continue;
     }
     if ('waitImages' in a) {

@@ -8,7 +8,7 @@ Wastebook: one endless page to write everything on. `packages/core` (SQLite stor
 - `npm test`: every package's tests (`node --test`). The window tests (`packages/desktop/test/window.test.ts`) open a real hidden window; CI skips them, so run them locally before each commit.
 - `npm run typecheck`: `tsc` for Node and for the page. Node runs `.ts` without checking types, so a test can pass with a type error. Run it before each commit.
 - `npm run dev`: the app with the page hot-reloading (main-process changes need a restart). `npm run desktop`: the same on the built page. `npm run package`: `packages/desktop/dist/Wastebook.app`.
-- `npm run -s wb -- <command>`: the dev CLI (no arguments for usage).
+- `npm run -s wb -- <command>`: the dev CLI; `wb help` describes it (it is also what agents read, step 18d).
 - Data: `.local/dev.db` from the repo; `WASTEBOOK_DB` overrides; tests always use a temp file.
 
 ## TypeScript
@@ -30,6 +30,7 @@ Every string the user can see says what a thing is or what happened, in as few w
 ## Working here
 
 - Build in the order of `docs/milestones.md`, one step at a time; each step gets `docs/build-log/NN-name.md` with its acceptance card.
+- A build log's decisions are always one table with exactly these columns, never grouped lists: `| 决定 | 选了 | 其他选择 | 为什么没选 | 以后改的代价 |`, costliest first (`docs/milestones.md`, rule 5).
 - `docs/adr/` holds approved decisions. Read ADR 0001 before adding a table, and ADR 0004 before anything about items, the panel, or how agents read and write notes.
 - Rules for one area are in `.claude/rules/` and load when you open a file they cover. Agents that do not load them: read the one for the area before changing it.
   - `core.md`: the store, op log, schema, order keys, content and kinds as stored.

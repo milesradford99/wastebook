@@ -9,6 +9,7 @@ import { Store, systemZone } from '@wastebook/core';
 import { imageFile, ImageError, parseBytes, putImage } from './images.ts';
 import { APPEARANCES, THEMES, type Command, type ImageType, type PutImage, type Settings } from './rows.ts';
 import { loadLocal, parsePatch, saveLocal, type LocalSettings } from './settings.ts';
+import { appOf, defaultSkills, installSkill, skillStatus, type SkillSource } from './skill.ts';
 import { CHUNK_ROWS, dayStarts, foldRequest, openLink, pageAfter, pageAround, pageBefore, parseAnchor, parseFold, parseId, parseIds, refCounts, referrersOf, refTargets, searchBlocks } from './page.ts';
 import { applySave, parseBatch } from './save.ts';
 
@@ -26,6 +27,8 @@ export type OpenOptions = {
   settings?: string;
   /** Where images are kept (step 18c). Default: files/ next to the database. */
   files?: string;
+  /** Where agents look for skills (step 18d). Default: ~/.claude/skills; the window tests give a temp folder. */
+  skills?: string;
 };
 
 // The window asks for images by name at wb-file://img/<name> (step 18c): the
@@ -140,6 +143,24 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
   };
   apply();
   ipcMain.handle('settings:get', () => current());
+  // Step 18d: the skill for agents. Its wb is this app's, run as Node by this
+  // app's own executable, on this window's database (src/skill.ts).
+  const skill: SkillSource = {
+    skills: opts.skills ?? defaultSkills(),
+    db: dbPath,
+    runtime: process.execPath,
+    wb: app.isPackaged ? here('../wb.mjs') : here('../../cli/src/main.ts'), // package.ts puts wb.mjs beside src/
+    app: appOf(process.execPath),
+    version: app.getVersion(),
+  };
+  ipcMain.handle('skill:get', () => skillStatus(skill));
+  ipcMain.handle('skill:install', () => {
+    try {
+      return installSkill(skill);
+    } catch (e) {
+      return { ...skillStatus(skill), error: (e as Error).message };
+    }
+  });
   ipcMain.handle('settings:set', (_e, v: unknown) => change(v));
   // The page hands over an image's bytes (pasted or dropped); it is checked
   // and kept here, and the page gets its name and size back.

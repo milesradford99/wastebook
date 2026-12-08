@@ -33,6 +33,11 @@ contextBridge.exposeInMainWorld('wastebook', {
   putImage: (bytes) => ipcRenderer.invoke('image:put', bytes),
   /** The first block of each day on the page, top to bottom: [{ day: 'YYYY-MM-DD', id }] (the day rail). */
   days: () => ipcRenderer.invoke('page:days'),
+  // Step 18d: the skill for agents.
+  /** Where ~/.claude/skills/wastebook points: { link, state: 'none' | 'this' | 'other' | 'taken', to?, db?, app?, version? }. */
+  skill: () => ipcRenderer.invoke('skill:get'),
+  /** Point it at this app and this database (replacing a link that was there; never a folder of its own): the same, as it is now, or with `error`. */
+  installSkill: () => ipcRenderer.invoke('skill:install'),
   /** Call `fn` with the settings whenever they change (from the menu, say). Only the value crosses, never the event. */
   onSettings: (fn) => { ipcRenderer.on('settings:changed', (_e, s) => fn(s)); },
   /** Call `fn` when the menu asks the page to do something: 'settings' (open them). */

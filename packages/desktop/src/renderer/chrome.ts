@@ -8,13 +8,15 @@
 // time zone days are counted in: in the database). The main process keeps
 // both and tells the page whenever either changes, from here or from the
 // menu; the page only shows them (applySettings).
-import { THEMES, type Appearance, type Settings, type SettingsPatch, type ThemeId } from '../rows.ts';
+import { THEMES, type Appearance, type Settings, type SettingsPatch, type SkillStatus, type ThemeId } from '../rows.ts';
 import { clock, offsetOf, timeOf } from './clock.ts';
 import { icon, PATHS } from './icons.ts';
 
 export type ChromeApi = {
   settings(): Promise<Settings>;
   setSettings(patch: SettingsPatch): Promise<Settings>;
+  skill(): Promise<SkillStatus>;
+  installSkill(): Promise<SkillStatus>;
 };
 
 const ICONS = {
@@ -214,6 +216,48 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
   };
   filter.addEventListener('input', drawZones);
 
+  // Step 18d: the skill an agent (Claude Code) uses to read and write the
+  // notes. Where its link is, what it points at now, and a button to point it
+  // at this app and this database (src/skill.ts). Read each time the box
+  // opens: another app may have taken the link over since.
+  const agent = section('Claude Code');
+  agent.classList.add('skill');
+  const state = document.createElement('div');
+  state.className = 'skill-state';
+  const details = document.createElement('div');
+  details.className = 'skill-details';
+  const install = document.createElement('button');
+  install.type = 'button';
+  install.className = 'link-button';
+  install.textContent = '安装';
+  agent.append(state, details, install);
+  const STATE_TEXT: Record<SkillStatus['state'], string> = {
+    none: '未安装',
+    this: '已安装：这个 App，这份数据',
+    other: '已安装：另一个 App 或另一份数据',
+    taken: '已有同名文件夹，不是 Wastebook 装的',
+  };
+  const drawSkill = (k: SkillStatus): void => {
+    state.textContent = k.error ? `安装失败：${k.error}` : STATE_TEXT[k.state];
+    state.classList.toggle('error', k.error !== undefined);
+    const rows: [string, string][] = [['位置', k.link], ...(k.db
+      ? [['数据', k.db], ['App', `${k.app ?? ''}${k.version ? ` ${k.version}` : ''}`]] as [string, string][]
+      : k.state === 'other' && k.to ? [['指向', k.to]] as [string, string][] : [])];
+    details.replaceChildren(...rows.map(([name, value]) => {
+      const row = document.createElement('div');
+      const n = document.createElement('span');
+      n.className = 'offset';
+      n.textContent = name;
+      const v = document.createElement('span');
+      v.textContent = value;
+      row.append(n, v);
+      return row;
+    }));
+    install.hidden = k.state === 'this' || k.state === 'taken';
+  };
+  const readSkill = (): void => { void api.skill().then(drawSkill); };
+  install.addEventListener('click', () => { void api.installSkill().then(drawSkill); });
+
   const draw = (): void => {
     for (const b of segButtons) b.setAttribute('aria-checked', String(b.dataset.value === s.appearance));
     for (const c of cards) c.setAttribute('aria-checked', String(c.dataset.theme === s.theme));
@@ -246,6 +290,7 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
     if (!box.hidden) { hide(); return; }
     box.hidden = false;
     draw();
+    readSkill();
     filter.value = '';
     drawZones();
     (segButtons.find((b) => b.dataset.value === s.appearance) ?? segButtons[0]!).focus();

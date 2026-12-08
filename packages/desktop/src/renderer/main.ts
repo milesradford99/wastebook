@@ -3,7 +3,7 @@
 // (loading near an edge, unloading far from it), and
 // shows the blocks the top row sits in at the top of the window, and floats
 // the format bar over selected words.
-import type { Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch } from '../rows.ts';
+import type { Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus } from '../rows.ts';
 import { SAVED, startAutosave, Unsaved } from './autosave.ts';
 import { rowsToDoc } from './doc.ts';
 import { createEditor, redrawTimes } from './editor.ts';
@@ -40,6 +40,9 @@ declare global {
       onSettings(fn: (s: Settings) => void): void;
       onCommand(fn: (c: Command) => void): void;
       onInsertImage(fn: (image: ImageType) => void): void;
+      // Step 18d: the skill for agents.
+      skill(): Promise<SkillStatus>;
+      installSkill(): Promise<SkillStatus>;
     };
   }
 }

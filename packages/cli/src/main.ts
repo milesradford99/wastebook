@@ -1,45 +1,37 @@
-// wb: a command-line window onto the stream, until the desktop app exists.
-//   wb add <text...>               append one block at the bottom
-//   wb add --after <ref> <text...> put it right after the block <ref>, under the same parent
-//   wb add --under <ref> <text...> put it last under the block <ref>
-//   wb edit [--rev <r>] <ref> <text...>
-//                                  replace the text of block <ref> (as plain text: any
-//                                  bold or code in it goes). With --rev, the edit
-//                                  starts from rev <r> and is refused if the block has
-//                                  moved on (what a second window would do); without it,
-//                                  from the current rev
-//   wb rm <ref>                    delete a block (it goes to the trash, nothing is lost)
-//   wb restore <ref>               bring a deleted block back, in the same place
-//   wb move <ref> --after <ref2>   move block <ref> (and everything under it) right after <ref2>
-//   wb move <ref> --under <ref2>   ... last under <ref2>
-//   wb move <ref> --top            ... to the bottom of the page, at the top level
-//   wb fold <ref>                  fold a block: tail shows it (marked ▸) but not what is
-//                                  inside it. Not an edit: its rev stays the same
-//   wb unfold <ref>                show what is inside it again
-//   wb kind <ref> <kind>           make block <ref> a heading (h1, h2, h3), a to-do (todo,
-//                                  or done for a ticked one), a quote, or text again. An
-//                                  edit like any other: its rev goes up by 1. tail shows
-//                                  the kind as Markdown would ('## ', '[x] ', '> ')
-//   wb trash [n]                   print the n most recently deleted blocks (default 10)
-//   wb tail [n]                    print the last n top-level blocks (default 10) and what
-//                                  sits under them, in page order, indented by depth
-//   wb search <words...>           print up to 20 live blocks containing every word, newest first
-//   wb log [after]                 print the op log after op #after (default: from the start)
-//   wb tz [zone]                   print the time zone days are counted in, or set it (an
-//                                  IANA name, e.g. Asia/Shanghai). Times print in it; until
-//                                  one is set, in this computer's zone (step 18c)
-// <ref> is the short code tail prints: the last characters of a block's id.
-// The database file is WASTEBOOK_DB, or .local/dev.db in this repo.
+// wb: the command line onto the page. It is also how an agent on this
+// computer (Claude Code and others) reads the notes (step 18d, ADR 0004
+// decision 1): the skill the app installs runs it with WASTEBOOK_READONLY=1,
+// and then every command that writes is refused. The notes are your own
+// words; what an AI makes of them goes to the panel (step 20), never into
+// them. `wb help` is the one description of wb; the skill only says to run it.
+// The database file is WASTEBOOK_DB; without it, .local/dev.db in this repo,
+// or, run from the packaged app, where the app keeps it.
 import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Store, ConflictError, CycleError, NotFoundError, text, plainText, dayKey, clockTime, systemZone, zoneOk, type Block, type Content, type Kind, type Place, type Props } from '@wastebook/core';
+import { longRefs, MIN_REF } from './refs.ts';
+import { Store, ConflictError, CycleError, NotFoundError, NewerDatabaseError, MigrationError, text, plainText, dayKey, clockTime, systemZone, zoneOk, type Block, type Content, type Kind, type Place, type Props } from '@wastebook/core';
 
-const dbPath = process.env.WASTEBOOK_DB ?? fileURLToPath(new URL('../../../.local/dev.db', import.meta.url));
+// `npm run package` builds this file into the app and defines this as true
+// (package.ts). Run from there, wb finds the data where the app keeps it
+// (packages/desktop/src/main.ts); from the repo, .local/dev.db.
+declare const __WB_PACKAGED__: boolean | undefined;
+const packaged = typeof __WB_PACKAGED__ !== 'undefined' && __WB_PACKAGED__;
+const dbPath = process.env.WASTEBOOK_DB ?? (packaged
+  ? join(homedir(), 'Library', 'Application Support', 'Wastebook', 'wastebook.db')
+  : fileURLToPath(new URL('../../../.local/dev.db', import.meta.url)));
 const [cmd, ...args] = process.argv.slice(2);
+const readOnly = process.env.WASTEBOOK_READONLY === '1';
+const WRITES = new Set(['add', 'edit', 'kind', 'move', 'rm', 'restore', 'fold', 'unfold']);
+if (readOnly && cmd !== undefined && (WRITES.has(cmd) || (cmd === 'tz' && args.length > 0))) {
+  fail(`wb ${cmd}: refused, wb only reads here (WASTEBOOK_READONLY). The notes are the user's own words; nothing was written.`);
+}
 
-const REF_LEN = 6;
-const ref = (id: string) => id.slice(-REF_LEN);
+// A block's code: its id's last 6 characters, or more where 6 would name two
+// blocks (refs.ts). Worked out from every id when the database opens.
+let long = new Map<string, string>();
+const ref = (id: string) => long.get(id) ?? id.slice(-MIN_REF);
 
 function fail(msg: string): never {
   console.error(msg);
@@ -51,6 +43,65 @@ let zone = systemZone();
 function stamp(ms: number): string {
   return `${dayKey(ms, zone)} ${clockTime(ms, zone)}`;
 }
+
+// What `wb help` prints (and wb with no command): the whole description of
+// wb, for an agent reading it cold. The installed skill says only to run it,
+// so this is the one place it is written (step 18d). Read only (the skill),
+// it leaves out the commands that write.
+const READ_HELP = `wb: read Wastebook, the user's notes: one endless page, written like a
+journal (newest at the bottom), in blocks that can sit inside each other.
+Database: <db>
+
+READ
+  wb tail [n]            the last n top-level blocks (default 10), each with
+                         everything inside it, in page order
+  wb tail all            the whole page
+  wb day [date] [date2]  the blocks written that day, or from date to date2
+                         (YYYY-MM-DD; default today), each with everything inside
+                         it. A day is the day its top-level block was written, as
+                         the page's day headers count it: a line added later
+                         inside an older block is under that older day (wb log
+                         lists every change). Nothing written then: no output,
+                         a note on stderr, status 0. Not a day: status 2
+  wb show <ref>          one block: when it was written and last changed, the
+                         blocks it sits in (above it), and everything inside it
+  wb search <words...>   up to 20 blocks holding every word, newest first, each
+                         followed by '  ← ' and the blocks it sits in. A word is
+                         what lies between spaces, matched anywhere in the text:
+                         Chinese needs no spaces ('审完了' finds 今天审完了)
+  wb trash [n]           the n blocks deleted last (default 10)
+  wb log [after]         up to 50 changes after change #after (default 0), oldest
+                         first; run again from the last # for more
+  wb tz                  the time zone the times are in
+
+  Each block prints as one line (a block's own line breaks continue under it):
+    2026-12-08 09:14  a5af66  r3      [ ] call the bank
+    created           ref     rev     text, 4 spaces in per level of nesting
+  ref    the last characters of the block's id, 6 or more (more where 6 would
+         name two blocks): what wb show takes
+  rev    how many times the block has changed
+  text   shown as Markdown: **bold** *italic* ~~struck~~ \`code\` [words](address),
+         ((words)) a reference to another block
+  starts '# ' '## ' '### ' heading, '[ ] ' to-do, '[x] ' to-do done, '> ' quote,
+         '![w×h](file) ' picture (the text is its caption), '▸ ' folded in the
+         window (what is inside still prints)
+  Output is plain lines: pipe it into rg, grep, head as you like.
+
+RULES
+  - These are the user's own words. Read them; do not write them, not even
+    through another tool: whatever you added would later be read as theirs.
+  - Never open the database file with sqlite or anything else: wb is the way in.
+  - When wb refuses, it says why on stderr and exits with status 2.`;
+
+const WRITE_HELP = `
+
+WRITE (your own terminal; refused when WASTEBOOK_READONLY=1, as the skill runs wb)
+  wb add [--after <ref> | --under <ref>] <text...>
+  wb edit [--rev <r>] <ref> <text...>     (plain text: marks go)
+  wb kind <ref> text|h1|h2|h3|todo|done|quote
+  wb move <ref> --after <ref2> | --under <ref2> | --top
+  wb rm <ref>, wb restore <ref>, wb fold <ref>, wb unfold <ref>
+  wb tz <zone>                            (an IANA name, e.g. Asia/Shanghai)`;
 
 const INDENT = '    ';
 
@@ -114,11 +165,41 @@ function resolve(what: string, code: string): string {
   return ids[0]!;
 }
 
+// Opened as the app opens it (step 18d): a copy in backups/ next to it
+// before an upgrade, and a database from a newer version refused untouched.
+// wb may well be what opens your data first after you install a new version.
 function open(): Store {
   mkdirSync(dirname(dbPath), { recursive: true });
-  const store = new Store(dbPath);
+  let store: Store;
+  try {
+    store = new Store(dbPath, { backups: join(dirname(dbPath), 'backups') });
+  } catch (e) {
+    if (e instanceof NewerDatabaseError || e instanceof MigrationError) fail(`wb: ${e.message} (${dbPath})`);
+    throw e;
+  }
   zone = store.timeZone() ?? systemZone();
+  long = longRefs(store.ids());
   return store;
+}
+
+// The blocks a block sits in, outermost first, by the start of their words:
+// where a search result is (the same length as the window's search box).
+const PATH_CHARS = 24;
+function where(store: Store, b: Block): string {
+  const up = store.ancestors(b.id).map((a) => {
+    const w = plainText(a.content).replaceAll('\n', ' ');
+    return [...w].length > PATH_CHARS ? [...w].slice(0, PATH_CHARS).join('') + '…' : w;
+  });
+  return up.length > 0 ? `  ← ${up.join(' › ')}` : '';
+}
+
+// A day as YYYY-MM-DD that is on the calendar: 2026-13-40 or 2026-02-30 is
+// a mistake to report, not a day nothing was written on.
+function dayOk(d: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d);
+  if (!m) return false;
+  const t = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return t.toISOString().slice(0, 10) === d;
 }
 
 if (cmd === 'add') {
@@ -239,12 +320,41 @@ if (cmd === 'add') {
   store.close();
 } else if (cmd === 'tail') {
   const store = open();
-  for (const { block, depth } of store.outline(store.tail(count(args[0], 'wb tail')))) console.log(line(block, depth));
+  // Everything under them, folded or not: folding is how the window shows a block.
+  const n = args[0] === 'all' ? Number.MAX_SAFE_INTEGER : count(args[0], 'wb tail');
+  for (const { block, depth } of store.outline(store.tail(n), { insideFolded: true })) console.log(line(block, depth));
   store.close();
 } else if (cmd === 'search') {
   if (args.length === 0) fail('wb search: search for what?');
   const store = open();
-  for (const b of store.search(args.join(' '), 20)) console.log(line(b));
+  for (const b of store.search(args.join(' '), 20)) console.log(line(b) + where(store, b));
+  store.close();
+} else if (cmd === 'show') {
+  const code = args[0];
+  if (!code) fail('wb show: which block? give the code tail prints');
+  const id = resolve('wb show', code);
+  const store = open();
+  const b = store.get(id)!;
+  const up = store.ancestors(id);
+  const times = [`written ${stamp(b.createdAt)}`];
+  if (b.rev > 1) times.push(`last changed ${stamp(store.changedAt(id)!)}`);
+  if (b.deletedAt !== null) times.push(`deleted (in the trash) ${stamp(b.deletedAt)}`);
+  console.log(`${ref(id)}  r${b.rev}  ${times.join(', ')}`);
+  up.forEach((a, depth) => console.log(line(a, depth)));
+  for (const { block, depth } of store.outline([b], { insideFolded: true })) console.log(line(block, up.length + depth));
+  store.close();
+} else if (cmd === 'day') {
+  const store = open();
+  const from = args[0] ?? dayKey(Date.now(), zone);
+  const to = args[1] ?? from;
+  if (args.length > 2) { store.close(); fail('wb day: usage: wb day [YYYY-MM-DD] [YYYY-MM-DD]'); }
+  for (const d of [from, to]) if (!dayOk(d)) { store.close(); fail(`wb day: not a day: ${d} (YYYY-MM-DD, on the calendar)`); }
+  if (to < from) { store.close(); fail(`wb day: ${to} is before ${from}`); }
+  // The page's own rule (its day headers): a top-level block belongs to the day it was written, in the notes' zone.
+  const top = store.topTimes().filter((t) => { const d = dayKey(t.createdAt, zone); return d >= from && d <= to; }).map((t) => store.get(t.id)!);
+  for (const { block, depth } of store.outline(top, { insideFolded: true })) console.log(line(block, depth));
+  // Nothing on stdout, a word on stderr: an empty day reads as one, and a pipe still gets nothing.
+  if (top.length === 0) console.error(`wb day: nothing written ${from === to ? `on ${from}` : `from ${from} to ${to}`}`);
   store.close();
 } else if (cmd === 'log') {
   const after = Number(args[0] ?? 0);
@@ -268,9 +378,8 @@ if (cmd === 'add') {
   else if (args.length > 1 || !zoneOk(args[0])) fail(`wb tz: not a time zone: ${args.join(' ')} (an IANA name, e.g. Asia/Shanghai)`);
   else { store.setTimeZone(args[0]!); console.log(store.timeZone()); }
   store.close();
+} else if (cmd === 'help' || cmd === undefined) {
+  console.log(READ_HELP.replace('<db>', dbPath) + (readOnly ? '' : WRITE_HELP));
 } else {
-  fail('usage: wb add [--after <ref> | --under <ref>] <text...> | wb edit [--rev <r>] <ref> <text...> | ' +
-    'wb move <ref> --after <ref2> | --under <ref2> | --top | wb rm <ref> | wb restore <ref> | wb fold|unfold <ref> | ' +
-    'wb kind <ref> text|h1|h2|h3|todo|done|quote | ' +
-    'wb trash [n] | wb tail [n] | wb search <words...> | wb log [after] | wb tz [zone]');
+  fail(`wb: no command ${cmd}. wb help lists them.`);
 }

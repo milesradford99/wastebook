@@ -917,6 +917,11 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .offset { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .link-button { display: block; margin: 0 0 8px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; }
 .link-button[hidden] { display: none; }
+/* Step 18d: the skill for agents. Paths are long: they wrap anywhere. */
+.skill-state { margin: 0 0 6px; font-size: 13.5px; }
+.skill-state.error { color: var(--warn); }
+.skill-details { display: grid; gap: 2px; margin-bottom: 8px; font-size: 12.5px; overflow-wrap: anywhere; }
+.skill-details div { display: grid; grid-template-columns: 3em 1fr; gap: 8px; }
 .zone-filter {
   box-sizing: border-box;
   width: 100%;

@@ -2,9 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Store, text } from '@wastebook/core';
 
 // These open the real Electron window on a scratch database and act on it
@@ -75,7 +75,7 @@ test('the window shows the bottom of the page in an editor, nested, and the page
   assert.equal(seen.atBottom, true, 'opens at the bottom, where you left off');
   assert.equal(seen.focusedAtOpen, true, 'ready to type at once');
   assert.equal(seen.notice, '', 'nothing to warn about');
-  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'onSettings', 'onCommand', 'onInsertImage'] });
+  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'onSettings', 'onCommand', 'onInsertImage'] });
 });
 
 test('typing goes into the line; Enter at the end starts a new block below', { skip }, async () => {
@@ -409,7 +409,7 @@ test('in development the window loads the page from Vite\'s server; when the pag
     assert.equal(seen.urlAtEnd, url, 'and went nowhere else, not even elsewhere on the dev server');
     assert.equal(seen.rows.at(-1)!.text, '第 4 句，刷新前刚打的', 'after the reload, it is on the page: it was saved as the page went');
     assert.equal(seen.db.at(-1), '第 4 句，刷新前刚打的');
-    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
+    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
     assert.deepEqual(seen.logs.filter((l) => /Content.Security.Policy|Refused/i.test(l)), [], 'nothing the CSP had to refuse');
   } finally {
     await server.close();
@@ -1041,6 +1041,7 @@ test('typing after the caret\'s row left the page goes back there: the caret whe
 
 type Look = { pinned: boolean; themeSource: string; theme: string; bg: string; font: string; headers: string[]; days: string[]; times: string[]; pinPressed: string | null; settingsOpen: boolean; checkedTheme: string | null;
   pictures: { natural: number[]; shown: number[] }[]; lightbox: boolean; captionHint: number; settingsPin: boolean;
+  skill: { state: string; details: string[]; button: string | null } | null;
   rail: { hidden: boolean; open: boolean; ticks: string[]; months: string[]; here: string | null; headerTop: number | null; barBottom: number } | null;
   searchPanel: { centre: number; window: number; top: number; animation: string; transform: string } | null; scrollbars: string };
 type Seen18c = Seen & { looks: Look[]; files: string[]; settingsFile: unknown; zone: string | null };
@@ -1142,4 +1143,34 @@ test('the day rail: a mark per month, the month being read darker; hovering open
   assert.equal(panel.transform, 'none', 'centred by its margins: a transform would be replaced while it drops in, and the box would slide in sideways');
   assert.equal(seen.looks[0]!.scrollbars, 'none', 'no scrollbar, even where the system always shows them');
   assert.deepEqual(seen.logs.filter((l) => /Content Security Policy|Refused|Error/.test(l)), []);
+});
+
+// ----- Step 18d: the skill for agents -----
+
+test('settings: 安装 links the skill for agents to this app and this database; its wb, run by the app\'s own executable, reads that database and writes nothing', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('窗口里写的'));
+  store.close();
+  const seen = await open(db, [
+    { menu: ['*', '设置…'] }, { look: true },
+    { clickInstall: true }, { look: true },
+  ]) as Seen18c;
+  const [before, after] = seen.looks;
+  const skills = join(dirname(db), 'claude', 'skills');
+  assert.deepEqual(before!.skill, { state: '未安装', details: [`位置${join(skills, 'wastebook')}`], button: '安装' });
+  assert.equal(after!.skill!.state, '已安装：这个 App，这份数据');
+  assert.equal(after!.skill!.button, null, 'nothing to install while it is this one');
+  assert.deepEqual(after!.skill!.details.map((d) => d.split(/(?<=^位置|^数据|^App)/)[0]), ['位置', '数据', 'App']);
+  assert.ok(after!.skill!.details[1]!.endsWith(db));
+  assert.ok(readlinkSync(join(skills, 'wastebook')).endsWith(join(dirname(db), 'skill')), 'the link points at the folder next to the database');
+  // The agent's side: the wb the skill names, run as Claude Code would run it.
+  const wb = join(skills, 'wastebook', 'wb');
+  const env = { ...process.env };
+  delete env.WASTEBOOK_DB;
+  assert.match(execFileSync(wb, ['tail'], { encoding: 'utf8', env }), /窗口里写的/);
+  assert.throws(() => execFileSync(wb, ['add', 'agent 写的'], { encoding: 'utf8', env, stdio: 'pipe' }), (e: { status: number }) => e.status === 2);
+  const s = new Store(db);
+  assert.deepEqual(s.tail(10).map((b) => b.content.runs[0]?.t), ['窗口里写的'], 'read only');
+  s.close();
+  assert.deepEqual(seen.logs.filter((l) => /Content Security Policy|Refused|error/i.test(l)), []);
 });

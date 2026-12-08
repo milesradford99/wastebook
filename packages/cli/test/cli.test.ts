@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -103,14 +103,14 @@ test('search prints matching lines, newest first', () => {
   assert.equal(wb('search', '没有这个词').trim(), '');
 });
 
-test('fold hides what a block holds from tail, keeps its rev, and unfold shows it again', () => {
+test('fold marks a block in tail, which still prints what is inside it (step 18d), and keeps its rev', () => {
   const wb = cli();
   wb('add', 'parent');
   const p = parse(wb('tail').trim());
   wb('add', '--under', p.ref, 'child');
   wb('add', 'after');
   wb('fold', p.ref);
-  assert.deepEqual(wb('tail').trim().split('\n').map((l) => parse(l).text), ['▸ parent', 'after']);
+  assert.deepEqual(wb('tail').trim().split('\n').map((l) => parse(l).text), ['▸ parent', '    child', 'after']);
   assert.equal(parse(wb('tail').trim().split('\n')[0]!).rev, 1, 'folding is not an edit');
   assert.match(wb('log').trim().split('\n').at(-1)!, /  fold  [0-9a-f]{6}  folded$/);
   wb('unfold', p.ref);
@@ -175,4 +175,165 @@ test('tail shows a link as [words](address), a bare address as itself, and a ref
   s.close();
   const wb = (...args: string[]) => execFileSync(process.execPath, [main, ...args], { env: { ...process.env, WASTEBOOK_DB: db }, encoding: 'utf8' });
   assert.equal(parse(wb('tail').trim().split('\n')[1]!).text, '看 [**这篇**](https://example.com/a) 和 https://example.com/b，还有 ((周五前回复报价))');
+});
+
+// ----- step 18d: wb as how an agent reads the notes -----
+
+const refused = (re: RegExp) => (e: { status: number; stderr: string }) => e.status === 2 && re.test(e.stderr);
+const db0 = () => join(mkdtempSync(join(tmpdir(), 'wb-')), 'cli.db');
+const on = (db: string, env: Record<string, string> = {}) => (...args: string[]) =>
+  execFileSync(process.execPath, [main, ...args], { env: { ...process.env, WASTEBOOK_DB: db, ...env }, encoding: 'utf8' });
+const last = (wb: (...a: string[]) => string) => parse(wb('tail', 'all').trim().split('\n').at(-1)!);
+
+test('read only (as the skill runs it): every command that writes is refused and nothing is written; reading works', () => {
+  const db = db0();
+  const wb = on(db);
+  wb('add', 'a');
+  wb('add', 'b');
+  const a = parse(wb('tail').trim().split('\n')[0]!);
+  const ro = on(db, { WASTEBOOK_READONLY: '1' });
+  const log = wb('log');
+  for (const args of [['add', 'x'], ['add', '--under', a.ref, 'x'], ['edit', a.ref, 'x'], ['edit', '--rev', '1', a.ref, 'x'], ['kind', a.ref, 'todo'],
+    ['move', a.ref, '--top'], ['rm', a.ref], ['restore', a.ref], ['fold', a.ref], ['unfold', a.ref], ['tz', 'UTC']]) {
+    assert.throws(() => ro(...args), refused(/refused, wb only reads here.*nothing was written/), args.join(' '));
+  }
+  assert.equal(wb('log'), log, 'nothing was written');
+  assert.deepEqual(ro('tail').trim().split('\n').map((l) => parse(l).text), ['a', 'b']);
+  assert.match(ro('show', a.ref), /  a$/m);
+  assert.match(ro('search', 'b'), /  b$/m);
+  assert.ok(ro('tz').trim().length > 0, 'reading the time zone is reading');
+});
+
+test('help: every reading command and the rules; the commands that write only outside read-only', () => {
+  const wb = cli();
+  const help = wb('help');
+  for (const c of ['tail', 'day', 'show', 'search', 'trash', 'log', 'tz']) assert.match(help, new RegExp(`wb ${c}\\b`), c);
+  assert.match(help, /Database: .*cli\.db/);
+  assert.match(help, /do not write them/);
+  assert.match(help, /WRITE/);
+  for (const c of ['add', 'edit', 'kind', 'move', 'rm', 'restore', 'fold', 'unfold']) assert.match(help, new RegExp(`wb ${c}\\b`), c);
+  assert.equal(wb(), help, 'no command prints the same');
+  const ro = on(db0(), { WASTEBOOK_READONLY: '1' })('help');
+  assert.doesNotMatch(ro, /WRITE|wb add|wb edit|wb rm/, 'the agent is not shown what it may not do');
+  assert.match(ro, /wb show/);
+  assert.throws(() => wb('remove'), refused(/no command remove\. wb help lists them/));
+});
+
+test('wb opens the data as the app does: a copy before an upgrade, and a newer database refused untouched', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { readdirSync, readFileSync } = await import('node:fs');
+  const dir = mkdtempSync(join(tmpdir(), 'wb-'));
+  const db = join(dir, 'wastebook.db');
+  const run = on(db);
+  run('add', '旧版本写的');
+  // As the last version left it: one migration short (upgrade.test.ts makes the same shape).
+  const raw = new DatabaseSync(db);
+  raw.exec(`BEGIN; DROP TRIGGER spaces_update_needs_op; ALTER TABLE spaces DROP COLUMN time_zone; ALTER TABLE spaces DROP COLUMN last_op_lseq;
+    PRAGMA user_version = ${(raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version - 1}; COMMIT;`);
+  raw.close();
+  assert.equal(parse(run('tail').trim()).text, '旧版本写的');
+  assert.equal(readdirSync(join(dir, 'backups')).length, 1, 'a copy was kept before the upgrade');
+  const newer = new DatabaseSync(db);
+  newer.exec('PRAGMA user_version = 999');
+  newer.close();
+  const before = readFileSync(db);
+  assert.throws(() => run('tail'), refused(/更新版本.*数据没有动/));
+  assert.deepEqual(readFileSync(db), before, 'untouched');
+});
+
+test('tail all prints the whole page', () => {
+  const wb = cli();
+  for (let i = 1; i <= 12; i++) wb('add', `line ${i}`);
+  assert.equal(wb('tail').trim().split('\n').length, 10);
+  assert.deepEqual(wb('tail', 'all').trim().split('\n').map((l) => parse(l).text), Array.from({ length: 12 }, (_, i) => `line ${i + 1}`));
+  assert.throws(() => wb('tail', 'most'), refused(/positive whole number/));
+});
+
+test('codes: where the last 6 characters name two blocks, each prints as many as tell it apart, and that code works', async () => {
+  const { Store, text } = await import('@wastebook/core');
+  const db = db0();
+  const s = new Store(db);
+  // Two ids whose random part is the same: the last 12 characters match.
+  const real = crypto.getRandomValues.bind(crypto);
+  crypto.getRandomValues = (<T extends ArrayBufferView | null>(b: T): T => { new Uint8Array(b!.buffer).fill(0xab); return b; }) as typeof crypto.getRandomValues;
+  let a, b;
+  try {
+    a = s.add(text('一'));
+    b = s.add(text('二'));
+  } finally {
+    crypto.getRandomValues = real;
+  }
+  s.add(text('三'));
+  s.close();
+  assert.equal(a.id.slice(-12), b.id.slice(-12));
+  const wb = on(db);
+  const refs = wb('tail').trim().split('\n').map((l) => /^\S+ \S+  (\S+)  r/.exec(l)![1]!);
+  assert.ok(refs[0]!.length > 6 && refs[1]!.length > 6, `longer codes: ${refs.join(' ')}`);
+  assert.notEqual(refs[0], refs[1]);
+  assert.equal(refs[2]!.length, 6, 'a block nothing shares its ending with keeps 6');
+  assert.match(wb('show', refs[1]!), /  二$/m);
+  assert.throws(() => wb('show', a.id.slice(-6)), refused(/more than one block ends with/));
+});
+
+test('longRefs: the shortest ending that names one block, never fewer than 6', async () => {
+  const { longRefs } = await import('../src/refs.ts');
+  assert.deepEqual([...longRefs(['aaa111111', 'bbb111111', 'ccc222222'])], [['aaa111111', 'a111111'], ['bbb111111', 'b111111']]);
+  assert.deepEqual([...longRefs(['x9abcdef', 'y9abcdef', 'z8abcdef'])], [['x9abcdef', 'x9abcdef'], ['y9abcdef', 'y9abcdef'], ['z8abcdef', '8abcdef']]);
+  assert.equal(longRefs(['123456789', '987654321']).size, 0);
+});
+
+test('show prints one block: when written and changed, the blocks it sits in, and everything inside it, folded or not', () => {
+  const wb = cli();
+  wb('add', '项目');
+  const top = last(wb);
+  wb('add', '--under', top.ref, '一件事');
+  const mid = last(wb);
+  wb('add', '--under', mid.ref, '里面一句');
+  wb('add', '--under', top.ref, '旁边的事');
+  wb('fold', mid.ref);
+  const out = wb('show', mid.ref).trimEnd().split('\n');
+  assert.match(out[0]!, new RegExp(`^${mid.ref}  r1  written \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}$`));
+  assert.deepEqual(out.slice(1).map((l) => parse(l).text), ['项目', '    ▸ 一件事', '        里面一句'], 'not its siblings');
+  wb('edit', mid.ref, '一件事，改过');
+  assert.match(wb('show', mid.ref).split('\n')[0]!, /  r2  written .*, last changed \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+  wb('rm', mid.ref);
+  assert.match(wb('show', mid.ref).split('\n')[0]!, /  r3  .*deleted \(in the trash\)/, 'a deleted block can still be read');
+});
+
+test('search says where each block sits', () => {
+  const wb = cli();
+  wb('add', '这周的计划，这一行很长很长很长很长很长很长很长很长');
+  wb('add', '--under', last(wb).ref, '提了 pr');
+  wb('add', '--under', last(wb).ref, '审完了');
+  wb('add', '今天审完了两份');
+  assert.deepEqual(wb('search', '审完了').trim().split('\n').map((l) => parse(l).text),
+    ['今天审完了两份', '审完了  ← 这周的计划，这一行很长很长很长很长很长很长很长很… › 提了 pr']);
+});
+
+test('day prints the blocks of a day, or of days from one to another, as the page heads them', async () => {
+  const { Store, text } = await import('@wastebook/core');
+  const db = db0();
+  const s = new Store(db);
+  s.setTimeZone('Asia/Shanghai');
+  const t = (d: number, h: number) => Date.UTC(2026, 11, d, h - 8); // h o'clock in Shanghai
+  s.add(text('一号'), { now: t(1, 9) });
+  const two = s.add(text('二号'), { now: t(2, 23) });
+  s.add(text('二号里面，三号补的'), { parent: two.id, now: t(3, 10) });
+  s.add(text('三号'), { now: t(3, 0) });
+  s.add(text('五号'), { now: t(5, 12) });
+  s.close();
+  const wb = on(db);
+  const days = (...a: string[]) => wb('day', ...a).trim().split('\n').filter(Boolean).map((l) => parse(l).text);
+  assert.deepEqual(days('2026-12-02'), ['二号', '    二号里面，三号补的']);
+  assert.deepEqual(days('2026-12-03'), ['三号'], 'a line added inside an older block is under that older day');
+  assert.deepEqual(days('2026-12-02', '2026-12-05'), ['二号', '    二号里面，三号补的', '三号', '五号']);
+  assert.deepEqual(days('2026-12-04'), []);
+  const empty = spawnSync(process.execPath, [main, 'day', '2026-12-04'], { env: { ...process.env, WASTEBOOK_DB: db }, encoding: 'utf8' });
+  assert.deepEqual([empty.status, empty.stdout, empty.stderr.trim()], [0, '', 'wb day: nothing written on 2026-12-04'], 'an empty day says so on stderr; stdout stays empty');
+  assert.throws(() => wb('day', '2026-12-05', '2026-12-01'), refused(/2026-12-01 is before 2026-12-05/));
+  for (const bad of ['yesterday', '2026-13-40', '2026-02-30', '2026-2-3']) assert.throws(() => wb('day', bad), refused(/not a day/), bad);
+  assert.throws(() => wb('day', '2026-12-01', '2026-12-32'), refused(/not a day: 2026-12-32/));
+  const now = on(db0());
+  now('add', '今天写的');
+  assert.deepEqual(now('day').trim().split('\n').map((l) => parse(l).text), ['今天写的'], 'no date: today');
 });
