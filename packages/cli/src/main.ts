@@ -6,12 +6,13 @@
 // them. `wb help` is the one description of wb; the skill only says to run it.
 // The database file is WASTEBOOK_DB; without it, .local/dev.db in this repo,
 // or, run from the packaged app, where the app keeps it.
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { longRefs, MIN_REF } from './refs.ts';
-import { Store, ConflictError, CycleError, NotFoundError, NewerDatabaseError, MigrationError, text, plainText, dayKey, dayOk, clockTime, systemZone, zoneOk, type Block, type Content, type Kind, type Place, type Props, type Answer, KindError } from '@wastebook/core';
+import { readHandIn } from './hand-in.ts';
+import { Store, ConflictError, CycleError, NotFoundError, NewerDatabaseError, MigrationError, text, plainText, dayKey, dayOk, clockTime, systemZone, zoneOk, type Block, type Content, type Kind, type Place, type Props, type Answer, KindError, checkReview, handIn, goBack, shown, answers, versions, itemIds, lastLseq, ReviewError, type Review, type ItemRow, type Problem } from '@wastebook/core';
 
 // `npm run package` builds this file into the app and defines this as true
 // (package.ts). Run from there, wb finds the data where the app keeps it
@@ -32,6 +33,10 @@ if (readOnly && cmd !== undefined && (WRITES.has(cmd) || (cmd === 'tz' && args.l
 // blocks (refs.ts). Worked out from every id when the database opens.
 let long = new Map<string, string>();
 const ref = (id: string) => long.get(id) ?? id.slice(-MIN_REF);
+// An item's code (step 20): the same, over the items' ids.
+let longItems = new Map<string, string>();
+let allItems: string[] = [];
+const itemRef = (id: string) => longItems.get(id) ?? id.slice(-MIN_REF);
 
 function fail(msg: string): never {
   console.error(msg);
@@ -49,7 +54,9 @@ function stamp(ms: number): string {
 // so this is the one place it is written (step 18d). Read only (the skill),
 // it leaves out the commands that write.
 const READ_HELP = `wb: read Wastebook, the user's notes: one endless page, written like a
-journal (newest at the bottom), in blocks that can sit inside each other.
+journal (newest at the bottom), in blocks that can sit inside each other;
+and write its panel: the items (things to do, or waiting on someone) a
+review of the notes finds, each with the blocks it comes from.
 Database: <db>
 
 READ
@@ -95,10 +102,53 @@ READ
          done after all (the AI said it was). Its text, if any, is theirs
   Output is plain lines: pipe it into rg, grep, head as you like.
 
+THE PANEL
+  wb items [all]         the newest version of the panel: its number (a review
+                         builds on it: based_on), how far it read the notes
+                         (#op, as wb log numbers them) and how far they go now;
+                         then each open item (all: done and dropped too): code,
+                         state, title, due day, now: where it stands, next: one
+                         small step, answered: the user's newest answer on the
+                         panel, and its blocks (start, mention, result)
+  wb review check [file] try a review (JSON, from the file or stdin): every
+                         problem, or what the panel would become. Writes nothing
+  wb review done [file]  hand it in: written as the next version, whole, or not
+                         at all. Refused if another came in since based_on
+  wb review back [n]     the panel as version n had it (default: the one before
+                         the newest), written as one more version; the next
+                         review reads the notes again from where n had
+  wb review list         every version, newest first
+
+  A review hands in only what it changes, each with why:
+  { "based_on": 3, "seen": 1290, "agent": "claude-code", "opening": "…",
+    "items": [
+      { "item": "+quote", "title": "给老王报价", "progress": "等财务给数",
+        "due": "2026-12-11", "next_step": "周四问财务要数", "why": "…" },
+      { "item": "a1b2c3", "state": "done", "why": "…" },
+      { "item": "d4e5f6", "state": "gone", "merged_into": "+quote", "why": "…" } ],
+    "blocks": [
+      { "item": "+quote", "block": "80cf1e", "role": "start", "why": "…" },
+      { "item": "a1b2c3", "block": "9a8b7c", "role": "result", "why": "…" },
+      { "item": "a1b2c3", "block": "ecd8b7", "role": null, "why": "…" } ] }
+  item         an item's code from wb items, or + and a label for a new one
+               (the same label is the same new item throughout)
+  fields       left out: unchanged. A new item needs a title, one line
+  state        open, done, dropped, or gone (off the panel: a mistake, or
+               merged: then merged_into names the item it went into)
+  due          YYYY-MM-DD, only when the words named a day; null takes it off
+  role         start (the block it began from: exactly one), mention, result
+               (done needs one: the block that says so), null takes it off
+  seen         the #op the review read the notes up to
+  The user's answers win: an item they answered (answered: in wb items) keeps
+  the state the answer gives (done; later and not done: open; dropped; not an
+  item: gone) unless the review attaches, as mention or result, a block they
+  wrote after answering.
+
 RULES
   - These are the user's own words. Read them; do not write them, not even
     through another tool: whatever you added would later be read as theirs.
   - Never open the database file with sqlite or anything else: wb is the way in.
+  - What you make of them goes to the panel, through wb review.
   - When wb refuses, it says why on stderr and exits with status 2.`;
 
 const WRITE_HELP = `
@@ -195,6 +245,8 @@ function open(): Store {
   }
   zone = store.timeZone() ?? systemZone();
   long = longRefs(store.ids());
+  allItems = itemIds(store);
+  longItems = longRefs(allItems);
   return store;
 }
 
@@ -207,6 +259,53 @@ function where(store: Store, b: Block): string {
     return [...w].length > PATH_CHARS ? [...w].slice(0, PATH_CHARS).join('') + '…' : w;
   });
   return up.length > 0 ? `  ← ${up.join(' › ')}` : '';
+}
+
+// A block as one short line, for the panel's lists (step 20): its code and the start of its words.
+const GLANCE = 40;
+function blockGlance(store: Store, id: string): string {
+  const b = store.get(id);
+  if (!b) return `${ref(id)}  (not in these notes)`;
+  const w = plainText(b.content).replaceAll('\n', ' ');
+  return `${ref(id)}  ${[...w].length > GLANCE ? [...w].slice(0, GLANCE).join('') + '…' : w}${b.deletedAt !== null ? '  (deleted)' : ''}`;
+}
+
+// A hand-in comes from a file, or from stdin (no file, or '-').
+function readInput(file: string | undefined): string {
+  try {
+    return readFileSync(file === undefined || file === '-' ? 0 : file, 'utf8');
+  } catch (e) {
+    fail(`wb review: cannot read ${file ?? 'stdin'}: ${(e as Error).message}`);
+  }
+}
+
+function refuse(store: Store, sub: string, problems: Problem[]): never {
+  store.close();
+  fail(`wb review ${sub}: refused; nothing was written.\n` + problems.map((p) => `  ${p.at}: ${p.what}`).join('\n'));
+}
+
+// What a review makes of the panel, item by item (step 20).
+const FIELD_NAMES: [keyof ItemRow, string][] = [['title', 'title'], ['state', 'state'], ['progress', 'progress'], ['due', 'due'], ['nextStep', 'next_step'], ['mergedInto', 'merged_into']];
+function describe(store: Store, r: Review, name: (id: string) => string): void {
+  const show = (k: keyof ItemRow, v: string | null) => v === null || v === '' ? '—' : k === 'mergedInto' ? name(v) : v;
+  console.log(`version ${r.n}, built on ${r.basedOn || 'nothing'}, read the notes up to #${r.seen}`);
+  for (const d of r.items) {
+    const head = d.before === null ? 'new' : d.after.state === 'gone' && d.before.state !== 'gone' ? 'off' : 'changed';
+    console.log(`  ${head.padEnd(8)}${name(d.id)}  ${d.after.title}`);
+    for (const [k, label] of FIELD_NAMES) {
+      const was = d.before?.[k] ?? null;
+      const is = d.after[k];
+      if (was === is || (d.before === null && (is === '' || is === null || (k === 'state' && is === 'open') || k === 'title'))) continue;
+      console.log(`${' '.repeat(10)}${label}: ${d.before === null ? '' : show(k, was) + ' → '}${show(k, is)}`);
+    }
+    console.log(`${' '.repeat(10)}why: ${d.why}`);
+  }
+  for (const d of r.blocks) {
+    const role = d.after === null ? `− ${d.before}` : d.before === null ? `+ ${d.after}` : `${d.before} → ${d.after}`;
+    console.log(`  ${'block'.padEnd(8)}${name(d.item)}  ${role}  ${blockGlance(store, d.block)}`);
+    console.log(`${' '.repeat(10)}why: ${d.why}`);
+  }
+  if (r.items.length === 0 && r.blocks.length === 0) console.log('  no item or block changes');
 }
 
 if (cmd === 'add') {
@@ -386,6 +485,76 @@ if (cmd === 'add') {
   else if (args.length > 1 || !zoneOk(args[0])) fail(`wb tz: not a time zone: ${args.join(' ')} (an IANA name, e.g. Asia/Shanghai)`);
   else { store.setTimeZone(args[0]!); console.log(store.timeZone()); }
   store.close();
+} else if (cmd === 'items') {
+  if (args.length > 1 || (args[0] !== undefined && args[0] !== 'all')) fail('wb items: usage: wb items [all]');
+  const store = open();
+  const v = versions(store)[0];
+  const now = lastLseq(store);
+  if (!v) {
+    console.error(`wb items: the panel is empty: no review handed in yet (based_on 0). The notes are at #${now}.`);
+    store.close();
+  } else {
+    console.log(`version ${v.n}  ${stamp(v.createdAt)}${v.agent ? `  by ${v.agent}` : ''}  read the notes up to #${v.seen}; they are at #${now}`);
+    const opening = store.panel()!.version.opening;
+    if (opening) console.log(`opening: ${opening.replaceAll('\n', '\n         ')}`);
+    const p = shown(store, v.n);
+    const said = answers(store);
+    for (const [id, row] of p.items) {
+      if (row.state === 'gone' || (args[0] !== 'all' && row.state !== 'open')) continue;
+      console.log('');
+      console.log(`${itemRef(id)}  ${row.state}  ${row.title}${row.due ? `  · due ${row.due}` : ''}`);
+      if (row.progress) console.log(`${INDENT}now: ${row.progress}`);
+      if (row.nextStep) console.log(`${INDENT}next: ${row.nextStep}`);
+      const a = said.get(id);
+      if (a) console.log(`${INDENT}answered: ${ANSWER_WORDS[a.answer]}${a.day ? ' ' + a.day : ''}  ${stamp(a.createdAt)}  (${ref(a.blockId)})${p.ruling.has(id) ? '  not yet read by a review' : ''}`);
+      for (const [k, role] of p.blocks) {
+        if (role === null || !k.startsWith(id + ' ')) continue;
+        console.log(`${INDENT}${role.padEnd(9)}${blockGlance(store, k.slice(id.length + 1))}`);
+      }
+    }
+    store.close();
+  }
+} else if (cmd === 'review') {
+  const [sub, arg] = args;
+  if (sub === 'check' || sub === 'done') {
+    const input = readInput(arg);
+    const store = open();
+    const read = readHandIn(input, (c) => allItems.filter((id) => id.endsWith(c.toLowerCase())), (c) => store.idsEndingWith(c));
+    if (read.problems.length > 0) refuse(store, sub, read.problems);
+    const naming = { item: (id: string) => read.names.get(id) ?? itemRef(id), block: (id: string) => read.names.get(id) ?? ref(id) };
+    try {
+      const r = sub === 'check' ? checkReview(store, read.handIn, naming) : handIn(store, read.handIn, naming);
+      if (r.problems.length > 0) refuse(store, sub, r.problems);
+      describe(store, r, naming.item);
+      console.log(sub === 'check' ? 'check: nothing written. wb review done hands it in.' : `written: version ${r.n}.`);
+    } catch (e) {
+      if (e instanceof ReviewError) refuse(store, sub, e.problems);
+      throw e;
+    }
+    store.close();
+  } else if (sub === 'back') {
+    const store = open();
+    const top = versions(store)[0]?.n ?? 0;
+    const to = arg === undefined ? top - 1 : Number(arg);
+    try {
+      const r = goBack(store, to, { agent: 'wb review back' });
+      describe(store, r, itemRef);
+      console.log(`written: version ${r.n}, the panel as version ${to} had it. The next review reads the notes from #${r.seen}.`);
+    } catch (e) {
+      if (e instanceof ReviewError) refuse(store, 'back', e.problems);
+      throw e;
+    }
+    store.close();
+  } else if (sub === 'list') {
+    const store = open();
+    for (const v of versions(store)) {
+      const what = v.undoes !== null ? `back to version ${v.undoes - 1}` : `${v.items} item${v.items === 1 ? '' : 's'}, ${v.blocks} block${v.blocks === 1 ? '' : 's'}`;
+      console.log(`${String(v.n).padStart(4)}  ${stamp(v.createdAt)}  ${what}  read up to #${v.seen}${v.agent ? `  by ${v.agent}` : ''}`);
+    }
+    store.close();
+  } else {
+    fail('wb review: usage: wb review check|done [file] | back [version] | list');
+  }
 } else if (cmd === 'help' || cmd === undefined) {
   console.log(READ_HELP.replace('<db>', dbPath) + (readOnly ? '' : WRITE_HELP));
 } else {

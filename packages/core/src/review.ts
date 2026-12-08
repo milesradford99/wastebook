@@ -1,0 +1,340 @@
+// Handing in a review (step 20, ADR 0004 decision 3): an AI reads the notes,
+// works out what changed on the panel, and hands it all in at once. The
+// program lays it over the newest version and writes it as the next one, or
+// writes nothing. `checkReview` is the dry run (what the panel would become,
+// and every problem); `handIn` writes; `goBack` makes the panel look as an
+// earlier version did, as one more version. The tables and their triggers are
+// migration 12 (store.ts); the triggers keep versions whole and unchanged,
+// and this file keeps them meaningful.
+import { BLOCK_ID } from './content.ts';
+import { uuidv7 } from './ids.ts';
+import type { Answer } from './kind.ts';
+import { PANEL_BLOCKS_SQL, PANEL_ITEMS_SQL, type Store } from './store.ts';
+import { dayOk } from './time.ts';
+
+export const STATES = ['open', 'done', 'dropped', 'gone'] as const;
+export type State = (typeof STATES)[number];
+export const ROLES = ['start', 'mention', 'result'] as const;
+export type Role = (typeof ROLES)[number];
+
+/** An item as a version leaves it (gone ones too: a later version may bring one back). */
+export type ItemRow = { title: string; progress: string; due: string | null; state: State; nextStep: string; mergedInto: string | null };
+
+/** One item a review changes: its id (a new UUIDv7 for a new item) and only the fields that change. */
+export type ItemChange = Partial<ItemRow> & { id: string; why: string };
+/** One block of an item a review changes: role null takes it off the item. */
+export type ItemBlockChange = { item: string; block: string; role: Role | null; why: string };
+
+export type HandIn = {
+  basedOn: number; // the newest version when the review began (0: none yet)
+  seen: number; // it read the notes up to this op (Op.lseq, as `wb log` numbers them)
+  opening?: string | null; // the words the panel opens with (step 29)
+  agent?: string | null; // who did the review
+  items?: ItemChange[];
+  blocks?: ItemBlockChange[];
+};
+
+/** What is wrong, and where: 'based_on', 'seen', 'items[2]', 'blocks[0]'. */
+export type Problem = { at: string; what: string };
+
+export type ItemDiff = { id: string; before: ItemRow | null; after: ItemRow; why: string };
+export type BlockDiff = { item: string; block: string; before: Role | null; after: Role | null; why: string };
+
+/** What a review makes of the panel: version `n`, built on `basedOn`, and what changes. Written only with no problems. */
+export type Review = { n: number; basedOn: number; seen: number; undoes: number | null; items: ItemDiff[]; blocks: BlockDiff[]; problems: Problem[] };
+
+/** A hand-in with problems. Nothing was written. `stale`: a newer version came in meanwhile; read again. */
+export class ReviewError extends Error {
+  readonly problems: Problem[];
+  readonly stale: boolean;
+  constructor(problems: Problem[]) {
+    super(problems.map((p) => `${p.at}: ${p.what}`).join('\n'));
+    this.name = 'ReviewError';
+    this.problems = problems;
+    this.stale = problems.some((p) => p.at === 'based_on');
+  }
+}
+
+/** The user's newest answer on an item: a live response under a live item block for it (step 19). */
+export type Answered = { answer: Answer; day: string | null; blockId: string; createdAt: number; lseq: number };
+
+/** How to name an id in a problem (wb gives codes); the id itself by default. */
+export type Naming = { item?: (id: string) => string; block?: (id: string) => string };
+
+type Rows = { items: Map<string, ItemRow>; written: Map<string, number>; blocks: Map<string, Role | null> };
+const key = (item: string, block: string) => `${item} ${block}`;
+
+/** Every item and block of an item as version `n` leaves them, gone ones and taken-off ones included. */
+function rowsAt(store: Store, n: number): Rows {
+  const items = new Map<string, ItemRow>();
+  const written = new Map<string, number>(); // the version that wrote each item's row
+  const blocks = new Map<string, Role | null>();
+  if (n === 0) return { items, written, blocks };
+  for (const r of store.db.prepare(PANEL_ITEMS_SQL).all(store.spaceId, n) as Record<string, unknown>[]) {
+    items.set(r.id as string, {
+      title: r.title as string, progress: r.progress as string, due: (r.due as string | null) ?? null,
+      state: r.state as State, nextStep: r.next_step as string, mergedInto: (r.merged_into as string | null) ?? null,
+    });
+    written.set(r.id as string, r.n as number);
+  }
+  for (const r of store.db.prepare(PANEL_BLOCKS_SQL).all(store.spaceId, n) as Record<string, unknown>[]) {
+    blocks.set(key(r.item_id as string, r.block_id as string), (r.role as Role | null) ?? null);
+  }
+  return { items, written, blocks };
+}
+
+function newest(store: Store): { n: number; seen: number; opening: string | null } {
+  const v = store.db.prepare('SELECT n, seen_lseq, opening FROM versions WHERE space_id = ? ORDER BY n DESC LIMIT 1')
+    .get(store.spaceId) as { n: number; seen_lseq: number; opening: string | null } | undefined;
+  return v ? { n: v.n, seen: v.seen_lseq, opening: v.opening } : { n: 0, seen: 0, opening: null };
+}
+
+/** The newest op in the notes (`wb log`'s numbers): how far a review can have read. */
+export function lastLseq(store: Store): number {
+  return (store.db.prepare('SELECT coalesce(max(lseq), 0) AS m FROM ops WHERE space_id = ?').get(store.spaceId) as { m: number }).m;
+}
+
+/**
+ * The user's newest answer on each item: the newest live response under a
+ * live item block that names the item. Read from the notes each time, never
+ * stored on the panel (ADR 0004: your words are only in the notes).
+ */
+export function answers(store: Store): Map<string, Answered> {
+  const out = new Map<string, Answered>();
+  const rows = store.db.prepare(`
+    SELECT r.id, r.created_at, r.props, json_extract(i.props, '$.item') AS item,
+      (SELECT min(lseq) FROM ops o WHERE o.entity = 'block' AND o.entity_id = r.id) AS lseq
+    FROM blocks r JOIN blocks i ON i.id = r.parent_id
+    WHERE r.space_id = ? AND r.kind = 'response' AND r.deleted_at IS NULL AND i.kind = 'item' AND i.deleted_at IS NULL
+    ORDER BY r.created_at, r.rid`).all(store.spaceId) as { id: string; created_at: number; props: string; item: string; lseq: number }[];
+  for (const r of rows) {
+    const p = JSON.parse(r.props) as { answer: Answer; day?: string };
+    out.set(r.item, { answer: p.answer, day: p.day ?? null, blockId: r.id, createdAt: r.created_at, lseq: r.lseq });
+  }
+  return out;
+}
+
+/**
+ * The panel as the user sees it at version `n` (ADR 0004 decision 7): an
+ * answer the version that last wrote an item had not read (made after its
+ * `seen`) sets the item's state. An item off the panel (gone: merged, taken
+ * off, gone back past) stays off: an answer alone does not bring it back, a
+ * review has to (decision 8: it points at their newer words). `ruling` holds
+ * those answers: a review that changes such an item keeps the answer's state
+ * unless it shows something newer.
+ */
+export function shown(store: Store, n: number): { items: Map<string, ItemRow>; blocks: Map<string, Role | null>; ruling: Map<string, Answered> } {
+  const rows = rowsAt(store, n);
+  const seenAt = new Map((store.db.prepare('SELECT n, seen_lseq FROM versions WHERE space_id = ?').all(store.spaceId) as { n: number; seen_lseq: number }[]).map((v) => [v.n, v.seen_lseq]));
+  const ruling = new Map<string, Answered>();
+  const items = new Map<string, ItemRow>();
+  const said = answers(store);
+  for (const [id, row] of rows.items) {
+    const a = said.get(id);
+    if (a && row.state !== 'gone' && a.lseq > (seenAt.get(rows.written.get(id)!) ?? 0)) {
+      ruling.set(id, a);
+      items.set(id, { ...row, state: ANSWER_STATE[a.answer] });
+    } else items.set(id, row);
+  }
+  return { items, blocks: rows.blocks, ruling };
+}
+
+// What each answer leaves an item as. The AI may change it only by pointing
+// at something the user wrote after answering (decision 7: your words win;
+// decision 8: only your words bring an item back).
+const ANSWER_STATE: Record<Answer, State> = { done: 'done', later: 'open', drop: 'dropped', not_item: 'gone', not_done: 'open' };
+
+const isText = (v: unknown): v is string => typeof v === 'string';
+const said = (v: unknown): v is string => isText(v) && v.trim() !== '';
+const oneLine = (v: string) => !v.includes('\n');
+const sameRow = (a: ItemRow, b: ItemRow) => (Object.keys(a) as (keyof ItemRow)[]).every((k) => a[k] === b[k]);
+const FIELDS = ['title', 'progress', 'due', 'state', 'nextStep', 'mergedInto'] as const;
+
+/**
+ * The dry run: what handing `h` in would make of the panel, and every problem
+ * with it. Writes nothing. A review with problems is never written.
+ */
+export function checkReview(store: Store, h: HandIn, naming: Naming = {}): Review {
+  const nameItem = naming.item ?? ((id: string) => id);
+  const nameBlock = naming.block ?? ((id: string) => id);
+  const top = newest(store);
+  const review: Review = { n: top.n + 1, basedOn: top.n, seen: h.seen, undoes: null, items: [], blocks: [], problems: [] };
+  const problem = (at: string, what: string) => review.problems.push({ at, what });
+
+  if (!Number.isInteger(h.basedOn) || h.basedOn !== top.n) {
+    problem('based_on', top.n === 0
+      ? `there is no version yet: based_on is 0`
+      : `the newest version is ${top.n}, not ${String(h.basedOn)}: another review came in since. Read the panel again and redo; nothing was written`);
+    return review; // the rest is measured against a panel it did not read
+  }
+  const last = lastLseq(store);
+  if (!Number.isInteger(h.seen) || h.seen < top.seen || h.seen > last) {
+    problem('seen', `the op it read the notes up to: a whole number from ${top.seen} (what version ${top.n || 'none'} had read) to ${last} (the newest)`);
+  }
+  if (h.opening != null && !isText(h.opening)) problem('opening', 'words, or nothing');
+  if (h.agent != null && !isText(h.agent)) problem('agent', 'words, or nothing');
+
+  const base = shown(store, top.n);
+  const result = new Map(base.items);
+  const items = h.items ?? [];
+  const blocks = h.blocks ?? [];
+  const seenItems = new Set<string>();
+
+  items.forEach((c, i) => {
+    const at = `items[${i}]`;
+    if (!isText(c.id) || !BLOCK_ID.test(c.id)) return problem(at, 'which item: an item on the panel, or a new one');
+    if (seenItems.has(c.id)) return problem(at, `${nameItem(c.id)} is changed twice; say it once`);
+    seenItems.add(c.id);
+    if (!said(c.why)) problem(at, 'why: every change says why');
+    if (c.title !== undefined && !(said(c.title) && oneLine(c.title))) problem(at, 'title: one line of words');
+    if (c.progress !== undefined && !(isText(c.progress) && oneLine(c.progress))) problem(at, 'progress: one line');
+    if (c.nextStep !== undefined && !(isText(c.nextStep) && oneLine(c.nextStep))) problem(at, 'next_step: one line');
+    if (c.due !== undefined && c.due !== null && !dayOk(c.due)) problem(at, `due: a day as YYYY-MM-DD, or null`);
+    if (c.state !== undefined && !(STATES as readonly string[]).includes(c.state)) problem(at, `state: one of ${STATES.join(', ')}`);
+    if (c.mergedInto !== undefined && c.mergedInto !== null && !isText(c.mergedInto)) problem(at, 'merged_into: an item');
+    const before = base.items.get(c.id) ?? null;
+    if (before === null && c.title === undefined) return problem(at, 'a new item needs a title');
+    const after: ItemRow = { ...(before ?? { title: '', progress: '', due: null, state: 'open', nextStep: '', mergedInto: null }) };
+    for (const f of FIELDS) if (c[f] !== undefined) (after as Record<string, unknown>)[f] = c[f];
+    if (after.state !== 'gone' && after.mergedInto !== null) {
+      if (c.mergedInto != null) problem(at, 'merged_into: a merged item is gone; give state gone too');
+      after.mergedInto = null; // it came back: no longer merged
+    }
+    if (before !== null && sameRow(before, after)) return problem(at, `changes nothing on ${nameItem(c.id)}; leave it out`);
+    result.set(c.id, after);
+    review.items.push({ id: c.id, before, after, why: c.why });
+  });
+
+  const where = (id: string) => {
+    const i = items.findIndex((c) => c.id === id);
+    return i >= 0 ? `items[${i}]` : `item ${nameItem(id)}`;
+  };
+  for (const d of review.items) {
+    const m = d.after.mergedInto;
+    if (m === null) continue;
+    const into = result.get(m);
+    if (m === d.id || !into || into.state === 'gone') problem(where(d.id), 'merged_into: an item on the panel, not this one, not gone');
+  }
+
+  const resultBlocks = new Map(base.blocks);
+  const seenBlocks = new Set<string>();
+  blocks.forEach((c, i) => {
+    const at = `blocks[${i}]`;
+    if (!said(c.why)) problem(at, 'why: every change says why');
+    if (!(c.role === null || (ROLES as readonly string[]).includes(c.role))) return problem(at, `role: one of ${ROLES.join(', ')}, or null to take it off`);
+    const item = isText(c.item) ? result.get(c.item) : undefined;
+    if (!item) return problem(at, 'item: an item on the panel, or one this review adds');
+    if (item.state === 'gone' && c.role !== null) return problem(at, `${nameItem(c.item)} is gone; a block can only be taken off it`);
+    const b = isText(c.block) ? store.get(c.block) : undefined;
+    if (!b || b.spaceId !== store.spaceId) return problem(at, 'block: a block in the notes');
+    if (c.role !== null && b.deletedAt !== null) return problem(at, `${nameBlock(c.block)} is deleted; only taking it off is allowed`);
+    const k = key(c.item, c.block);
+    if (seenBlocks.has(k)) return problem(at, `${nameBlock(c.block)} on ${nameItem(c.item)} twice; say it once`);
+    seenBlocks.add(k);
+    const before = base.blocks.get(k) ?? null;
+    if (before === c.role) return problem(at, c.role === null ? `${nameBlock(c.block)} is not on ${nameItem(c.item)}` : `changes nothing; leave it out`);
+    resultBlocks.set(k, c.role);
+    review.blocks.push({ item: c.item, block: c.block, before, after: c.role, why: c.why });
+  });
+
+  // Each item this review touches, as it leaves it: one start block, and a
+  // result for one it says is done (decision 8: point at the block that says so).
+  const touched = new Set([...review.items.map((d) => d.id), ...review.blocks.map((d) => d.item)]);
+  for (const id of touched) {
+    const row = result.get(id)!;
+    if (row.state === 'gone') continue;
+    let starts = 0;
+    let results = 0;
+    for (const [k, role] of resultBlocks) {
+      if (!k.startsWith(id + ' ')) continue;
+      if (role === 'start') starts++;
+      if (role === 'result') results++;
+    }
+    if (starts !== 1) problem(where(id), starts === 0 ? 'no start block: attach the block it started from, role start' : `${starts} start blocks: one only`);
+    const was = base.items.get(id)?.state;
+    if (row.state === 'done' && was !== 'done' && results === 0) problem(where(id), 'done: attach the block that says so, role result');
+  }
+
+  // The user's answers win (decision 7). Going against one takes something
+  // they wrote after it: attach it to the item, role mention or result.
+  for (const d of review.items) {
+    const a = base.ruling.get(d.id);
+    if (!a || d.after.state === d.before?.state) continue;
+    if (d.after.state === 'gone' && d.after.mergedInto !== null) continue; // merging carries their answers along
+    const newer = review.blocks.some((bd) => bd.item === d.id && (bd.after === 'mention' || bd.after === 'result') && (store.get(bd.block)?.createdAt ?? 0) > a.createdAt);
+    if (newer) continue;
+    problem(where(d.id), `the user answered on the panel (block ${nameBlock(a.blockId)}), so the state stays ${ANSWER_STATE[a.answer]}, ` +
+      `unless this review attaches a block they wrote after that answer, role mention or result`);
+  }
+  return review;
+}
+
+/**
+ * Hand `h` in: checked again inside one transaction, then written as the next
+ * version, or not at all (ReviewError). Returns what was written.
+ */
+export function handIn(store: Store, h: HandIn, opts: Naming & { now?: number } = {}): Review {
+  return store.transaction(() => {
+    const review = checkReview(store, h, opts);
+    if (review.problems.length > 0) throw new ReviewError(review.problems);
+    write(store, review, { opening: h.opening ?? null, agent: h.agent ?? null, now: opts.now ?? Date.now() });
+    return review;
+  });
+}
+
+/**
+ * Make the panel look as version `to` did (0: empty), as one more version
+ * (ADR 0004: going back never deletes). It has read the notes only as far as
+ * `to` had, so the next review reads again from there.
+ */
+export function goBack(store: Store, to: number, opts: { agent?: string | null; now?: number } = {}): Review {
+  return store.transaction(() => {
+    const top = newest(store);
+    if (!Number.isInteger(to) || to < 0 || to >= top.n) {
+      throw new ReviewError([{ at: 'version', what: top.n === 0 ? 'there is no version to go back from' : `a version from 0 to ${top.n - 1}` }]);
+    }
+    const then = to === 0 ? null : (store.db.prepare('SELECT seen_lseq, opening FROM versions WHERE space_id = ? AND n = ?').get(store.spaceId, to) as { seen_lseq: number; opening: string | null });
+    const now = rowsAt(store, top.n);
+    const target = rowsAt(store, to);
+    const why = `back to version ${to}`;
+    const review: Review = { n: top.n + 1, basedOn: top.n, seen: then?.seen_lseq ?? 0, undoes: to + 1, items: [], blocks: [], problems: [] };
+    for (const [id, cur] of now.items) {
+      const was = target.items.get(id) ?? { ...cur, state: 'gone' as const, mergedInto: null };
+      if (!sameRow(cur, was)) review.items.push({ id, before: cur, after: was, why });
+    }
+    for (const [k, cur] of now.blocks) {
+      const was = target.blocks.get(k) ?? null;
+      if (cur === was) continue;
+      const [item, block] = k.split(' ') as [string, string];
+      review.blocks.push({ item, block, before: cur, after: was, why });
+    }
+    write(store, review, { opening: then?.opening ?? null, agent: opts.agent ?? null, now: opts.now ?? Date.now() });
+    return review;
+  });
+}
+
+function write(store: Store, r: Review, v: { opening: string | null; agent: string | null; now: number }): void {
+  store.db.prepare(`INSERT INTO versions (id, space_id, n, based_on, seen_lseq, opening, agent, undoes, item_rows, block_rows, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(uuidv7(v.now), store.spaceId, r.n, r.basedOn === 0 ? null : r.basedOn, r.seen, v.opening, v.agent, r.undoes, r.items.length, r.blocks.length, v.now);
+  const item = store.db.prepare(`INSERT INTO items (id, n, space_id, title, progress, due, state, next_step, merged_into, why) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  for (const d of r.items) {
+    const a = d.after;
+    item.run(d.id, r.n, store.spaceId, a.title, a.progress, a.due, a.state, a.nextStep, a.mergedInto, d.why);
+  }
+  const block = store.db.prepare(`INSERT INTO item_blocks (item_id, block_id, n, space_id, role, why) VALUES (?, ?, ?, ?, ?, ?)`);
+  for (const d of r.blocks) block.run(d.item, d.block, r.n, store.spaceId, d.after, d.why);
+}
+
+/** Every version, newest first: what `wb review list` prints. */
+export function versions(store: Store): { n: number; createdAt: number; seen: number; agent: string | null; undoes: number | null; items: number; blocks: number }[] {
+  return (store.db.prepare('SELECT * FROM versions WHERE space_id = ? ORDER BY n DESC').all(store.spaceId) as Record<string, unknown>[]).map((v) => ({
+    n: v.n as number, createdAt: v.created_at as number, seen: v.seen_lseq as number, agent: (v.agent as string | null) ?? null,
+    undoes: (v.undoes as number | null) ?? null, items: v.item_rows as number, blocks: v.block_rows as number,
+  }));
+}
+
+/** Every item id the panel has ever had: wb names items by their endings, as it does blocks. */
+export function itemIds(store: Store): string[] {
+  return (store.db.prepare('SELECT DISTINCT id FROM items WHERE space_id = ?').all(store.spaceId) as { id: string }[]).map((r) => r.id);
+}

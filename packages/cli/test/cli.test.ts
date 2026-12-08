@@ -365,3 +365,61 @@ test('step 19: an item block prints which block its item started from; responses
   assert.throws(() => wb('kind', lines[1]!.ref, 'h1'), (e: { stderr: string }) => /stays as it was made/.test(e.stderr));
   assert.equal(wb('tail').trim().split('\n').map(parse)[2]!.text, '    {later 2026-12-20} ', 'nothing was written');
 });
+
+test('step 20: a review through wb, read only as the skill runs it: check writes nothing, done writes the next version, items shows it, back goes back', async () => {
+  const { writeFileSync } = await import('node:fs');
+  const db = db0();
+  const wb = on(db);
+  wb('add', '答应老王周五前把报价发过去');
+  wb('add', '报价发给老王了');
+  const [quote, sent] = wb('tail').trim().split('\n').map(parse);
+  const ro = on(db, { WASTEBOOK_READONLY: '1' });
+  const file = join(mkdtempSync(join(tmpdir(), 'wb-')), 'review.json');
+  const review = (x: object) => (writeFileSync(file, JSON.stringify(x)), file);
+  const first = {
+    based_on: 0, seen: 2, agent: 'test', opening: '报价在等财务。',
+    items: [{ item: '+q', title: '给老王报价', due: '2026-12-11', why: '答应了' }],
+    blocks: [{ item: '+q', block: quote!.ref, role: 'start', why: '答应的那句' }],
+  };
+
+  assert.equal(ro('items'), '', 'an empty panel prints nothing');
+  const check = ro('review', 'check', review(first));
+  assert.match(check, /^version 1, built on nothing, read the notes up to #2$/m);
+  assert.match(check, /new {5}\+q  给老王报价\n {10}due: 2026-12-11\n {10}why: 答应了/);
+  assert.match(check, /check: nothing written/);
+  assert.equal(ro('review', 'list'), '', 'still no version');
+
+  assert.throws(() => ro('review', 'done', review({ ...first, items: [{ ...first.items[0], titel: 'x' }] })), refused(/refused; nothing was written\.\n  items\[0\]: no field titel/));
+  assert.throws(() => ro('review', 'done', review({ ...first, blocks: [] })), refused(/items\[0\]: no start block/));
+  assert.throws(() => ro('review', 'done', review({ ...first, blocks: [{ ...first.blocks[0], block: 'ffffff' }] })), refused(/no block ends with ffffff/));
+  assert.throws(() => ro('review', 'done', '/nowhere.json'), refused(/cannot read \/nowhere\.json/));
+
+  const stdin = execFileSync(process.execPath, [main, 'review', 'done'], { env: { ...process.env, WASTEBOOK_DB: db, WASTEBOOK_READONLY: '1' }, encoding: 'utf8', input: JSON.stringify(first) });
+  assert.match(stdin, /written: version 1\.$/m, 'from stdin');
+  assert.throws(() => ro('review', 'done', review(first)), refused(/based_on: the newest version is 1, not 0/));
+
+  const items = ro('items');
+  assert.match(items, /^version 1  .*  by test  read the notes up to #2; they are at #2$/m);
+  assert.match(items, /^opening: 报价在等财务。$/m);
+  const code = /^([0-9a-f]{6})  open  给老王报价  · due 2026-12-11$/m.exec(items)?.[1];
+  assert.ok(code, items);
+  assert.match(items, new RegExp(`^    start    ${quote!.ref}  答应老王周五前把报价发过去$`, 'm'));
+
+  const done = ro('review', 'done', review({ based_on: 1, seen: 2, items: [{ item: code, state: 'done', why: '发了' }],
+    blocks: [{ item: code, block: sent!.ref, role: 'result', why: '发了的那句' }] }));
+  assert.match(done, /changed [0-9a-f]{6}  给老王报价\n {10}state: open → done/);
+  assert.match(done, new RegExp(`block {3}[0-9a-f]{6}  \\+ result  ${sent!.ref}  报价发给老王了`));
+  assert.doesNotMatch(ro('items'), /给老王报价/, 'done is not open');
+  assert.match(ro('items', 'all'), new RegExp(`${code}  done  给老王报价`));
+
+  assert.match(ro('review', 'back'), /written: version 3, the panel as version 1 had it\. The next review reads the notes from #2\./);
+  assert.match(ro('items'), new RegExp(`${code}  open  给老王报价`));
+  assert.deepEqual(ro('review', 'list').trimEnd().split('\n').map((l) => l.replace(/  \d{4}-.*? \d\d:\d\d  /, '  ')), [
+    '   3  back to version 1  read up to #2  by wb review back',
+    '   2  1 item, 1 block  read up to #2',
+    '   1  1 item, 1 block  read up to #2  by test',
+  ]);
+  assert.equal(wb('log').trim().split('\n').length, 2, 'the notes: not a word written');
+  const help = ro('help');
+  for (const c of ['items', 'review check', 'review done', 'review back', 'review list']) assert.match(help, new RegExp(`wb ${c}\\b`), c);
+});
