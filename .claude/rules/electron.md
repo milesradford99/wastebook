@@ -33,7 +33,7 @@ paths:
 
 ## The skill for agents (step 18d, src/skill.ts)
 
-- 安装 in the settings writes `skill/` next to the database (`SKILL.md`, and a `wb` shell script naming this executable, wb and the database, paths single-quoted) and points `~/.claude/skills/wastebook` (`$CLAUDE_CONFIG_DIR/skills`) at it, replacing a link that is there. A real folder or file there is someone else's: never replace or delete it.
+- 安装 in the settings writes `skill/` next to the database (`SKILL.md`, and a `wb` shell script naming this executable, wb and the database, paths single-quoted, with `WASTEBOOK_READONLY=1`: agents only read) and points `~/.claude/skills/wastebook` (`$CLAUDE_CONFIG_DIR/skills`) at it, replacing a link that is there. A real folder or file there is someone else's: never replace or delete it.
 - `SKILL.md` says only to run `wb help`; what wb does is written once, in wb.
 - Tests never touch the real `~/.claude`: `openWindow`'s `skills` option; `smoke-main.ts` puts it next to the test's database.
 

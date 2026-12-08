@@ -1,7 +1,9 @@
-// wb: the command line onto the page, and how an agent on this computer
-// (Claude Code and others) reads and writes the notes (step 18d, ADR 0004
-// decision 1). `wb help` is the one description of it, written for agents;
-// the skill the app installs only says to run it.
+// wb: the command line onto the page. It is also how an agent on this
+// computer (Claude Code and others) reads the notes (step 18d, ADR 0004
+// decision 1): the skill the app installs runs it with WASTEBOOK_READONLY=1,
+// and then every command that writes is refused. The notes are your own
+// words; what an AI makes of them goes to the panel (step 20), never into
+// them. `wb help` is the one description of wb; the skill only says to run it.
 // The database file is WASTEBOOK_DB; without it, .local/dev.db in this repo,
 // or, run from the packaged app, where the app keeps it.
 import { mkdirSync } from 'node:fs';
@@ -20,6 +22,11 @@ const dbPath = process.env.WASTEBOOK_DB ?? (packaged
   ? join(homedir(), 'Library', 'Application Support', 'Wastebook', 'wastebook.db')
   : fileURLToPath(new URL('../../../.local/dev.db', import.meta.url)));
 const [cmd, ...args] = process.argv.slice(2);
+const readOnly = process.env.WASTEBOOK_READONLY === '1';
+const WRITES = new Set(['add', 'edit', 'kind', 'move', 'rm', 'restore', 'fold', 'unfold']);
+if (readOnly && cmd !== undefined && (WRITES.has(cmd) || (cmd === 'tz' && args.length > 0))) {
+  fail(`wb ${cmd}: refused, wb only reads here (WASTEBOOK_READONLY). The notes are the user's own words; nothing was written.`);
+}
 
 // A block's code: its id's last 6 characters, or more where 6 would name two
 // blocks (refs.ts). Worked out from every id when the database opens.
@@ -39,9 +46,10 @@ function stamp(ms: number): string {
 
 // What `wb help` prints (and wb with no command): the whole description of
 // wb, for an agent reading it cold. The installed skill says only to run it,
-// so this is the one place it is written (step 18d).
-const HELP = `wb: read and write Wastebook, the user's notes: one endless page, written
-like a journal (newest at the bottom), in blocks that can sit inside each other.
+// so this is the one place it is written (step 18d). Read only (the skill),
+// it leaves out the commands that write.
+const READ_HELP = `wb: read Wastebook, the user's notes: one endless page, written like a
+journal (newest at the bottom), in blocks that can sit inside each other.
 Database: <db>
 
 READ
@@ -64,47 +72,36 @@ READ
   wb trash [n]           the n blocks deleted last (default 10)
   wb log [after]         up to 50 changes after change #after (default 0), oldest
                          first; run again from the last # for more
+  wb tz                  the time zone the times are in
 
   Each block prints as one line (a block's own line breaks continue under it):
     2026-12-08 09:14  a5af66  r3      [ ] call the bank
     created           ref     rev     text, 4 spaces in per level of nesting
   ref    the last characters of the block's id, 6 or more (more where 6 would
-         name two blocks): how every command names it
-  rev    how many times the block has changed; every change names the rev you read
+         name two blocks): what wb show takes
+  rev    how many times the block has changed
   text   shown as Markdown: **bold** *italic* ~~struck~~ \`code\` [words](address),
          ((words)) a reference to another block
   starts '# ' '## ' '### ' heading, '[ ] ' to-do, '[x] ' to-do done, '> ' quote,
          '![w×h](file) ' picture (the text is its caption), '▸ ' folded in the
          window (what is inside still prints)
-  Times are in the time zone of the notes (wb tz).
   Output is plain lines: pipe it into rg, grep, head as you like.
 
-WRITE
-  wb add <text...>                    a new block at the bottom of the page
-  wb add --after <ref> <text...>      right after <ref>, at its level
-  wb add --under <ref> <text...>      last inside <ref>
-  wb add --kind <kind> ...            as a heading, to-do... (kinds as for wb kind),
-                                      with --after or --under or neither
-  wb edit --rev <r> <ref> <text...>   replace its text
-  wb kind --rev <r> <ref> <kind>      text, h1, h2, h3, todo, done (a to-do ticked), quote
-  wb move --rev <r> <ref> --after <ref2> | --under <ref2> | --end
-                                      move it, with everything inside it
-                                      (--end: last on the page, at the top level)
-  wb rm --rev <r> <ref>               delete it (it goes to the trash)
-  wb restore --rev <r> <ref>          bring it back from the trash, where it was
-  wb fold <ref>, wb unfold <ref>      how the window shows it; not a change, no rev
-  wb tz [zone]                        print the time zone, or set it (e.g. Asia/Shanghai)
-  Each prints the block as it is now. Text is written as plain words: Markdown in
-  it is kept as typed, not read as bold or links.
-
 RULES
-  - The user writes in the app while you work. A change names the rev you read;
-    if the block has changed since, it is refused and nothing is written. Read it
-    again and decide from what it says now: never retry with the new rev alone.
-  - Add rather than rewrite: put what you have to say in new blocks (under the
-    block it is about). Edit, move or delete the user's blocks only when asked.
+  - These are the user's own words. Read them; do not write them, not even
+    through another tool: whatever you added would later be read as theirs.
   - Never open the database file with sqlite or anything else: wb is the way in.
-  - When nothing was written, wb says why on stderr and exits with status 2.`;
+  - When wb refuses, it says why on stderr and exits with status 2.`;
+
+const WRITE_HELP = `
+
+WRITE (your own terminal; refused when WASTEBOOK_READONLY=1, as the skill runs wb)
+  wb add [--after <ref> | --under <ref>] <text...>
+  wb edit [--rev <r>] <ref> <text...>     (plain text: marks go)
+  wb kind <ref> text|h1|h2|h3|todo|done|quote
+  wb move <ref> --after <ref2> | --under <ref2> | --top
+  wb rm <ref>, wb restore <ref>, wb fold <ref>, wb unfold <ref>
+  wb tz <zone>                            (an IANA name, e.g. Asia/Shanghai)`;
 
 const INDENT = '    ';
 
@@ -205,48 +202,20 @@ function dayOk(d: string): boolean {
   return t.toISOString().slice(0, 10) === d;
 }
 
-// Every change names the rev it was decided from (step 18d): an agent that
-// read a block, then wrote over it after you had typed in it, would lose
-// your words. `--rev <r>` comes first, or right after the block's code.
-function takeRev(what: string, usage: string): number {
-  const at = args[0] === '--rev' ? 0 : args[1] === '--rev' ? 1 : -1;
-  if (at < 0) fail(`${what}: give the rev you read (the r column of tail): ${usage}`);
-  const r = Number(args[at + 1]);
-  if (!Number.isInteger(r) || r < 1) fail(`${what} --rev: give a rev number (1 or more)`);
-  args.splice(at, 2);
-  return r;
-}
-
-// A change refused because the block moved on: say what it is now, so the
-// one who asked can decide again from that.
-function conflict(what: string, code: string, e: ConflictError, now: Block | undefined): never {
-  const is = now ? ` ("${plainText(now.content)}")` : '';
-  fail(`${what}: conflict. ${code} is at r${e.currentRev} now${is}, but this change was decided at r${e.baseRev}. Nothing was written. ` +
-    'Read it again and decide from what it says now.');
-}
-
 if (cmd === 'add') {
-  let place: { after: string } | { parent: string } | {} = {};
-  let kind: { kind: Kind; props: Props } | {} = {};
-  // --after / --under and --kind, in either order, before the words (step 18d: a to-do in one step).
-  while (args[0] === '--after' || args[0] === '--under' || args[0] === '--kind') {
+  let where: { after: string } | { parent: string } | {} = {};
+  if (args[0] === '--after' || args[0] === '--under') {
     const flag = args[0];
-    const value = args[1];
-    if (flag === '--kind') {
-      const k = value === undefined ? undefined : KIND_NAMES[value];
-      if (!k) fail(`wb add --kind: one of ${Object.keys(KIND_NAMES).join(', ')}`);
-      kind = k;
-    } else {
-      if (!value) fail(`wb add ${flag}: which block? give the code tail prints`);
-      const id = resolve(`wb add ${flag}`, value);
-      place = flag === '--after' ? { after: id } : { parent: id };
-    }
+    const code = args[1];
+    if (!code) fail(`wb add ${flag}: which block? give the code tail prints`);
     args.splice(0, 2);
+    const id = resolve(`wb add ${flag}`, code);
+    where = flag === '--after' ? { after: id } : { parent: id };
   }
   if (args.length === 0) fail('wb add: nothing to add');
   const store = open();
   try {
-    console.log(`added  ${line(store.add(text(args.join(' ')), { ...place, ...kind }))}`);
+    store.add(text(args.join(' ')), where);
   } catch (e) {
     if (e instanceof NotFoundError) fail(`wb add: ${e.message}`);
     throw e;
@@ -254,12 +223,11 @@ if (cmd === 'add') {
     store.close();
   }
 } else if (cmd === 'move') {
-  const usage = 'wb move: usage: wb move --rev <r> <ref> --after <ref2> | --under <ref2> | --end';
-  const base = takeRev('wb move', usage);
   const [code, flag, target] = args;
+  const usage = 'wb move: usage: wb move <ref> --after <ref2> | --under <ref2> | --top';
   if (!code || !flag) fail(usage);
   let to: Place;
-  if (flag === '--end') to = { parent: null }; // appended: last on the top level
+  if (flag === '--top') to = { parent: null };
   else if ((flag === '--after' || flag === '--under') && target) {
     const t = resolve(`wb move ${flag}`, target);
     to = flag === '--after' ? { after: t } : { parent: t };
@@ -267,11 +235,10 @@ if (cmd === 'add') {
   const id = resolve('wb move', code);
   const store = open();
   try {
-    const b = store.move(id, base, to);
+    const b = store.move(id, store.get(id)!.rev, to);
     console.log(`moved  ${line(b)}`);
   } catch (e) {
     if (e instanceof NotFoundError) fail(`wb move: ${e.message}`);
-    if (e instanceof ConflictError) conflict('wb move', code, e, store.get(id));
     if (e instanceof CycleError) {
       const why = e.target === id ? `${code} cannot go under itself` : `${ref(e.target)} sits inside ${code}`;
       fail(`wb move: that would put ${code} inside itself (${why}). Nothing was written.`);
@@ -281,33 +248,39 @@ if (cmd === 'add') {
     store.close();
   }
 } else if (cmd === 'edit') {
-  const usage = 'wb edit: usage: wb edit --rev <r> <ref> <text...>';
-  const base = takeRev('wb edit', usage);
+  let base: number | undefined;
+  if (args[0] === '--rev') {
+    base = Number(args[1]);
+    if (!Number.isInteger(base) || base < 1) fail('wb edit --rev: give a rev number (1 or more)');
+    args.splice(0, 2);
+  }
   const [code, ...words] = args;
-  if (!code || words.length === 0) fail(usage);
+  if (!code || words.length === 0) fail('wb edit: usage: wb edit [--rev <r>] <ref> <text...>');
   const id = resolve('wb edit', code);
   const store = open();
+  const current = store.get(id)!;
   try {
-    console.log(`edited  ${line(store.edit(id, base, text(words.join(' '))))}`);
+    const b = store.edit(id, base ?? current.rev, text(words.join(' ')));
+    console.log(`${ref(b.id)}  r${b.rev}  ${plainText(b.content)}`);
   } catch (e) {
     if (e instanceof NotFoundError) fail(`wb edit: ${e.message}`);
-    if (e instanceof ConflictError) conflict('wb edit', code, e, store.get(id));
-    throw e;
+    if (!(e instanceof ConflictError)) throw e;
+    fail(`wb edit: conflict. ${code} is at r${e.currentRev} now ("${plainText(current.content)}"), ` +
+      `but this edit started from r${e.baseRev}. Nothing was written.`);
   } finally {
     store.close();
   }
 } else if (cmd === 'rm' || cmd === 'restore') {
-  const base = takeRev(`wb ${cmd}`, `wb ${cmd} --rev <r> <ref>`);
   const code = args[0];
   if (!code) fail(`wb ${cmd}: which block? give the code tail (or trash) prints`);
   const id = resolve(`wb ${cmd}`, code);
   const store = open();
   try {
-    const b = cmd === 'rm' ? store.delete(id, base) : store.restore(id, base);
+    const current = store.get(id)!;
+    const b = cmd === 'rm' ? store.delete(id, current.rev) : store.restore(id, current.rev);
     console.log(`${cmd === 'rm' ? 'deleted' : 'restored'}  ${line(b)}`);
   } catch (e) {
     if (e instanceof NotFoundError) fail(`wb ${cmd}: ${e.message}`);
-    if (e instanceof ConflictError) conflict(`wb ${cmd}`, code, e, store.get(id));
     throw e;
   } finally {
     store.close();
@@ -326,19 +299,17 @@ if (cmd === 'add') {
     store.close();
   }
 } else if (cmd === 'kind') {
-  const usage = `wb kind: usage: wb kind --rev <r> <ref> ${Object.keys(KIND_NAMES).join(' | ')}`;
-  const base = takeRev('wb kind', usage);
   const [code, name] = args;
+  const usage = `wb kind: usage: wb kind <ref> ${Object.keys(KIND_NAMES).join(' | ')}`;
   if (!code || !name) fail(usage);
   const to = KIND_NAMES[name];
   if (!to) fail(usage);
   const id = resolve('wb kind', code);
   const store = open();
   try {
-    console.log(`changed  ${line(store.update(id, base, to))}`);
+    console.log(`changed  ${line(store.update(id, store.get(id)!.rev, to))}`);
   } catch (e) {
     if (e instanceof NotFoundError) fail(`wb kind: ${e.message}`);
-    if (e instanceof ConflictError) conflict('wb kind', code, e, store.get(id));
     throw e;
   } finally {
     store.close();
@@ -408,7 +379,7 @@ if (cmd === 'add') {
   else { store.setTimeZone(args[0]!); console.log(store.timeZone()); }
   store.close();
 } else if (cmd === 'help' || cmd === undefined) {
-  console.log(HELP.replace('<db>', dbPath));
+  console.log(READ_HELP.replace('<db>', dbPath) + (readOnly ? '' : WRITE_HELP));
 } else {
   fail(`wb: no command ${cmd}. wb help lists them.`);
 }

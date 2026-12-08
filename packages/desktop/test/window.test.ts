@@ -1147,7 +1147,7 @@ test('the day rail: a mark per month, the month being read darker; hovering open
 
 // ----- Step 18d: the skill for agents -----
 
-test('settings: 安装 links the skill for agents to this app and this database; its wb, run by the app\'s own executable, reads and writes that database', { skip }, async () => {
+test('settings: 安装 links the skill for agents to this app and this database; its wb, run by the app\'s own executable, reads that database and writes nothing', { skip }, async () => {
   const { db, store } = scratch();
   store.add(text('窗口里写的'));
   store.close();
@@ -1168,9 +1168,9 @@ test('settings: 安装 links the skill for agents to this app and this database;
   const env = { ...process.env };
   delete env.WASTEBOOK_DB;
   assert.match(execFileSync(wb, ['tail'], { encoding: 'utf8', env }), /窗口里写的/);
-  assert.match(execFileSync(wb, ['add', 'agent 写的'], { encoding: 'utf8', env }), /^added  /);
+  assert.throws(() => execFileSync(wb, ['add', 'agent 写的'], { encoding: 'utf8', env, stdio: 'pipe' }), (e: { status: number }) => e.status === 2);
   const s = new Store(db);
-  assert.deepEqual(s.tail(10).map((b) => b.content.runs[0]?.t), ['窗口里写的', 'agent 写的']);
+  assert.deepEqual(s.tail(10).map((b) => b.content.runs[0]?.t), ['窗口里写的'], 'read only');
   s.close();
   assert.deepEqual(seen.logs.filter((l) => /Content Security Policy|Refused|error/i.test(l)), []);
 });

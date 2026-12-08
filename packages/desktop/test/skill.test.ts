@@ -2,10 +2,11 @@
 // ~/.claude and the real data are never touched.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Store, text } from '@wastebook/core';
 import { appOf, installSkill, skillStatus, type SkillSource } from '../src/skill.ts';
 
 const wbSource = new URL('../../cli/src/main.ts', import.meta.url).pathname;
@@ -16,11 +17,12 @@ function setup(dbDir = 'data'): SkillSource & { root: string } {
   // Node stands in for the app's executable run as Node: wb is the repo's.
   return { root, skills: join(root, 'claude', 'skills'), db: join(root, dbDir, 'wastebook.db'), runtime: process.execPath, wb: wbSource, app: '/Applications/Wastebook.app', version: '0.18.3' };
 }
-const run = (src: SkillSource, ...args: string[]) => {
+const noDb = () => {
   const env = { ...process.env };
   delete env.WASTEBOOK_DB; // the skill's wb says which database, not whoever calls it
-  return execFileSync(join(src.skills, 'wastebook', 'wb'), args, { encoding: 'utf8', env });
+  return env;
 };
+const run = (src: SkillSource, ...args: string[]) => execFileSync(join(src.skills, 'wastebook', 'wb'), args, { encoding: 'utf8', env: noDb() });
 
 test('installing writes the skill next to the database and links it where agents look; its wb works on that database', () => {
   const src = setup("Application Support/it's mine"); // a space and a quote in the path
@@ -36,10 +38,17 @@ test('installing writes the skill next to the database and links it where agents
   assert.match(md, /Run `'.*\/Application Support\/it'\\''s mine\/skill\/wb' help` first/, 'the path quoted for the shell');
   assert.ok(statSync(join(link, 'wb')).mode & 0o100, 'wb can be run');
 
-  assert.match(run(src, 'help'), new RegExp(`Database: ${src.db.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
-  assert.match(run(src, 'add', '从 agent 写的一句'), /^added  .*从 agent 写的一句$/m);
-  assert.ok(existsSync(src.db), 'written to the database next to the skill');
-  assert.match(run(src, 'tail'), /从 agent 写的一句/);
+  const help = run(src, 'help');
+  assert.match(help, new RegExp(`Database: ${src.db.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+  assert.doesNotMatch(help, /WRITE/, 'read only: the commands that write are not offered');
+  const store = new Store(src.db);
+  store.add(text('你写的一句'));
+  store.close();
+  assert.match(run(src, 'tail'), /你写的一句/, 'it reads the database next to the skill');
+  const log = run(src, 'log');
+  const add = spawnSync(join(src.skills, 'wastebook', 'wb'), ['add', 'agent 想写的'], { encoding: 'utf8', env: noDb() });
+  assert.deepEqual([add.status, /refused, wb only reads here/.test(add.stderr)], [2, true], 'and only reads');
+  assert.equal(run(src, 'log'), log, 'nothing was written');
 });
 
 test('installing again from another database, or another version, takes the link over; the settings say what it points at', () => {
@@ -47,7 +56,9 @@ test('installing again from another database, or another version, takes the link
   const b = { ...a, db: join(a.root, 'b', 'wastebook.db') };
   mkdirSync(join(a.root, 'b'));
   installSkill(a);
-  run(a, 'add', 'in a');
+  const s = new Store(a.db);
+  s.add(text('in a'));
+  s.close();
   assert.equal(installSkill(b).state, 'this');
   assert.deepEqual(skillStatus(a), { link: join(a.skills, 'wastebook'), state: 'other', to: join(a.root, 'b', 'skill'), db: b.db, app: a.app, version: a.version });
   assert.doesNotMatch(run(a, 'tail'), /in a/, 'the link is b\'s now');

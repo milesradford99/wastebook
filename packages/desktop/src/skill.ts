@@ -1,6 +1,8 @@
 // Step 18d: the skill that lets an agent on this computer (Claude Code and
-// others that read ~/.claude/skills) read and write the notes, through `wb`
-// (ADR 0004 decision 1).
+// others that read ~/.claude/skills) read the notes, through `wb` (ADR 0004
+// decision 1). Read only: the skill's wb runs with WASTEBOOK_READONLY=1, and
+// wb then refuses every command that writes. The notes are your own words;
+// what an AI makes of them goes to the panel (step 20), never into them.
 //
 // Pressing 安装 in the settings writes a small folder next to the database,
 // skill/, with SKILL.md and a `wb` that runs this app's own wb on this
@@ -60,6 +62,7 @@ export function skillFiles(src: SkillSource): { 'SKILL.md': string; wb: string }
     `# app: ${src.app}`,
     `# version: ${src.version}`,
     `export WASTEBOOK_DB=${sh(db)}`,
+    'export WASTEBOOK_READONLY=1',
     'export ELECTRON_RUN_AS_NODE=1',
     `exec ${sh(src.runtime)} ${sh(src.wb)} "$@"`,
     '',
@@ -67,10 +70,10 @@ export function skillFiles(src: SkillSource): { 'SKILL.md': string; wb: string }
   const skill = [
     '---',
     `name: ${SKILL_NAME}`,
-    "description: The user's notes in Wastebook, one endless page written like a journal (流水账). Use to read, search or write their notes, to-dos and journal, or when they mention Wastebook.",
+    "description: The user's notes in Wastebook, one endless page written like a journal (流水账). Use to read or search their notes, to-dos and journal, or when they mention Wastebook. Read only.",
     '---',
     '',
-    `Run \`${sh(join(dir, 'wb'))} help\` first: it says how to read and write the notes, and the rules to keep.`,
+    `Run \`${sh(join(dir, 'wb'))} help\` first: it says how to read the notes, and the rules to keep.`,
     '',
   ].join('\n');
   return { 'SKILL.md': skill, wb };
