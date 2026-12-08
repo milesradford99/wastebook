@@ -138,15 +138,16 @@ THE PANEL
                (the same label is the same new item throughout)
   fields       left out: unchanged. A new item needs a title, one line
   state        open, done, dropped, or gone (off the panel: a mistake, or
-               merged: then merged_into names the item it went into)
+               merged: then merged_into names the item it went into); done
+               and dropped leave next_step ""
   due          YYYY-MM-DD, only when the words named a day; null takes it off
   role         start (the block it began from: exactly one), mention, result
                (done needs one: the block that says so), null takes it off
   seen         the #op the review read the notes up to
   The user's answers win: an item they answered (answered: in wb items) keeps
   the state the answer gives (done; later and not done: open; dropped; not an
-  item: gone) unless the review attaches, as mention or result, a block they
-  wrote after answering.
+  item: gone), in every review after, unless a block they wrote after
+  answering is attached to it, as mention or result (now or before).
 
 RULES
   - These are the user's own words. Read them; do not write them, not even
@@ -646,8 +647,17 @@ if (cmd === 'add') {
     const input = readInput(arg);
     const store = open();
     const read = readHandIn(input, (c) => allItems.filter((id) => id.endsWith(c.toLowerCase())), (c) => store.idsEndingWith(c));
-    if (read.problems.length > 0) refuse(store, sub, read.problems);
     const naming = { item: (id: string) => read.names.get(id) ?? itemRef(id), block: (id: string) => read.names.get(id) ?? ref(id) };
+    if (read.problems.length > 0) {
+      // Some codes name nothing: check the rest in place anyway, so every problem shows at once.
+      if (!read.whole) refuse(store, sub, read.problems);
+      const said = new Set(read.problems.map((p) => p.at));
+      const itemAt = new Map(read.handIn.items!.map((c, i) => [c.id, `items[${i}]`]));
+      const unsureAt = new Set([...read.unsure].map((id) => itemAt.get(id) ?? `item ${naming.item(id)}`));
+      const more = checkReview(store, read.handIn, naming).problems.filter((p) =>
+        !said.has(p.at) && !(unsureAt.has(p.at) && /no start block|attach the block that says so/.test(p.what)));
+      refuse(store, sub, [...read.problems, ...more]);
+    }
     try {
       const r = sub === 'check' ? checkReview(store, read.handIn, naming) : handIn(store, read.handIn, naming);
       if (r.problems.length > 0) refuse(store, sub, r.problems);

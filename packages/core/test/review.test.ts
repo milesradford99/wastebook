@@ -127,6 +127,8 @@ test('an item has one start block; one it says is done points at the block that 
   assert.match(h({ items: [{ id: item.quote, state: 'done', why: '发了' }] }), /attach the block that says so/);
   assert.equal(h({ items: [{ id: item.quote, state: 'done', why: '发了' }], blocks: [{ item: item.quote, block: sent.id, role: 'result', why: '这句' }] }), '');
   assert.equal(h({ items: [{ id: item.quote, state: 'dropped', why: '不做了' }] }), '', 'dropped needs no result');
+  assert.match(h({ items: [{ id: item.quote, state: 'dropped', nextStep: '再问一次', why: '不做了' }] }), /next_step: dropped leaves nothing to do/);
+  assert.match(h({ items: [{ id: hikeItem, why: '想去' }] }), /needs a title.*\| .*no start block/, 'a new item with no title is still checked on');
 });
 
 test('merging: the merged one is gone and names an item that stays', () => {
@@ -177,6 +179,11 @@ test("the user's answer wins, unless the review points at something they wrote a
   handIn(s, { basedOn: 1, seen: lastLseq(s), items: [{ id: item.quote, progress: '不算事', why: '用户说不是事项' }] });
   const v2 = shown(s, 2);
   assert.deepEqual([v2.items.get(item.quote)!.state, v2.ruling.size], ['gone', 0], 'once a version has read the answer, its row holds it');
+  // The answer still holds for every version after: only the user's newer words let a review go against it.
+  assert.match(problems({ state: 'open' }), /stays gone/, 'a version that read the answer may not go against it either');
+  handIn(s, { basedOn: 2, seen: lastLseq(s), items: [{ id: item.quote, state: 'open', why: '又说要重报' }],
+    blocks: [{ item: item.quote, block: later.id, role: 'mention', why: '老王要重报' }] });
+  assert.equal(problems({ state: 'dropped' }), '', 'their newer words, attached in an earlier version, still count');
 });
 
 test('going back: one more version that shows what the earlier one showed, and reads again from where it had', () => {

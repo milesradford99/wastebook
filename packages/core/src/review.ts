@@ -193,7 +193,7 @@ export function checkReview(store: Store, h: HandIn, naming: Naming = {}): Revie
     if (c.state !== undefined && !(STATES as readonly string[]).includes(c.state)) problem(at, `state: one of ${STATES.join(', ')}`);
     if (c.mergedInto !== undefined && c.mergedInto !== null && !isText(c.mergedInto)) problem(at, 'merged_into: an item');
     const before = base.items.get(c.id) ?? null;
-    if (before === null && c.title === undefined) return problem(at, 'a new item needs a title');
+    if (before === null && c.title === undefined) problem(at, 'a new item needs a title'); // and is checked on, so every problem shows at once
     const after: ItemRow = { ...(before ?? { title: '', progress: '', due: null, state: 'open', nextStep: '', mergedInto: null }) };
     for (const f of FIELDS) if (c[f] !== undefined) (after as Record<string, unknown>)[f] = c[f];
     if (after.state !== 'gone' && after.mergedInto !== null) {
@@ -254,17 +254,32 @@ export function checkReview(store: Store, h: HandIn, naming: Naming = {}): Revie
     const was = base.items.get(id)?.state;
     if (row.state === 'done' && was !== 'done' && results === 0) problem(where(id), 'done: attach the block that says so, role result');
   }
+  for (const d of review.items) {
+    if ((d.after.state === 'done' || d.after.state === 'dropped') && d.after.nextStep !== '') {
+      problem(where(d.id), `next_step: ${d.after.state} leaves nothing to do; give "" (it still says: ${d.after.nextStep})`);
+    }
+  }
 
   // The user's answers win (decision 7). Going against one takes something
   // they wrote after it: attach it to the item, role mention or result.
+  // The user's answers win (decision 7), for as long as they are the newest
+  // word: a version that has read one may not go against it either. Going
+  // against one takes something they wrote after it, attached to the item
+  // as mention or result (in this review or an earlier one; decision 8).
+  const said_ = answers(store);
   for (const d of review.items) {
-    const a = base.ruling.get(d.id);
+    const a = said_.get(d.id);
     if (!a || d.after.state === d.before?.state) continue;
     if (d.after.state === 'gone' && d.after.mergedInto !== null) continue; // merging carries their answers along
-    const newer = review.blocks.some((bd) => bd.item === d.id && (bd.after === 'mention' || bd.after === 'result') && (store.get(bd.block)?.createdAt ?? 0) > a.createdAt);
+    if (d.after.state === ANSWER_STATE[a.answer]) continue;
+    let newer = false;
+    for (const [k, role] of resultBlocks) {
+      if (!k.startsWith(d.id + ' ') || (role !== 'mention' && role !== 'result')) continue;
+      if ((store.get(k.slice(d.id.length + 1))?.createdAt ?? 0) > a.createdAt) { newer = true; break; }
+    }
     if (newer) continue;
     problem(where(d.id), `the user answered on the panel (block ${nameBlock(a.blockId)}), so the state stays ${ANSWER_STATE[a.answer]}, ` +
-      `unless this review attaches a block they wrote after that answer, role mention or result`);
+      `unless the item has a block they wrote after that answer, attached as mention or result`);
   }
   return review;
 }

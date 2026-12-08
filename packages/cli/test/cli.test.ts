@@ -392,6 +392,10 @@ test('step 20: a review through wb, read only as the skill runs it: check writes
   assert.throws(() => ro('review', 'done', review({ ...first, items: [{ ...first.items[0], titel: 'x' }] })), refused(/refused; nothing was written\.\n  items\[0\]: no field titel/));
   assert.throws(() => ro('review', 'done', review({ ...first, blocks: [] })), refused(/items\[0\]: no start block/));
   assert.throws(() => ro('review', 'done', review({ ...first, blocks: [{ ...first.blocks[0], block: 'ffffff' }] })), refused(/no block ends with ffffff/));
+  assert.throws(() => ro('review', 'done', review({ ...first, items: [{ ...first.items[0], due: '下周五' }, { item: '+h', why: '' }], blocks: [{ ...first.blocks[0], block: 'ffffff' }] })),
+    (e: { status: number; stderr: string }) => e.status === 2 && /blocks\[0\]: block: no block ends with ffffff/.test(e.stderr) && /items\[0\]: due:/.test(e.stderr)
+      && /items\[1\]: why/.test(e.stderr) && /items\[1\]: a new item needs a title/.test(e.stderr) && !/items\[0\]: no start block/.test(e.stderr),
+    'a code that names nothing, and every other problem, at once; not "no start block" for the item whose start could not be read');
   assert.throws(() => ro('review', 'done', '/nowhere.json'), refused(/cannot read \/nowhere\.json/));
 
   const stdin = execFileSync(process.execPath, [main, 'review', 'done'], { env: { ...process.env, WASTEBOOK_DB: db, WASTEBOOK_READONLY: '1' }, encoding: 'utf8', input: JSON.stringify(first) });
