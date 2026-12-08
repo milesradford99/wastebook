@@ -6,7 +6,8 @@
 // (src/main.js; @wastebook/core inside it, electron and node:* left out), so
 // the app runs no TypeScript and needs no node_modules; Electron's own app
 // (node_modules/electron/dist) copied, renamed and given those files; then
-// signed ad hoc, as macOS requires of a bundle whose files changed.
+// signed ad hoc, as macOS requires of a bundle whose files changed. wb
+// (step 18d) is bundled the same way, to wb.mjs beside src/.
 //
 // The app's version is packages/desktop/package.json's "version".
 import { execFileSync } from 'node:child_process';
@@ -54,10 +55,29 @@ await build({
   },
   ssr: { noExternal: true, target: 'node' },
 });
+// wb, the command line an agent uses (step 18d): one file beside src/, run
+// by the app's own executable as Node (ELECTRON_RUN_AS_NODE; src/skill.ts
+// writes the command). Run from here it finds the data where the app keeps it.
+await build({
+  configFile: false,
+  root: desktop,
+  logLevel: 'warn',
+  define: { __WB_PACKAGED__: 'true' },
+  build: {
+    ssr: join(desktop, '..', 'cli', 'src', 'main.ts'),
+    outDir: appDir,
+    emptyOutDir: false,
+    target: 'node22',
+    minify: false,
+    rollupOptions: { external: [/^node:/], output: { format: 'es', entryFileNames: 'wb.mjs' } },
+  },
+  ssr: { noExternal: true, target: 'node' },
+});
 cpSync(join(desktop, 'src', 'preload.cjs'), join(appDir, 'src', 'preload.cjs'));
 cpSync(join(desktop, 'build'), join(appDir, 'build'), { recursive: true });
 writeFileSync(join(appDir, 'package.json'), JSON.stringify({ name: 'wastebook', productName: NAME, version, type: 'module', main: 'src/main.js' }, null, 2) + '\n');
 if (!existsSync(join(appDir, 'build', 'index.html'))) throw new Error('the page was not built');
+if (!existsSync(join(appDir, 'wb.mjs'))) throw new Error('wb was not built');
 
 execFileSync('codesign', ['--force', '--deep', '--sign', '-', bundle]);
 execFileSync('codesign', ['--verify', '--deep', '--strict', bundle]);

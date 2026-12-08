@@ -36,6 +36,16 @@ paths:
 - `block_refs` (who refers to whom) is derived and local, kept by triggers; no foreign key. `referrers` / `refCounts` count only live blocks in sight.
 - The time zone is `spaces.time_zone`, changed only by `Store.setTimeZone` (an op first; the trigger `spaces_update_needs_op` refuses any other change). A zone `zoneOk` (Intl) refuses is never stored. Days and times come from `dayKey` / `clockTime` (core/time.ts) with `store.timeZone()`, never the system zone. The page has a copy (renderer/clock.ts); `test/settings.test.ts` keeps them equal: change both or neither.
 
-## CLI
+## CLI (`wb`: also how agents read and write, step 18d, ADR 0004)
 
 - `wb` shows marks as Markdown; `wb edit` writes plain text, so it drops marks.
+- Every change (`edit`, `kind`, `move`, `rm`, `restore`) takes `--rev`, the rev the caller read; never fill it in from the database. A conflict prints what the block says now and writes nothing.
+- `wb tail` prints inside folded blocks (`outline(..., { insideFolded: true })`): folding is the window's view, not the data. The page's reads never do.
+- A block's code is its id's last 6 characters, more where 6 would name two blocks (`cli/src/refs.ts`, every id read on open). Never print a fixed 6: `resolve` refuses an ending two blocks share.
+- `wb day` counts days as the page's day headers do (the top-level block's creation, in the notes' zone); `wb show` and `wb search` print the blocks above.
+- `wb help` is the only description of wb (the skill says only to run it). A new command or column goes there; a test checks every command is named.
+- `wb` opens the database as the app does: `backups/` next to it, `NewerDatabaseError` and `MigrationError` printed, exit 2.
+
+## Two processes, one file
+
+- The app and `wb` write the same file at once. `busy_timeout` (first pragma) makes a writer wait for the lock; writes begin `IMMEDIATE`. Each migration takes the lock (`BEGIN IMMEDIATE`) and reads `user_version` again: another process may have done it. `test/busy.test.ts`.

@@ -8,7 +8,7 @@ Wastebook: one endless page to write everything on. `packages/core` (SQLite stor
 - `npm test`: every package's tests (`node --test`). The window tests (`packages/desktop/test/window.test.ts`) open a real hidden window; CI skips them, so run them locally before each commit.
 - `npm run typecheck`: `tsc` for Node and for the page. Node runs `.ts` without checking types, so a test can pass with a type error. Run it before each commit.
 - `npm run dev`: the app with the page hot-reloading (main-process changes need a restart). `npm run desktop`: the same on the built page. `npm run package`: `packages/desktop/dist/Wastebook.app`.
-- `npm run -s wb -- <command>`: the dev CLI (no arguments for usage).
+- `npm run -s wb -- <command>`: the dev CLI; `wb help` describes it (it is also what agents read, step 18d).
 - Data: `.local/dev.db` from the repo; `WASTEBOOK_DB` overrides; tests always use a temp file.
 
 ## TypeScript
