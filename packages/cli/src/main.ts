@@ -506,7 +506,7 @@ if (cmd === 'add') {
       if (row.progress) console.log(`${INDENT}now: ${row.progress}`);
       if (row.nextStep) console.log(`${INDENT}next: ${row.nextStep}`);
       const a = said.get(id);
-      if (a) console.log(`${INDENT}answered: ${ANSWER_WORDS[a.answer]}${a.day ? ' ' + a.day : ''}  ${stamp(a.createdAt)}  (${ref(a.blockId)})${p.ruling.has(id) ? '  not yet read by a review' : ''}`);
+      if (a) console.log(`${INDENT}answered: ${ANSWER_WORDS[a.answer]}${a.day ? ' ' + a.day : ''}  ${stamp(a.createdAt)}  (${ref(a.blockId)})${p.ruling.has(id) ? `  newer than this item's row (version ${p.written.get(id)}): the state is the answer's` : ''}`);
       for (const [k, role] of p.blocks) {
         if (role === null || !k.startsWith(id + ' ')) continue;
         console.log(`${INDENT}${role.padEnd(9)}${blockGlance(store, k.slice(id.length + 1))}`);

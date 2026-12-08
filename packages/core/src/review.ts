@@ -123,7 +123,7 @@ export function answers(store: Store): Map<string, Answered> {
  * those answers: a review that changes such an item keeps the answer's state
  * unless it shows something newer.
  */
-export function shown(store: Store, n: number): { items: Map<string, ItemRow>; blocks: Map<string, Role | null>; ruling: Map<string, Answered> } {
+export function shown(store: Store, n: number): { items: Map<string, ItemRow>; written: Map<string, number>; blocks: Map<string, Role | null>; ruling: Map<string, Answered> } {
   const rows = rowsAt(store, n);
   const seenAt = new Map((store.db.prepare('SELECT n, seen_lseq FROM versions WHERE space_id = ?').all(store.spaceId) as { n: number; seen_lseq: number }[]).map((v) => [v.n, v.seen_lseq]));
   const ruling = new Map<string, Answered>();
@@ -136,7 +136,7 @@ export function shown(store: Store, n: number): { items: Map<string, ItemRow>; b
       items.set(id, { ...row, state: ANSWER_STATE[a.answer] });
     } else items.set(id, row);
   }
-  return { items, blocks: rows.blocks, ruling };
+  return { items, written: rows.written, blocks: rows.blocks, ruling };
 }
 
 // What each answer leaves an item as. The AI may change it only by pointing

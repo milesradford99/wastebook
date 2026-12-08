@@ -121,7 +121,7 @@ wb review check: refused; nothing was written.
 
 先在终端里设好：`export WASTEBOOK_DB=.local/demo/20.db`，之后的 `wb` 都是 `npm run -s wb --`。
 
-1. `wb items`：第 1 版，还开着的两件。"回房东续租"不在里面：你按了办完了。`wb items all` 能看到它，写着 `answered: done … not yet read by a review`。
+1. `wb items`：第 1 版，还开着的两件。"回房东续租"不在里面：你按了办完了。`wb items all` 能看到它，写着 `answered: done … newer than this item's row (version 1): the state is the answer's`。
 2. `wb review check .local/demo/20-b.json`：把报价标成办完了，挂上下午那句当结果。打出面板会怎么变，最后一行 `check: nothing written`。
 3. `wb review check .local/demo/20-a.json`：同样的内容，多一条"房东那件还没回"。整份被拒绝，说明是哪一条、为什么。
 4. `wb review done .local/demo/20-b.json`，再 `wb items`：第 2 版，报价不在"还开着"里了。
