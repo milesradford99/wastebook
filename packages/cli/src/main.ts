@@ -25,12 +25,15 @@
 //                                  sits under them, in page order, indented by depth
 //   wb search <words...>           print up to 20 live blocks containing every word, newest first
 //   wb log [after]                 print the op log after op #after (default: from the start)
+//   wb tz [zone]                   print the time zone days are counted in, or set it (an
+//                                  IANA name, e.g. Asia/Shanghai). Times print in it; until
+//                                  one is set, in this computer's zone (step 18c)
 // <ref> is the short code tail prints: the last characters of a block's id.
 // The database file is WASTEBOOK_DB, or .local/dev.db in this repo.
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Store, ConflictError, CycleError, NotFoundError, text, plainText, type Block, type Content, type Kind, type Place, type Props } from '@wastebook/core';
+import { Store, ConflictError, CycleError, NotFoundError, text, plainText, dayKey, clockTime, systemZone, zoneOk, type Block, type Content, type Kind, type Place, type Props } from '@wastebook/core';
 
 const dbPath = process.env.WASTEBOOK_DB ?? fileURLToPath(new URL('../../../.local/dev.db', import.meta.url));
 const [cmd, ...args] = process.argv.slice(2);
@@ -43,10 +46,10 @@ function fail(msg: string): never {
   process.exit(2);
 }
 
+// Times print in the space's time zone (step 18c), set by `open`.
+let zone = systemZone();
 function stamp(ms: number): string {
-  const d = new Date(ms);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return `${dayKey(ms, zone)} ${clockTime(ms, zone)}`;
 }
 
 const INDENT = '    ';
@@ -57,6 +60,7 @@ function marker(kind: Kind, props: Props): string {
   if (kind === 'heading') return '#'.repeat(props.level ?? 1) + ' ';
   if (kind === 'todo') return props.done ? '[x] ' : '[ ] ';
   if (kind === 'quote') return '> ';
+  if (kind === 'image') return `![${props.w}×${props.h}](${props.file}) `; // step 18c: its words are the caption
   return '';
 }
 
@@ -112,7 +116,9 @@ function resolve(what: string, code: string): string {
 
 function open(): Store {
   mkdirSync(dirname(dbPath), { recursive: true });
-  return new Store(dbPath);
+  const store = new Store(dbPath);
+  zone = store.timeZone() ?? systemZone();
+  return store;
 }
 
 if (cmd === 'add') {
@@ -251,13 +257,20 @@ if (cmd === 'add') {
       : kind ? `→ ${kind}`
       : op.kind === 'move' ? (p.parent_id ? `→ under ${ref(p.parent_id)}` : '→ top level')
       : op.kind === 'fold' ? (p.collapsed ? 'folded' : 'unfolded')
+      : p.time_zone ? `time zone → ${p.time_zone}` // step 18c: an op on the space
       : '';
     console.log(`#${op.lseq}  ${stamp(op.at)}  ${op.kind}  ${ref(op.entityId)}  ${what}`);
   }
+  store.close();
+} else if (cmd === 'tz') {
+  const store = open();
+  if (args.length === 0) console.log(store.timeZone() ?? `${systemZone()} (this computer's; none set)`);
+  else if (args.length > 1 || !zoneOk(args[0])) fail(`wb tz: not a time zone: ${args.join(' ')} (an IANA name, e.g. Asia/Shanghai)`);
+  else { store.setTimeZone(args[0]!); console.log(store.timeZone()); }
   store.close();
 } else {
   fail('usage: wb add [--after <ref> | --under <ref>] <text...> | wb edit [--rev <r>] <ref> <text...> | ' +
     'wb move <ref> --after <ref2> | --under <ref2> | --top | wb rm <ref> | wb restore <ref> | wb fold|unfold <ref> | ' +
     'wb kind <ref> text|h1|h2|h3|todo|done|quote | ' +
-    'wb trash [n] | wb tail [n] | wb search <words...> | wb log [after]');
+    'wb trash [n] | wb tail [n] | wb search <words...> | wb log [after] | wb tz [zone]');
 }

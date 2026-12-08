@@ -5,6 +5,7 @@ import { uuidv7 } from './ids.ts';
 import { appendKey, between } from './order-key.ts';
 import { normalize, plainText, type Content } from './content.ts';
 import { checkKind, type Kind, type Props } from './kind.ts';
+import { zoneOk } from './time.ts';
 
 export type Block = {
   id: string;
@@ -26,11 +27,16 @@ export type Op = {
   id: string; // UUIDv7, so the same op can be recognised on another device
   spaceId: string;
   at: number; // Unix ms
-  entity: 'block';
+  entity: 'block' | 'space'; // a space's op (step 18c) is an 'update' of its settings
   entityId: string;
   kind: 'create' | 'update' | 'delete' | 'restore' | 'move' | 'fold';
   baseRev: number | null; // for an update: the rev the writer saw; null for a create
-  patch: BlockPatch; // the columns this op set, in the block table's own names
+  patch: BlockPatch & SpacePatch; // the columns this op set, in the table's own names: a block's, or a space's
+};
+
+/** What a space's op sets (step 18c): its settings, in the spaces table's own names. */
+export type SpacePatch = {
+  time_zone?: string; // the zone days are counted in (an IANA name)
 };
 
 export type BlockPatch = {
@@ -382,6 +388,23 @@ const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
    END;
    INSERT OR IGNORE INTO block_refs (dst_id, src_rid)
      SELECT json_extract(j.value, '$.r'), b.rid FROM blocks b, json_each(b.content, '$.runs') j WHERE json_extract(j.value, '$.r') IS NOT NULL;`,
+
+  // 11 (step 18c): the time zone days are counted in, set by the user, not
+  // taken from the computer (a laptop that travels, a system set to another
+  // zone). It belongs to the space, not to the device: every device must
+  // agree on which day a block was written, so it is synced, and a change is
+  // an op (entity 'space') like any change to a block. Null until set: the
+  // app sets the computer's zone the first time it opens the space. Like
+  // blocks, a space row changes only after its op: the trigger checks.
+  // last_op_lseq has no REFERENCES clause: a column in a foreign key cannot
+  // be dropped, and nothing deletes ops anyway (ops_no_delete).
+  `ALTER TABLE spaces ADD COLUMN time_zone TEXT;
+   ALTER TABLE spaces ADD COLUMN last_op_lseq INTEGER;
+   CREATE TRIGGER spaces_update_needs_op BEFORE UPDATE ON spaces
+   WHEN NEW.last_op_lseq IS OLD.last_op_lseq OR NEW.last_op_lseq IS NULL
+     OR NOT EXISTS (SELECT 1 FROM ops WHERE lseq = NEW.last_op_lseq
+                      AND entity = 'space' AND entity_id = OLD.id AND kind = 'update')
+   BEGIN SELECT RAISE(ABORT, 'spaces: a change must follow its op'); END;`,
 ];
 
 /** The schema version a fully upgraded database has. */
@@ -876,11 +899,34 @@ export class Store {
     });
   }
 
-  private appendOp(at: number, entityId: string, kind: Op['kind'], baseRev: number | null, patch: BlockPatch): number {
+  private appendOp(at: number, entityId: string, kind: Op['kind'], baseRev: number | null, patch: BlockPatch | SpacePatch, entity: Op['entity'] = 'block'): number {
     const { lastInsertRowid } = this.db
-      .prepare(`INSERT INTO ops (id, space_id, at, entity, entity_id, kind, base_rev, patch) VALUES (?, ?, ?, 'block', ?, ?, ?, ?)`)
-      .run(uuidv7(at), this.spaceId, at, entityId, kind, baseRev, JSON.stringify(patch));
+      .prepare(`INSERT INTO ops (id, space_id, at, entity, entity_id, kind, base_rev, patch) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(uuidv7(at), this.spaceId, at, entity, entityId, kind, baseRev, JSON.stringify(patch));
     return Number(lastInsertRowid);
+  }
+
+  /**
+   * The time zone days are counted in (step 18c): an IANA name such as
+   * Asia/Shanghai, or null if none has been set in this space yet.
+   */
+  timeZone(): string | null {
+    const row = this.db.prepare('SELECT time_zone FROM spaces WHERE id = ?').get(this.spaceId) as { time_zone: string | null } | undefined;
+    return row?.time_zone ?? null;
+  }
+
+  /**
+   * Set the time zone days are counted in. An op first (entity 'space'),
+   * then the row, as the trigger requires. A name the system does not know
+   * is refused; setting the zone it already has writes nothing.
+   */
+  setTimeZone(zone: string, now: number = Date.now()): void {
+    if (!zoneOk(zone)) throw new Error(`time zone: unknown zone ${String(zone)}`);
+    this.tx(() => {
+      if (this.timeZone() === zone) return;
+      const lseq = this.appendOp(now, this.spaceId, 'update', null, { time_zone: zone }, 'space');
+      this.db.prepare('UPDATE spaces SET time_zone = ?, last_op_lseq = ? WHERE id = ?').run(zone, lseq, this.spaceId);
+    });
   }
 
   /**
@@ -1046,7 +1092,7 @@ function toOp(r: Row): Op {
     entityId: r.entity_id as string,
     kind: r.kind as Op['kind'],
     baseRev: (r.base_rev as number | null) ?? null,
-    patch: JSON.parse(r.patch as string) as BlockPatch,
+    patch: JSON.parse(r.patch as string) as BlockPatch & SpacePatch,
   };
 }
 

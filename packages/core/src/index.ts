@@ -4,6 +4,7 @@ export const CORE_VERSION: string = '0.0.0';
 
 export { uuidv7 } from './ids.ts';
 export { text, plainText, normalize, hasMarks, refsOf, linkOk, BLOCK_ID, MAX_LINK, ContentError, MARKS, type Content, type Run, type Mark } from './content.ts';
-export { Store, SCHEMA_VERSION, REF_COUNTS_SQL, ConflictError, CycleError, NotFoundError, NewerDatabaseError, MigrationError, type StoreOptions, type Block, type AddOptions, type Place, type OutlineRow, type Op, type BlockPatch, type BlockChange } from './store.ts';
-export { checkKind, KindError, KINDS, HEADING_LEVELS, type Kind, type Props } from './kind.ts';
+export { Store, SCHEMA_VERSION, REF_COUNTS_SQL, ConflictError, CycleError, NotFoundError, NewerDatabaseError, MigrationError, type StoreOptions, type Block, type AddOptions, type Place, type OutlineRow, type Op, type BlockPatch, type BlockChange, type SpacePatch } from './store.ts';
+export { checkKind, KindError, KINDS, HEADING_LEVELS, IMAGE_FILE, IMAGE_MAX_SIDE, type Kind, type Props } from './kind.ts';
+export { dayKey, clockTime, zoneOk, systemZone } from './time.ts';
 export { between, appendKey, timeKey } from './order-key.ts';

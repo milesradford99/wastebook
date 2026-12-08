@@ -1,29 +1,242 @@
-:root {
+/*
+ * Themes (step 18c). Every colour, face and size the page uses is a token
+ * here; a theme is a set of tokens, each after one app's own default design,
+ * in light and dark. html[data-theme] picks one (chrome.ts, from the
+ * settings); the settings' small samples use the same attribute. Light or
+ * dark is the window's (the main process sets it; prefers-color-scheme
+ * follows). Notion's is the default, and the base every other theme starts
+ * from: a theme sets only what it changes.
+ *
+ * Kept the same in every theme, because the page's geometry is measured from
+ * it (drag.ts, path.ts, the window tests): a line is 24px tall, the column
+ * 680px wide, headings 34 / 30 / 26px tall.
+ */
+:root, [data-theme] {
   color-scheme: light dark;
-  --ink: #1d1d1f;
-  --muted: #6e6e73;
-  --rule: #d2d2d7;
-  --note-bg: #f5f5f7;
+  /* Notion */
+  --bg: #ffffff;              /* behind everything */
+  --page-bg: var(--bg);       /* the column (Craft draws it as a card) */
+  --page-radius: 0;
+  --page-shadow: none;
+  --ink: rgb(55 53 47);
+  --muted: rgb(120 119 116);
+  --rule: rgb(55 53 47 / 0.09);
+  --accent: rgb(35 131 226);
+  --on-accent: #ffffff;
+  --link: var(--ink);
+  --link-line: rgb(55 53 47 / 0.4);
+  --hover: rgb(55 53 47 / 0.06);
+  --selected: rgb(35 131 226 / 0.14);
+  --editing: rgb(55 53 47 / 0.035);
+  --ring: rgb(55 53 47 / 0.16);
+  --ring-hover: rgb(55 53 47 / 0.28);
+  --note-bg: rgb(135 131 120 / 0.15); /* code, the notice */
+  --code-ink: #eb5757;
   --warn: #b25000;
-  --path-bg: #fbfbfd;
-  --selected: rgb(0 113 227 / 0.12);
-  --accent: rgb(0 113 227);
-  --editing: rgb(0 113 227 / 0.06);
-  --ring: rgb(110 110 115 / 0.25);
-  --ring-hover: rgb(110 110 115 / 0.4);
-  --bar-bg: #ffffff;
+  --bar-bg: #ffffff;          /* boxes over the page: format bar, (( box, search, settings */
+  --chrome-bg: rgb(255 255 255 / 0.86); /* the top bar and the path */
+  --bullet: rgb(55 53 47 / 0.85);
+  --bullet-size: 5px;
+  --quote-bar: var(--ink);
+  --check-radius: 3px;
+  --check-line: rgb(55 53 47 / 0.75);
+  --check-on: var(--accent);
+  --head-ink: var(--ink);
+  --head-weight: 600;
+  --font: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, "PingFang SC", "Apple Color Emoji", Arial, sans-serif;
+  --head-font: var(--font);
+  --fs: 16px;
+  --day-size: 14px;
+  --day-weight: 600;
+  --day-ink: var(--ink);
+  --day-align: left;
+  --day-rule: 1px solid var(--rule);
+  --time-opacity: 0.45;
+  --radius: 4px;
+  --bar-h: 38px;              /* the window's top bar */
+}
+/* Bear: Red Graphite. Avenir Next, red bullets, links and marks. */
+[data-theme="bear"] {
+  --ink: #444444;
+  --muted: #8a8a8a;
+  --rule: #ececec;
+  --accent: #dd4c4f;
+  --link: var(--accent);
+  --link-line: rgb(221 76 79 / 0.35);
+  --selected: rgb(221 76 79 / 0.14);
+  --editing: rgb(221 76 79 / 0.045);
+  --note-bg: #f3f3f3;
+  --code-ink: var(--accent);
+  --bullet: var(--accent);
+  --bullet-size: 6px;
+  --quote-bar: var(--accent);
+  --check-line: #b9b9b9;
+  --head-ink: #333333;
+  --head-weight: 700;
+  --font: "Avenir Next", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --day-ink: var(--muted);
+  --day-weight: 600;
+  --day-size: 13px;
+}
+/* Craft: the page a white card on grey, generous radius, indigo accent. */
+[data-theme="craft"] {
+  --bg: #f1f1f0;
+  --page-bg: #ffffff;
+  --page-radius: 14px;
+  --page-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 4px 18px rgb(0 0 0 / 0.05);
+  --ink: #1f1f1f;
+  --muted: #8b8b8b;
+  --rule: rgb(0 0 0 / 0.07);
+  --accent: #5b5bd6;
+  --link: var(--accent);
+  --link-line: rgb(91 91 214 / 0.3);
+  --selected: rgb(91 91 214 / 0.14);
+  --editing: rgb(91 91 214 / 0.05);
+  --note-bg: rgb(0 0 0 / 0.05);
+  --code-ink: #c2410c;
+  --chrome-bg: rgb(241 241 240 / 0.86);
+  --bullet: #b3b3b3;
+  --check-radius: 5px;
+  --check-line: #c4c4c4;
+  --head-weight: 700;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  --day-weight: 700;
+  --day-rule: none;
+  --radius: 6px;
+}
+/* Things: clean white, blue, rounded check boxes, bold day titles. */
+[data-theme="things"] {
+  --ink: #1b1d22;
+  --muted: #8a8f98;
+  --rule: #e6e8eb;
+  --accent: #1b74e8;
+  --link: var(--accent);
+  --link-line: rgb(27 116 232 / 0.3);
+  --selected: rgb(27 116 232 / 0.14);
+  --editing: rgb(27 116 232 / 0.05);
+  --note-bg: #f1f3f5;
+  --code-ink: #1b1d22;
+  --bullet: #c3c7cd;
+  --check-radius: 4px;
+  --check-line: #c3c7cd;
+  --head-ink: var(--accent);
+  --head-weight: 700;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  --fs: 15px;
+  --day-size: 17px;
+  --day-weight: 700;
+  --radius: 6px;
+}
+/* Logseq: Inter if you have it, grey dots with soft rings, big journal titles. */
+[data-theme="logseq"] {
+  --ink: #433f38;
+  --muted: #7d8a8f;
+  --rule: #e6eaec;
+  --accent: #045591;
+  --link: var(--accent);
+  --link-line: rgb(4 85 145 / 0.3);
+  --selected: rgb(4 85 145 / 0.12);
+  --editing: rgb(4 85 145 / 0.04);
+  --ring: #ced9e0;
+  --ring-hover: #b8c7d1;
+  --note-bg: #f2f4f5;
+  --code-ink: #b5381f;
+  --bullet: #6b7f8a;
+  --bullet-size: 6px;
+  --quote-bar: #b8c7d1;
+  --check-line: #9aa8b0;
+  --font: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --day-size: 22px;
+  --day-weight: 600;
+  --day-rule: none;
+}
+/* Apple Notes: SF, yellow, round check boxes, the date small and centred. */
+[data-theme="notes"] {
+  --ink: #1d1d1f;
+  --muted: #8e8e93;
+  --rule: #e5e5ea;
+  --accent: #d89b00;
+  --on-accent: #ffffff;
+  --link: #c58a00;
+  --link-line: rgb(216 155 0 / 0.4);
+  --selected: rgb(255 204 0 / 0.3);
+  --editing: rgb(255 204 0 / 0.08);
+  --note-bg: #f2f2f7;
+  --code-ink: #1d1d1f;
+  --bullet: var(--ink);
+  --check-radius: 50%;
+  --check-line: #c7c7cc;
+  --check-on: #f5b800;
+  --head-weight: 700;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  --fs: 15px;
+  --day-size: 12px;
+  --day-weight: 500;
+  --day-ink: var(--muted);
+  --day-align: center;
+  --day-rule: none;
+  --radius: 6px;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --ink: #f5f5f7; --muted: #a1a1a6; --rule: #3a3a3c; --note-bg: #1c1c1e; --warn: #ffb35c; --path-bg: #161618; --selected: rgb(10 132 255 / 0.25); --accent: rgb(10 132 255); --editing: rgb(10 132 255 / 0.12); --ring: rgb(161 161 166 / 0.3); --ring-hover: rgb(161 161 166 / 0.45); --bar-bg: #2c2c2e; }
+  :root, [data-theme] {
+    --bg: #191919;
+    --ink: rgb(255 255 255 / 0.81);
+    --muted: rgb(255 255 255 / 0.46);
+    --rule: rgb(255 255 255 / 0.094);
+    --accent: rgb(35 131 226);
+    --link-line: rgb(255 255 255 / 0.35);
+    --hover: rgb(255 255 255 / 0.055);
+    --selected: rgb(35 131 226 / 0.3);
+    --editing: rgb(255 255 255 / 0.035);
+    --ring: rgb(255 255 255 / 0.16);
+    --ring-hover: rgb(255 255 255 / 0.28);
+    --note-bg: rgb(135 131 120 / 0.15);
+    --code-ink: #ff7369;
+    --warn: #ffb35c;
+    --bar-bg: #252525;
+    --chrome-bg: rgb(25 25 25 / 0.86);
+    --bullet: rgb(255 255 255 / 0.75);
+    --check-line: rgb(255 255 255 / 0.6);
+  }
+  [data-theme="bear"] {
+    --bullet: var(--accent); --code-ink: var(--accent);
+    --bg: #1f2023; --ink: #d4d4d4; --muted: #8b8e92; --rule: #34363a; --accent: #e3605f;
+    --selected: rgb(227 96 95 / 0.25); --editing: rgb(255 255 255 / 0.03); --note-bg: #2c2e32;
+    --bar-bg: #2a2c30; --chrome-bg: rgb(31 32 35 / 0.86); --check-line: #6a6d72; --head-ink: #e8e8e8;
+  }
+  [data-theme="craft"] {
+    --bg: #121212; --page-bg: #1e1e1e; --page-shadow: 0 0 0 1px rgb(255 255 255 / 0.05); --ink: #ececec; --muted: #8e8e8e;
+    --rule: rgb(255 255 255 / 0.08); --accent: #8080f0; --link-line: rgb(128 128 240 / 0.35); --selected: rgb(128 128 240 / 0.25);
+    --note-bg: rgb(255 255 255 / 0.07); --code-ink: #fb923c; --bar-bg: #262626; --chrome-bg: rgb(18 18 18 / 0.86); --bullet: #6b6b6b; --check-line: #5c5c5c;
+  }
+  [data-theme="things"] {
+    --bg: #1f2125; --ink: #e6e8eb; --muted: #8b9099; --rule: #33363b; --accent: #4a8fff; --link-line: rgb(74 143 255 / 0.35);
+    --selected: rgb(74 143 255 / 0.25); --note-bg: #2a2d32; --code-ink: #e6e8eb; --bar-bg: #2a2d31; --chrome-bg: rgb(31 33 37 / 0.86);
+    --bullet: #5b6068; --check-line: #5b6068;
+  }
+  [data-theme="logseq"] {
+    --bg: #002b36; --ink: #a4b5b6; --muted: #6b8a8f; --rule: #0e4553; --accent: #8ec2c2; --link-line: rgb(142 194 194 / 0.35);
+    --selected: rgb(142 194 194 / 0.2); --editing: rgb(142 194 194 / 0.06); --ring: #0b4a5a; --ring-hover: #13627a;
+    --note-bg: #073642; --code-ink: #e0b671; --bar-bg: #073642; --chrome-bg: rgb(0 43 54 / 0.88); --bullet: #8aa3a6; --quote-bar: #2a6170; --check-line: #5f8288;
+  }
+  [data-theme="notes"] {
+    --bg: #1e1e1e; --ink: #e5e5e7; --muted: #98989d; --rule: #38383a; --accent: #ffd60a; --on-accent: #1e1e1e; --link: #ffd60a;
+    --link-line: rgb(255 214 10 / 0.4); --selected: rgb(255 214 10 / 0.25); --editing: rgb(255 214 10 / 0.06); --note-bg: #2c2c2e;
+    --code-ink: #e5e5e7; --bar-bg: #2c2c2e; --chrome-bg: rgb(30 30 30 / 0.86); --bullet: var(--ink); --check-line: #636366; --check-on: #ffd60a;
+  }
 }
 body {
   margin: 0;
-  font: 15px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  font-family: var(--font);
+  font-size: var(--fs);
+  line-height: 24px;
   color: var(--ink);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
 }
 .notice {
   position: sticky;
-  top: 0;
+  top: var(--bar-h);
   z-index: 1;
   margin: 0;
   padding: 6px 24px;
@@ -33,7 +246,14 @@ body {
   text-align: center;
 }
 .notice:empty { display: none; }
-main { max-width: 680px; margin: 0 auto; padding: 8px 24px 40vh; }
+main {
+  max-width: 680px;
+  margin: 0 auto;
+  padding: calc(var(--bar-h) + 8px) 24px 40vh;
+  background: var(--page-bg);
+}
+/* Craft draws the column as a card on a grey ground. */
+[data-theme="craft"] main { margin-top: calc(var(--bar-h) + 6px); padding-top: 12px; border-radius: var(--page-radius) var(--page-radius) 0 0; box-shadow: var(--page-shadow); }
 /* Loading rows above keeps the screen still by measuring and scrolling itself (load.ts): only one thing moves the screen. */
 html { overflow-anchor: none; }
 /* Where scrollbars are always shown (a mouse plugged in, or the macOS
@@ -49,15 +269,34 @@ html { scrollbar-gutter: stable; }
 .ProseMirror-hideselection *::selection { background: transparent; }
 .ProseMirror-hideselection { caret-color: transparent; }
 
+/* A day's header (editor.ts): 12月5日 周五, and 今天 / 昨天 beside it. How it
+   looks is the theme's: small and quiet (Notion), a big journal title
+   (Logseq), centred grey (Notes). */
 h2 {
-  margin: 28px 0 8px;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--rule);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
+  display: flex;
+  align-items: baseline;
+  justify-content: var(--day-align);
+  gap: 8px;
+  margin: 30px 0 8px;
+  padding-bottom: 6px;
+  border-bottom: var(--day-rule);
+  font-size: var(--day-size);
+  line-height: 1.3;
+  font-weight: var(--day-weight);
+  font-family: var(--head-font);
+  color: var(--day-ink);
+  letter-spacing: -0.005em;
   user-select: none;
 }
+h2 .near {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  letter-spacing: 0.02em;
+}
+[data-theme="notes"] h2 { margin-top: 26px; }
+[data-theme="notes"] h2 .near { color: var(--muted); }
+[data-theme="logseq"] h2 { margin: 36px 0 10px; }
 /*
  * Each block, the way Logseq lays one out (step 16a): a bullet in a left
  * column, its line, then the blocks under it, with a thin guide down from
@@ -71,27 +310,30 @@ h2 {
 .block::before {
   content: '';
   position: absolute;
-  left: calc(var(--pad) - 0.75em - 3px);
-  top: calc(var(--lh) / 2 - 3px); /* the middle of the block's first line (taller for a heading) */
-  width: 6px;
-  height: 6px;
+  left: calc(var(--pad) - 0.75em - var(--bullet-size) / 2);
+  top: calc(var(--lh) / 2 - var(--bullet-size) / 2); /* the middle of the block's first line (taller for a heading) */
+  width: var(--bullet-size);
+  height: var(--bullet-size);
   border-radius: 50%;
-  background: var(--muted);
+  background: var(--bullet);
 }
+/* Logseq: every bullet sits in a soft ring; a folded one in a darker one. */
+[data-theme="logseq"] .block:not(.stub)::before { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 55%, transparent); }
 /* Folded: a soft ring round the bullet, as in Logseq. */
-.block[data-folded]::before { box-shadow: 0 0 0 4px var(--ring); }
+.block[data-folded]::before, [data-theme="logseq"] .block[data-folded]::before { box-shadow: 0 0 0 4px var(--ring); }
 .block::after {
   content: attr(data-time);
   position: absolute;
   right: 0;
   top: calc((var(--lh) - 24px) / 2);
   color: var(--muted);
-  opacity: 0.5;
+  opacity: var(--time-opacity);
   font-size: 12px;
-  line-height: calc(15px * 1.6);
+  line-height: 24px;
   font-variant-numeric: tabular-nums;
   user-select: none;
   pointer-events: none;
+  transition: opacity 0.12s;
 }
 .block:has(> .line:hover)::after, .block:has(> .line.editing)::after { opacity: 1; }
 /* The line keeps clear of the time on its right. */
@@ -105,11 +347,12 @@ h2 {
 .block[data-kind="heading"] { --lh: 34px; }
 .block[data-kind="heading"][data-level="2"] { --lh: 30px; }
 .block[data-kind="heading"][data-level="3"] { --lh: 26px; }
-.block[data-kind="heading"] > .line { font-size: 22px; line-height: 34px; font-weight: 650; letter-spacing: -0.01em; }
+.block[data-kind="heading"] > .line { font-size: 22px; line-height: 34px; font-weight: var(--head-weight); font-family: var(--head-font); color: var(--head-ink); letter-spacing: -0.01em; }
 .block[data-kind="heading"][data-level="2"] > .line { font-size: 19px; line-height: 30px; }
 .block[data-kind="heading"][data-level="3"] > .line { font-size: 16.5px; line-height: 26px; }
 /* A quote: a bar down its left, all of its lines. */
-.block[data-kind="quote"] > .line { box-shadow: inset 3px 0 0 var(--rule); padding-left: 0.85em; color: color-mix(in srgb, var(--ink) 80%, var(--muted)); }
+.block[data-kind="quote"] > .line { box-shadow: inset 3px 0 0 var(--quote-bar); padding-left: 0.85em; color: color-mix(in srgb, var(--ink) 85%, var(--muted)); }
+[data-theme="logseq"] .block[data-kind="quote"] > .line { background: var(--note-bg); border-radius: 0 var(--radius) var(--radius) 0; }
 /* A to-do: a box in front of its line (a decoration, .check), its lines
    indented past the box. Done: the box ticked, the words struck and faint. */
 .block[data-kind="todo"] > .line { padding-left: 1.55em; }
@@ -118,24 +361,24 @@ h2 {
   left: var(--pad);
   top: calc(var(--lh) / 2 - 7px);
   box-sizing: border-box;
-  width: 14px;
-  height: 14px;
-  border: 1.5px solid var(--muted);
-  border-radius: 4px;
+  width: 15px;
+  height: 15px;
+  border: 1.5px solid var(--check-line);
+  border-radius: var(--check-radius);
   cursor: pointer;
   user-select: none;
   z-index: 1;
 }
-.check:hover { border-color: var(--accent); }
-.check[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+.check:hover { border-color: var(--check-on); }
+.check[aria-checked="true"] { background: var(--check-on); border-color: var(--check-on); }
 .check[aria-checked="true"]::after { /* the tick */
   content: '';
   position: absolute;
-  left: 3.5px;
-  top: 0.5px;
+  left: 4px;
+  top: 1px;
   width: 3.5px;
   height: 7px;
-  border: solid white;
+  border: solid var(--on-accent);
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
 }
@@ -157,7 +400,7 @@ h2 {
    a little stronger), and the pointer stays an arrow, which leaves the small
    bullet in sight; a grab hand would cover it. The hand shows while dragging. */
 .block:not(.stub):hover:not(:has(> .line:hover, > .toggle:hover)):not(:has(.block:hover))::before { box-shadow: 0 0 0 4px var(--ring-hover); }
-.block:not(.stub):has(> .line:hover)::before { background: var(--ink); }
+.block:not(.stub):has(> .line:hover)::before { background: color-mix(in srgb, var(--bullet) 60%, var(--ink)); }
 body.dragging, body.dragging * { cursor: grabbing !important; }
 .block.dragging { opacity: 0.4; }
 .drop-line {
@@ -201,12 +444,12 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .block:has(> .line:hover) > .toggle, .toggle:hover, .block[data-folded] > .toggle { opacity: 1; }
 .toggle:hover { background: var(--selected); }
 .toggle:hover::before { border-left-color: var(--ink); }
-.line { min-height: 1.6em; overflow-wrap: anywhere; }
+.line { min-height: 24px; overflow-wrap: anywhere; }
 .note { color: var(--muted); }
 /* A block whose change was refused: where its time is, it says so in words, not only in colour. */
 .block.unsaved::after { content: '未存'; color: var(--warn); opacity: 1; }
 /* A block whose line is further up, not loaded yet: a mark on its own line, where that line would be. */
-.stub::before { content: '⋯'; position: static; display: block; width: auto; height: auto; background: none; color: var(--muted); line-height: 1.6; }
+.stub::before { content: '⋯'; position: static; display: block; width: auto; height: auto; background: none; color: var(--muted); line-height: 24px; box-shadow: none; }
 
 /*
  * The path (path.ts): the lines of the blocks the top row sits in, floating at
@@ -214,16 +457,16 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
  * 1.5em further in per level). Fixed, not sticky, so it never takes room in
  * the page and never shifts it. One line each; a long one is cut with an ellipsis.
  */
-body { background: Canvas; }
 .path {
   position: fixed;
   left: 0;
   right: 0;
   top: 0;
   z-index: 1;
-  background: var(--path-bg);
+  background: var(--chrome-bg);
+  -webkit-backdrop-filter: saturate(180%) blur(14px);
+  backdrop-filter: saturate(180%) blur(14px);
   border-bottom: 1px solid var(--rule);
-  box-shadow: 0 2px 6px rgb(0 0 0 / 0.06);
 }
 .path:empty { display: none; }
 .crumb {
@@ -231,7 +474,7 @@ body { background: Canvas; }
   box-sizing: border-box;
   position: relative;
   max-width: calc(680px + 2 * 24px); /* main's column: 680px wide, plus its 24px padding each side */
-  min-height: 1.6em;
+  min-height: 24px;
   margin: 0 auto;
   padding: 0 calc(24px + 3.5em) 0 calc(24px + 1.5em + var(--depth) * 1.5em);
   white-space: nowrap;
@@ -242,12 +485,12 @@ body { background: Canvas; }
 .crumb::before { /* the bullet, where it is on the page */
   content: '';
   position: absolute;
-  left: calc(24px + 0.75em - 3px + var(--depth) * 1.5em);
-  top: calc(0.8em - 3px);
-  width: 6px;
-  height: 6px;
+  left: calc(24px + 0.75em - var(--bullet-size) / 2 + var(--depth) * 1.5em);
+  top: calc(12px - var(--bullet-size) / 2);
+  width: var(--bullet-size);
+  height: var(--bullet-size);
   border-radius: 50%;
-  background: var(--muted);
+  background: var(--bullet);
 }
 .crumb::after { /* the time, at the right as on the page */
   content: attr(data-time);
@@ -255,9 +498,9 @@ body { background: Canvas; }
   right: 24px;
   top: 0;
   color: var(--muted);
-  opacity: 0.5;
+  opacity: var(--time-opacity);
   font-size: 12px;
-  line-height: calc(15px * 1.6);
+  line-height: 24px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -272,7 +515,7 @@ body { background: Canvas; }
   padding: 0.1em 0.3em;
   border-radius: 4px;
   background: var(--note-bg);
-  color: color-mix(in srgb, var(--ink) 85%, var(--warn));
+  color: var(--code-ink);
 }
 
 /*
@@ -301,7 +544,7 @@ body { background: Canvas; }
   color: var(--ink);
   font: 600 14px/1 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
 }
-.format-bar button:hover:not(:disabled) { background: var(--note-bg); }
+.format-bar button:hover:not(:disabled) { background: var(--hover); }
 .format-bar button[aria-pressed="true"] { color: var(--accent); background: var(--selected); }
 .format-bar button:disabled { opacity: 0.3; }
 .format-bar [data-mark="bold"] { font-weight: 800; }
@@ -312,8 +555,8 @@ body { background: Canvas; }
 /* Links (step 17, marks.ts): in the accent colour, underlined faintly. A
    plain click edits the words, so the pointer is the text caret; with ⌘ held
    (body[data-mod]) it is a hand, and ⌘-click opens the link. */
-.line a { color: var(--accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 35%, transparent); text-underline-offset: 2px; cursor: text; }
-body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--accent); }
+.line a { color: var(--link); text-decoration: underline; text-decoration-color: var(--link-line); text-underline-offset: 2px; cursor: text; }
+body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 
 /* A reference to another block (refs.ts): a soft tinted chip with a small
    arrow, in the accent colour, so it reads as part of the sentence and as
@@ -435,7 +678,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--accent); 
   background: rgb(0 0 0 / 0.14);
   animation: search-dim 0.12s ease-out;
 }
-@media (prefers-color-scheme: dark) { .search-box { background: rgb(0 0 0 / 0.4); } }
+@media (prefers-color-scheme: dark) { .search-box, .settings-box, .lightbox { background: rgb(0 0 0 / 0.45); } }
 .search-box[hidden] { display: none; }
 @keyframes search-dim { from { opacity: 0; } }
 .search-box .panel {
@@ -508,3 +751,192 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--accent); 
 /* Where a jump landed (load.ts): its line glows for a moment. */
 .line.flash::before { content: ''; position: absolute; inset: 0 -4px; z-index: -1; border-radius: 4px; background: var(--selected); animation: flash 1.2s ease-out forwards; }
 @keyframes flash { to { opacity: 0; } }
+
+/*
+ * The window's top bar (step 18c, chrome.ts). On macOS the system's title
+ * bar is gone: the window's three buttons sit at its left (78px kept for
+ * them), and the bar is what you drag to move the window. Its buttons take
+ * presses (no-drag). A hairline under it once the page is scrolled.
+ */
+.topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 3;
+  height: var(--bar-h);
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 10px 0 78px;
+  background: var(--chrome-bg);
+  -webkit-backdrop-filter: saturate(180%) blur(14px);
+  backdrop-filter: saturate(180%) blur(14px);
+  border-bottom: 1px solid transparent;
+  transition: border-color 0.15s;
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.topbar.scrolled { border-bottom-color: var(--rule); }
+.topbar.no-lights { padding-left: 10px; }
+/* The path sits right under the bar, the same glass: one band at the top. */
+.topbar.scrolled:has(~ .path:not(:empty)) { border-bottom-color: transparent; }
+.topbar .tools { display: flex; gap: 2px; -webkit-app-region: no-drag; }
+.tool {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: default;
+  transition: background-color 0.12s, color 0.12s;
+}
+.tool:hover { background: var(--hover); color: var(--ink); }
+.tool[aria-pressed="true"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); }
+.tool svg, .settings-box svg { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.tool.pin[aria-pressed="true"] svg path:first-child { fill: currentColor; }
+
+/*
+ * Settings (step 18c, chrome.ts): ⌘, or the bar's gear. Over the page, like
+ * the search box: appearance, theme, the window, the time zone.
+ */
+.settings-box {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  background: rgb(0 0 0 / 0.14);
+  animation: search-dim 0.12s ease-out;
+}
+.settings-box[hidden] { display: none; }
+.settings-box .panel {
+  position: absolute;
+  top: calc(var(--bar-h) + 4vh);
+  left: 50%;
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - var(--bar-h) - 8vh);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 6px 24px 22px;
+  transform: translateX(-50%);
+  border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent);
+  border-radius: 14px;
+  background: var(--bar-bg);
+  color: var(--ink);
+  box-shadow: 0 2px 4px rgb(0 0 0 / 0.06), 0 24px 60px -12px rgb(0 0 0 / 0.35);
+  font-size: 14px;
+  line-height: 1.5;
+  animation: picker-in 0.14s ease-out;
+}
+.settings-box .head { position: sticky; top: -6px; z-index: 1; display: flex; align-items: center; justify-content: space-between; margin: 0 -24px; padding: 14px 24px 8px; background: var(--bar-bg); }
+.settings-box h3 { margin: 0; font-size: 17px; font-weight: 650; }
+.settings-box .close { border: 0; border-radius: 4px; padding: 0 6px; background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--muted); font: 500 11px/1.6 -apple-system, BlinkMacSystemFont, sans-serif; }
+.settings-box section { padding: 14px 0 4px; border-top: 1px solid var(--rule); }
+.settings-box .head + section { border-top: 0; }
+.settings-box h4 { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.02em; }
+.settings-box .hint { margin: -4px 0 10px; color: var(--muted); font-size: 12.5px; }
+.segmented { display: inline-flex; padding: 2px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.segmented button { min-width: 84px; padding: 4px 12px; border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; font-size: 13px; }
+.segmented button[aria-checked="true"] { background: var(--bar-bg); box-shadow: 0 1px 3px rgb(0 0 0 / 0.14); font-weight: 600; }
+.themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+/* Each card is drawn in its own theme's colours: data-theme on it picks the tokens. */
+.theme-card { display: flex; flex-direction: column; gap: 6px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: default; }
+.theme-card .sample {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  height: 72px;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--page-bg);
+  border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+  box-shadow: inset 0 0 0 4px var(--bg);
+  overflow: hidden;
+  font-family: var(--font);
+}
+.theme-card .s-head { color: var(--head-ink); font-weight: var(--head-weight); font-size: 13px; line-height: 1.2; }
+.theme-card .s-row { display: flex; align-items: center; gap: 7px; }
+.theme-card .s-dot { flex: none; width: var(--bullet-size); height: var(--bullet-size); border-radius: 50%; background: var(--bullet); }
+.theme-card .s-line { height: 5px; flex: 1; border-radius: 3px; background: color-mix(in srgb, var(--ink) 30%, transparent); }
+.theme-card .s-line.short { flex: 0 0 55%; background: var(--accent); opacity: 0.75; }
+.theme-card .name { padding-left: 2px; font-size: 12.5px; }
+/* The card itself stays in the page's colours; only its sample is the theme's. */
+.settings-box .theme-card .name { color: inherit; }
+.theme-card[aria-checked="true"] .sample { outline: 2px solid var(--accent); outline-offset: 2px; }
+.settings-box .theme-card { color: var(--ink); }
+.switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 0; }
+.switch {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ink) 18%, transparent);
+  transition: background-color 0.15s;
+}
+.switch::after { content: ''; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); transition: transform 0.15s; }
+.switch:checked { background: var(--accent); }
+.switch:checked::after { transform: translateX(14px); }
+.zone-now { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; }
+.zone-now strong { font-size: 15px; font-weight: 600; }
+.offset { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.link-button { display: block; margin: 0 0 8px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; }
+.link-button[hidden] { display: none; }
+.zone-filter {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
+  border-radius: 8px;
+  outline: none;
+  background: var(--page-bg);
+  color: var(--ink);
+  font: inherit;
+}
+.zone-filter:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+.zones { max-height: 200px; overflow-y: auto; margin-top: 6px; }
+.zones[hidden] { display: none; }
+.zone { display: flex; justify-content: space-between; gap: 12px; width: 100%; padding: 6px 10px; border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; font-size: 13.5px; text-align: left; }
+.zone:hover, .zone[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 11%, transparent); }
+.settings-box button:focus-visible, .tool:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/*
+ * Images (step 18c, images.ts): the picture above the block's line, as wide
+ * as the column allows, never wider than itself or than it may be at 480px
+ * tall; its shape set before it loads (aspect-ratio), so nothing moves. The
+ * line under it is its caption.
+ */
+.block > .image { padding: 4px 0 2px; line-height: 0; cursor: zoom-in; user-select: none; }
+.block > .image img {
+  display: block;
+  width: min(100%, var(--shown-w));
+  height: auto;
+  border-radius: var(--radius);
+  background: var(--note-bg);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.block > .image.missing img { min-height: 48px; }
+.block > .image.missing::after { content: '找不到这张图片的文件'; display: block; margin-top: -32px; padding-left: 12px; color: var(--muted); font-size: 12.5px; line-height: 24px; }
+.block[data-kind="image"] > .line { color: var(--muted); font-size: 13.5px; }
+/* The bullet beside the picture's top, not its caption's. */
+.block[data-kind="image"]::before { top: calc(4px + var(--lh) / 2 - var(--bullet-size) / 2); }
+.line.caption-empty::after { content: '添加说明…'; color: var(--muted); opacity: 0.55; pointer-events: none; }
+.line.caption-empty:not(.editing)::after { opacity: 0; }
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 0.7);
+  cursor: zoom-out;
+  animation: search-dim 0.12s ease-out;
+}
+.lightbox img { max-width: 94vw; max-height: 92vh; border-radius: 6px; box-shadow: 0 20px 60px rgb(0 0 0 / 0.4); }

@@ -94,10 +94,11 @@ test('a database from before step 17 gets the table, filled from what its conten
   const a = s0.add(c({ t: '目标', r: t1.id }));
   // As step 16d left it: no table, no triggers, version 9.
   s0.db.exec('DROP TRIGGER block_refs_insert; DROP TRIGGER block_refs_update; DROP TABLE block_refs; PRAGMA user_version = 9;');
+  // ... and without step 18c's columns, which come after.
+  s0.db.exec('DROP TRIGGER spaces_update_needs_op; ALTER TABLE spaces DROP COLUMN time_zone; ALTER TABLE spaces DROP COLUMN last_op_lseq;');
   s0.close();
   const s = new Store(path);
-  assert.equal(SCHEMA_VERSION, 10);
-  assert.equal((s.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version, 10);
+  assert.equal((s.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version, SCHEMA_VERSION);
   assert.deepEqual(s.referrers(t1.id, 10).map((x) => x.id), [a.id]);
   s.close();
 });

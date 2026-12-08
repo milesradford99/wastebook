@@ -1,10 +1,14 @@
 // The desktop shell: the main process owns the database; the window only asks
 // for data, and sends its changes, through what preload.cjs exposes (ADR 0003).
-import { app, BrowserWindow, ipcMain, Menu, shell } from 'electron';
-import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, protocol, shell, type MenuItemConstructorOptions } from 'electron';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Store } from '@wastebook/core';
+import { Store, systemZone } from '@wastebook/core';
+import { imageFile, ImageError, parseBytes, putImage } from './images.ts';
+import { APPEARANCES, THEMES, type Command, type ImageType, type PutImage, type Settings } from './rows.ts';
+import { loadLocal, parsePatch, saveLocal, type LocalSettings } from './settings.ts';
 import { CHUNK_ROWS, foldRequest, openLink, pageAfter, pageAround, pageBefore, parseAnchor, parseFold, parseId, parseIds, refCounts, referrersOf, refTargets, searchBlocks } from './page.ts';
 import { applySave, parseBatch } from './save.ts';
 
@@ -18,35 +22,147 @@ export type OpenOptions = {
   openExternal?: (url: string) => void | Promise<void>;
   /** Where to copy the database before upgrading it (step 18b; `StoreOptions.backups`). */
   backups?: string;
+  /** This computer's settings (step 18c). Default: settings.json next to the database. */
+  settings?: string;
+  /** Where images are kept (step 18c). Default: files/ next to the database. */
+  files?: string;
 };
 
+// The window asks for images by name at wb-file://img/<name> (step 18c): the
+// page has no way to read the disk, and this answers only for names of image
+// files (images.ts), from the files folder. Registered before the app is
+// ready, as Electron requires; this module is imported before that.
+protocol.registerSchemesAsPrivileged([{ scheme: 'wb-file', privileges: { standard: true, secure: true } }]);
+
+
+/** What the menu does that is not a role: change a setting, insert an image, open the settings. */
+type MenuActions = { set: (p: Partial<LocalSettings>) => void; insertImage: () => void; command: (c: Command) => void };
+
+const APPEARANCE_NAMES: Record<(typeof APPEARANCES)[number], string> = { system: '跟随系统', light: '浅色', dark: '深色' };
 
 // Electron's default menu, except that "Paste and Match Style" is ⌘⇧V (as
 // in Notion and Logseq) instead of ⌥⇧⌘V: it pastes several lines as one
 // block (renderer/editor.ts). Clipboard shortcuts in Electron are carried
 // out by these menu items, after the page has seen the key.
-const menu = (): Menu => Menu.buildFromTemplate([
-  ...(process.platform === 'darwin' ? [{ role: 'appMenu' as const }] : []),
-  { role: 'fileMenu' },
-  {
-    label: 'Edit',
-    submenu: [
-      { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
-      { role: 'cut' }, { role: 'copy' }, { role: 'paste' },
-      { role: 'pasteAndMatchStyle', accelerator: 'CommandOrControl+Shift+V' },
-      { role: 'delete' }, { role: 'selectAll' },
-    ],
-  },
-  { role: 'viewMenu' },
-  { role: 'windowMenu' },
-]);
+// Step 18c: Settings… (⌘,), Insert Image… (⌘⇧I), and in View the
+// appearance, the theme and keeping the window on top (⌘⇧P), each checked
+// as it is now. Built again whenever a setting changes.
+const menu = (s: LocalSettings, act: MenuActions): Menu => {
+  const mac = process.platform === 'darwin';
+  const settingsItem: MenuItemConstructorOptions = { label: '设置…', accelerator: 'CommandOrControl+,', click: () => act.command('settings') };
+  return Menu.buildFromTemplate([
+    ...(mac ? [{
+      label: app.name,
+      submenu: [
+        { role: 'about' }, { type: 'separator' }, settingsItem, { type: 'separator' },
+        { role: 'services' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' },
+      ] as MenuItemConstructorOptions[],
+    }] : []),
+    {
+      label: 'File',
+      submenu: [
+        { label: '插入图片…', accelerator: 'CommandOrControl+Shift+I', click: () => act.insertImage() },
+        { type: 'separator' },
+        ...(mac ? [] : [settingsItem, { type: 'separator' as const }]),
+        mac ? { role: 'close' } : { role: 'quit' },
+      ],
+    },
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
+        { role: 'cut' }, { role: 'copy' }, { role: 'paste' },
+        { role: 'pasteAndMatchStyle', accelerator: 'CommandOrControl+Shift+V' },
+        { role: 'delete' }, { role: 'selectAll' },
+      ],
+    },
+    {
+      label: 'View',
+      submenu: [
+        { label: '外观', submenu: APPEARANCES.map((a) => ({ label: APPEARANCE_NAMES[a], type: 'radio' as const, checked: s.appearance === a, click: () => act.set({ appearance: a }) })) },
+        { label: '主题', submenu: THEMES.map((t) => ({ label: t.name, type: 'radio' as const, checked: s.theme === t.id, click: () => act.set({ theme: t.id }) })) },
+        { label: '窗口置顶', type: 'checkbox', accelerator: 'CommandOrControl+Shift+P', checked: s.pinned, click: () => act.set({ pinned: !s.pinned }) },
+        { type: 'separator' },
+        { role: 'reload' }, { role: 'forceReload' }, { role: 'toggleDevTools' }, { type: 'separator' },
+        { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' },
+        { role: 'togglefullscreen' },
+      ],
+    },
+    { role: 'windowMenu' },
+  ]);
+};
 
 /** Open the database and one window onto it. Call after `app.whenReady()`. */
 export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promise<BrowserWindow> {
   mkdirSync(dirname(dbPath), { recursive: true });
   const store = new Store(dbPath, opts.backups === undefined ? {} : { backups: opts.backups });
-  Menu.setApplicationMenu(menu());
   app.on('will-quit', () => store.close());
+
+  // Step 18c: settings. The zone days are counted in is the computer's the
+  // first time a space is opened, and stays as set from then on: it does not
+  // follow the computer to another zone.
+  if (store.timeZone() === null) store.setTimeZone(systemZone());
+  const settingsPath = opts.settings ?? join(dirname(dbPath), 'settings.json');
+  const filesDir = opts.files ?? join(dirname(dbPath), 'files');
+  let local = loadLocal(settingsPath);
+  let win: BrowserWindow | null = null;
+  const current = (): Settings => ({ ...local, timeZone: store.timeZone()!, systemZone: systemZone() });
+  const apply = (): void => {
+    nativeTheme.themeSource = local.appearance; // the page's prefers-color-scheme, scrollbars and menus follow
+    win?.setAlwaysOnTop(local.pinned, 'floating');
+    Menu.setApplicationMenu(menu(local, actions));
+  };
+  const change = (v: unknown): Settings => {
+    const { timeZone, ...rest } = parsePatch(v);
+    if (timeZone !== undefined) store.setTimeZone(timeZone); // checked there: a zone the system does not know is refused
+    if (Object.keys(rest).length > 0) { local = { ...local, ...rest }; saveLocal(settingsPath, local); }
+    apply();
+    const now = current();
+    win?.webContents.send('settings:changed', now);
+    return now;
+  };
+  const actions: MenuActions = {
+    set: (p) => { change(p); },
+    command: (c) => win?.webContents.send('ui:command', c),
+    insertImage: () => {
+      if (!win) return;
+      void dialog.showOpenDialog(win, { title: '插入图片', properties: ['openFile', 'multiSelections'], filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'heif'] }] }).then(({ canceled, filePaths }) => {
+        if (canceled) return;
+        for (const p of filePaths) {
+          try {
+            win?.webContents.send('image:insert', putImage(filesDir, new Uint8Array(readFileSync(p))));
+          } catch (e) {
+            void dialog.showMessageBox(win!, { type: 'warning', message: '这张图片放不进来', detail: `${p}\n${(e as Error).message}` });
+          }
+        }
+      });
+    },
+  };
+  apply();
+  ipcMain.handle('settings:get', () => current());
+  ipcMain.handle('settings:set', (_e, v: unknown) => change(v));
+  // The page hands over an image's bytes (pasted or dropped); it is checked
+  // and kept here, and the page gets its name and size back.
+  ipcMain.handle('image:put', (_e, v: unknown): PutImage => {
+    try {
+      return { ok: true, image: putImage(filesDir, parseBytes(v)) };
+    } catch (e) {
+      return { ok: false, error: e instanceof ImageError ? e.message : `放不进来：${(e as Error).message}` };
+    }
+  });
+  if (!protocol.isProtocolHandled('wb-file')) {
+    protocol.handle('wb-file', async (req) => {
+      const url = new URL(req.url);
+      const found = url.host === 'img' ? imageFile(filesDir, decodeURIComponent(url.pathname.slice(1))) : null;
+      if (!found) return new Response(null, { status: 404 });
+      try {
+        // A file never changes once written (it is named by its bytes): cache it for good.
+        return new Response(await readFile(found.path), { headers: { 'content-type': found.type, 'cache-control': 'max-age=31536000, immutable' } });
+      } catch {
+        return new Response(null, { status: 404 });
+      }
+    });
+  }
   ipcMain.handle('page:before', (_e, id: unknown) => pageBefore(store, parseAnchor(id), CHUNK_ROWS));
   ipcMain.handle('page:after', (_e, id: unknown) => pageAfter(store, parseAnchor(id), CHUNK_ROWS));
   // Synchronous on purpose: the page waits the millisecond or so a save takes,
@@ -88,11 +204,16 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
     }
   });
 
-  const win = new BrowserWindow({
+  win = new BrowserWindow({
     width: 760,
     height: 900,
+    minWidth: 360,
+    minHeight: 240,
     show: opts.show ?? true,
     title: 'Wastebook',
+    // Step 18c: no title bar of the system's on macOS; the page draws its own
+    // top bar, with the window's buttons in it (index.html, .topbar).
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 13 } } : {}),
     webPreferences: {
       preload: here('./preload.cjs'),
       contextIsolation: true, // the page and preload do not share globals
@@ -105,7 +226,10 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
   // is a navigation to the same URL).
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => { if (!(opts.devUrl && e.url === opts.devUrl)) e.preventDefault(); });
-  if (opts.devUrl) await win.loadURL(opts.devUrl); // reloads itself when the page's code changes
-  else await win.loadFile(here('../build/index.html')); // built by Vite (`npm run build:renderer`)
-  return win;
+  win.setAlwaysOnTop(local.pinned, 'floating');
+  win.on('closed', () => { win = null; });
+  const w = win;
+  if (opts.devUrl) await w.loadURL(opts.devUrl); // reloads itself when the page's code changes
+  else await w.loadFile(here('../build/index.html')); // built by Vite (`npm run build:renderer`)
+  return w;
 }

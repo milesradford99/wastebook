@@ -93,12 +93,13 @@ test('only a live block in sight can be folded', () => {
 test('a database made before step 15c is upgraded: nothing in it is folded, and edits still add 1 to rev', () => {
   const path = join(mkdtempSync(join(tmpdir(), 'wb-')), 'old.db');
   // A database as step 15b left it: build one, then take the fold column and
-  // its rev rule back out (and the kind columns of step 16c and the
-  // references table of step 17, which came later) and mark it as version 7.
+  // its rev rule back out (and the kind columns of step 16c, the
+  // references table of step 17 and the time zone of step 18c, which came later) and mark it as version 7.
   const s0 = new Store(path);
   const a = s0.add(text('old'));
   s0.db.exec(`DROP TRIGGER blocks_rev_steps;
     DROP TRIGGER block_refs_insert; DROP TRIGGER block_refs_update; DROP TABLE block_refs;
+    DROP TRIGGER spaces_update_needs_op; ALTER TABLE spaces DROP COLUMN time_zone; ALTER TABLE spaces DROP COLUMN last_op_lseq;
     ALTER TABLE blocks DROP COLUMN collapsed;
     ALTER TABLE blocks DROP COLUMN kind;
     ALTER TABLE blocks DROP COLUMN props;

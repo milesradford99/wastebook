@@ -4,7 +4,7 @@
 // page, so you can tell what you are reading the inside of.
 import type { Editor } from '@tiptap/core';
 import { pathAt, type Crumb } from './doc.ts';
-import { timeOf } from './editor.ts';
+import { timeOf } from './clock.ts';
 
 /**
  * Keep `el` showing the path to the row at the top of the window, just under
@@ -39,7 +39,8 @@ export function startPath(editor: Editor, el: HTMLElement, notice: HTMLElement):
   };
 
   const update = (): void => {
-    const top = Math.max(0, notice.getBoundingClientRect().bottom);
+    // Below the window's top bar (step 18c) and the notice, whichever reaches lower.
+    const top = Math.max(0, notice.getBoundingClientRect().bottom, document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0);
     el.style.top = `${top}px`;
     // The path covers the top of the page, so the row it is for is the one
     // just below it; and its height depends on that row. Settle in a few

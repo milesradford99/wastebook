@@ -207,19 +207,9 @@ export const BlockRef = Node.create({
 // A box of blocks to choose from: the (( search, and the list of blocks that
 // refer to one. Drawn as text, never HTML.
 
-const p2 = (n: number) => String(n).padStart(2, '0');
-const DAY_MS = 86_400_000;
-/** When a block was written, the way you would say it: 今天 09:40, 昨天 18:02, 12月5日, 2025年3月1日. */
-export function whenOf(ms: number, now = Date.now()): string {
-  const d = new Date(ms);
-  const today = new Date(now);
-  today.setHours(0, 0, 0, 0);
-  const time = `${p2(d.getHours())}:${p2(d.getMinutes())}`;
-  if (ms >= today.getTime()) return `今天 ${time}`;
-  if (ms >= today.getTime() - DAY_MS) return `昨天 ${time}`;
-  if (d.getFullYear() === today.getFullYear()) return `${d.getMonth() + 1}月${d.getDate()}日`;
-  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
-}
+// When a block was written (今天 09:40, 12月5日), in the zone the user set (step 18c).
+export { whenOf } from './clock.ts';
+import { whenOf } from './clock.ts';
 
 /** `words` as text nodes, each stretch that matches `query` (case ignored) in a <mark>. Never HTML. */
 export function highlighted(el: HTMLElement, words: string, query: string): void {

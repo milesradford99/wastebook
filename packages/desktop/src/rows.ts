@@ -7,7 +7,53 @@
  * level, a to-do and whether it is done, or a quote. The database keeps this
  * in its own columns (kind, props), never in the text.
  */
-export type BlockType = { kind: 'heading'; level: 1 | 2 | 3 } | { kind: 'todo'; done: boolean } | { kind: 'quote' };
+export type BlockType = { kind: 'heading'; level: 1 | 2 | 3 } | { kind: 'todo'; done: boolean } | { kind: 'quote' } | ImageType;
+
+/**
+ * An image (step 18c): a block of its own, its words the caption. `file` is
+ * the name of the file that holds it (the hash of its bytes, kept next to the
+ * database), `w` and `h` its size in pixels, so the page leaves room for it
+ * before it has loaded and nothing below it jumps.
+ */
+export type ImageType = { kind: 'image'; file: string; w: number; h: number };
+
+/** What the main process answers when the page hands it an image's bytes (step 18c). */
+export type PutImage = { ok: true; image: ImageType } | { ok: false; error: string };
+
+/** Light or dark (step 18c): as the system is, or always one of them. */
+export const APPEARANCES = ['system', 'light', 'dark'] as const;
+export type Appearance = (typeof APPEARANCES)[number];
+
+/**
+ * The looks the page can take (step 18c, chosen at step 18c's planning):
+ * each after one app's own default design, each in light and dark. Notion's
+ * is the default. The names are what the settings show.
+ */
+export const THEMES = [
+  { id: 'notion', name: 'Notion' },
+  { id: 'bear', name: 'Bear' },
+  { id: 'craft', name: 'Craft' },
+  { id: 'things', name: 'Things' },
+  { id: 'logseq', name: 'Logseq' },
+  { id: 'notes', name: '备忘录' },
+] as const;
+export type ThemeId = (typeof THEMES)[number]['id'];
+export const DEFAULT_THEME: ThemeId = 'notion';
+
+/**
+ * The settings (step 18c). `appearance`, `theme` and `pinned` (the window
+ * stays on top) belong to this computer, in a file next to the database.
+ * `timeZone`, the zone days are counted in, belongs to the space: it is in
+ * the database and goes wherever the data goes. `systemZone` is this
+ * computer's zone, for the settings to show; it is not a setting.
+ */
+export type Settings = { appearance: Appearance; theme: ThemeId; pinned: boolean; timeZone: string; systemZone: string };
+
+/** What the page may change: any of the settings, not `systemZone`. */
+export type SettingsPatch = Partial<Omit<Settings, 'systemZone'>>;
+
+/** What the app menu asks the page to do (step 18c). */
+export type Command = 'settings';
 
 /**
  * Marks on a stretch of text (step 16d): bold, italic, strikethrough, inline

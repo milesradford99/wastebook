@@ -120,6 +120,7 @@ test('a database from step 16b upgrades in place: every block becomes text, noth
   db.exec('BEGIN');
   db.exec('DROP TRIGGER blocks_rev_steps');
   db.exec('DROP TRIGGER block_refs_insert; DROP TRIGGER block_refs_update; DROP TABLE block_refs'); // step 17 came later
+  db.exec('DROP TRIGGER spaces_update_needs_op; ALTER TABLE spaces DROP COLUMN time_zone; ALTER TABLE spaces DROP COLUMN last_op_lseq'); // so did step 18c
   db.exec('ALTER TABLE blocks DROP COLUMN props');
   db.exec('ALTER TABLE blocks DROP COLUMN kind');
   db.exec(`CREATE TRIGGER blocks_rev_steps BEFORE UPDATE ON blocks WHEN 0 BEGIN SELECT 1; END`);
@@ -131,4 +132,26 @@ test('a database from step 16b upgrades in place: every block becomes text, noth
   const h = after.update(b.id, b.rev, { kind: 'heading', props: { level: 3 } });
   assert.equal(h.rev, 2);
   after.close();
+});
+
+// Step 18c: an image is a block of its own kind; its words are its caption.
+const FILE = `${'ab'.repeat(32)}.png`;
+
+test('an image block keeps the name of its file and its size; its words are the caption, found by search', () => {
+  const s = new Store(':memory:');
+  const b = s.add(text('白板上的草图'), { kind: 'image', props: { file: FILE, w: 1600, h: 900 } });
+  assert.deepEqual([s.get(b.id)!.kind, s.get(b.id)!.props], ['image', { file: FILE, w: 1600, h: 900 }]);
+  assert.deepEqual(s.search('草图', 10).map((x) => x.id), [b.id]);
+  const empty = s.add(text(''), { kind: 'image', props: { file: FILE, w: 1, h: 1 } });
+  assert.equal(plainText(s.get(empty.id)!.content), '', 'an image may have no caption');
+});
+
+test('an image needs a file named by its hash, and a whole-pixel size; nothing else', () => {
+  const ok = { file: FILE, w: 10, h: 20 };
+  assert.deepEqual(checkKind('image', ok), { kind: 'image', props: ok });
+  for (const props of [
+    {}, { file: FILE, w: 10 }, { ...ok, done: true },
+    { ...ok, file: '../../etc/passwd' }, { ...ok, file: 'ab.png' }, { ...ok, file: `${'AB'.repeat(32)}.png` }, { ...ok, file: `${'ab'.repeat(32)}.svg` }, { ...ok, file: `${'ab'.repeat(32)}.png/x` },
+    { ...ok, w: 0 }, { ...ok, h: 1.5 }, { ...ok, w: 100_001 }, { ...ok, w: '10' },
+  ]) assert.throws(() => checkKind('image', props), KindError, JSON.stringify(props));
 });

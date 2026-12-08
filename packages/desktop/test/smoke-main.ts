@@ -2,8 +2,9 @@
 // WASTEBOOK_DB, waits for the editor, then plays WASTEBOOK_ACTIONS the way a
 // person would (caret placed by the DOM selection, text and keys sent as real
 // input events), prints what the page shows, and quits.
-import { app, clipboard, ClipboardItem, Menu, nativeTheme, type MenuItem } from 'electron';
-import { writeFileSync } from 'node:fs';
+import { app, clipboard, ClipboardItem, Menu, nativeImage, nativeTheme, type MenuItem } from 'electron';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { Store, text } from '@wastebook/core';
 import { openWindow } from '../src/app.ts';
 import { parseDevUrl } from '../src/dev-url.ts';
@@ -56,11 +57,25 @@ type Action =
   // character, key up), so a page listening for keys sees them; `type` only
   // inserts text into whatever has the focus.
   | { press: string }
-  | { blur: true }; // nothing has the focus any more, as after a click outside the page
+  | { blur: true } // nothing has the focus any more, as after a click outside the page
+  // Step 18c: click the app menu's item at this path of labels (['View', '主题', 'Bear']);
+  // change settings the way the page's own controls do; put a w×h PNG on the
+  // clipboard, as a screenshot would; a real click on the n-th image on the
+  // page; note what the page shows of the settings (in `looks`).
+  | { menu: string[] }
+  | { settings: Record<string, unknown> }
+  | { clipboardImage: { w: number; h: number } }
+  | { clickImage: number }
+  | { look: true }
+  | { waitImages: number } // until this many pictures on the page have loaded
+  // Ask wb-file: from the page for the first picture's file, and for names and
+  // places the main process must refuse; note in `looks` which of them loaded.
+  | { probeFiles: true };
 
 // A block's kind as Markdown would start its line (step 16c): '## ', '[ ] ', '[x] ', '> ', or nothing for text.
 const mark = (r: { type?: { kind: string; level?: number; done?: boolean } }): string =>
-  !r.type ? '' : r.type.kind === 'heading' ? '#'.repeat(r.type.level ?? 1) + ' ' : r.type.kind === 'todo' ? (r.type.done ? '[x] ' : '[ ] ') : '> ';
+  !r.type ? '' : r.type.kind === 'heading' ? '#'.repeat(r.type.level ?? 1) + ' ' : r.type.kind === 'todo' ? (r.type.done ? '[x] ' : '[ ] ')
+    : r.type.kind === 'image' ? `![${(r.type as { w?: number }).w}x${(r.type as { h?: number }).h}] ` : '> '; // an image (step 18c): its size, then its caption
 
 // A row's text with its marks (step 16d) the way Markdown writes them.
 const WRAP: Record<string, string> = { b: '**', i: '*', s: '~~', code: '`' };
@@ -114,8 +129,91 @@ app.whenReady().then(async () => {
   const settled = async () => { // no loading now, nor 100ms later
     for (let quiet = 0; quiet < 2; quiet++) { await sleep(50); if (await js(`document.body.dataset.loading === '1'`)) quiet = -1; }
   };
+  // Step 18c: what the page shows of the settings, as of a `look` action.
+  const looks: unknown[] = [];
+  const look = async () => ({
+    pinned: win.isAlwaysOnTop(),
+    themeSource: nativeTheme.themeSource,
+    ...(await js(`({
+      theme: document.documentElement.dataset.theme,
+      bg: getComputedStyle(document.body).backgroundColor,
+      font: getComputedStyle(document.body).fontFamily.split(',')[0].trim(),
+      headers: [...document.querySelectorAll('h2')].map((h) => h.textContent),
+      days: [...document.querySelectorAll('h2')].map((h) => h.dataset.day),
+      times: [...document.querySelectorAll('.block:not(.stub)')].map((b) => b.dataset.time || ''),
+      pinPressed: document.querySelector('.tool.pin')?.getAttribute('aria-pressed') ?? null,
+      settingsOpen: !!document.querySelector('.settings-box:not([hidden])'),
+      checkedTheme: document.querySelector('.theme-card[aria-checked="true"]')?.dataset.theme ?? null,
+      pictures: [...document.querySelectorAll('.block > .image img')].map((i) => { const r = i.getBoundingClientRect(); return { natural: [i.naturalWidth, i.naturalHeight], shown: [Math.round(r.width), Math.round(r.height)] }; }),
+      lightbox: !!document.querySelector('.lightbox'),
+      captionHint: [...document.querySelectorAll('.line.caption-empty')].length,
+    })`)),
+  });
   for (const a of JSON.parse(process.env.WASTEBOOK_ACTIONS ?? '[]') as Action[]) {
     wc.focus();
+    if ('menu' in a) {
+      let items: MenuItem[] = Menu.getApplicationMenu()!.items;
+      let item: MenuItem | undefined;
+      // '*' first: look in every top menu (the app menu is named after the app, which differs here).
+      if (a.menu[0] === '*') { item = items.flatMap((i) => i.submenu?.items ?? []).find((i) => i.label === a.menu[1]); }
+      else for (const label of a.menu) { item = items.find((i) => i.label === label); if (!item) break; items = item.submenu?.items ?? []; }
+      if (!item) throw new Error(`no menu item ${a.menu.join(' > ')}`);
+      item!.click();
+      await sleep(150);
+      continue;
+    }
+    if ('settings' in a) {
+      await js(`window.wastebook.setSettings(${JSON.stringify(a.settings)}).then(() => true)`);
+      await sleep(150);
+      continue;
+    }
+    if ('clipboardImage' in a) {
+      const { w, h } = a.clipboardImage;
+      const px = Buffer.alloc(w * h * 4);
+      for (let i = 0; i < w * h; i++) px.set([0x40, 0x80, 0xc0, 0xff], i * 4); // BGRA
+      const png = nativeImage.createFromBitmap(px, { width: w, height: h }).toPNG();
+      await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })]);
+      continue;
+    }
+    if ('clickImage' in a) {
+      const at = await js(`(() => { const r = document.querySelectorAll('.block > .image img')[${a.clickImage}].getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+      wc.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      wc.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      await sleep(150);
+      continue;
+    }
+    if ('look' in a) {
+      looks.push(await look());
+      continue;
+    }
+    if ('waitImages' in a) {
+      for (let t = 0; ; t += 50) {
+        const n = await js(`[...document.querySelectorAll('.block > .image img')].filter((i) => i.complete && i.naturalWidth > 0).length`);
+        if (n >= a.waitImages) break;
+        if (t > 5000) throw new Error(`only ${n} of ${a.waitImages} pictures loaded`);
+        await sleep(50);
+      }
+      continue;
+    }
+    if ('probeFiles' in a) {
+      looks.push(await js(`(async () => {
+        const good = document.querySelector('.block > .image img').getAttribute('src');
+        const name = good.slice('wb-file://img/'.length);
+        const urls = {
+          good,
+          otherHost: 'wb-file://files/' + name,
+          inFolder: 'wb-file://img/x/' + name,
+          notAHash: 'wb-file://img/' + name.toUpperCase(),
+          upAndOut: 'wb-file://img/..%2F' + name,
+          database: 'wb-file://img/..%2F..%2Fdb.sqlite',
+        };
+        const load = (u) => new Promise((ok) => { const i = new Image(); i.onload = () => ok(true); i.onerror = () => ok(false); i.src = u; });
+        const out = {};
+        for (const [k, u] of Object.entries(urls)) out[k] = await load(u);
+        return out;
+      })()`));
+      continue;
+    }
     if ('navigate' in a) {
       await js(`location.href = ${JSON.stringify(a.navigate)}`);
       await sleep(300);
@@ -195,7 +293,8 @@ app.whenReady().then(async () => {
         await sleep(40); // the path updates on the next frame
         const stop = await js(`(() => {
           const pathEl = document.querySelector('.path');
-          const below = pathEl.getBoundingClientRect().bottom;
+          // The page shows from below the window's top bar (step 18c), and below the path when it has anything.
+          const below = Math.max(pathEl.getBoundingClientRect().bottom, document.querySelector('.topbar').getBoundingClientRect().bottom);
           const line = [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => l.getBoundingClientRect().bottom > below);
           const around = [];
           for (let b = line?.parentElement.parentElement.closest('.block'); b; b = b.parentElement.closest('.block')) around.unshift(b.querySelector(':scope > .line').textContent);
@@ -511,7 +610,7 @@ app.whenReady().then(async () => {
   }
 
   const seen = await js(`({
-    days: [...document.querySelectorAll('h2')].map((h) => h.textContent),
+    days: [...document.querySelectorAll('h2')].map((h) => h.dataset.day), // YYYY-MM-DD; the header reads 12月5日 周六 (step 18c)
     rows: [...document.querySelectorAll('.block:not(.stub)')].map((b) => {
       let depth = 0;
       for (let p = b.parentElement; p; p = p.parentElement) if (p.classList.contains('block')) depth++;
@@ -589,7 +688,12 @@ app.whenReady().then(async () => {
     notice: document.querySelector('.notice')?.textContent ?? '',
     page: { require: typeof require, process: typeof process, api: Object.keys(window.wastebook) },
   })`);
-  console.log('SMOKE ' + JSON.stringify({ ...seen, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
+  // Step 18c: the settings file, the image files, and the time zone in the database.
+  const dbDir = dirname(process.env.WASTEBOOK_DB!);
+  const files = existsSync(join(dbDir, 'files')) ? readdirSync(join(dbDir, 'files')) : [];
+  const settingsFile = existsSync(join(dbDir, 'settings.json')) ? JSON.parse(readFileSync(join(dbDir, 'settings.json'), 'utf8')) : null;
+  const zone = (() => { const st = new Store(process.env.WASTEBOOK_DB!); try { return st.timeZone(); } finally { st.close(); } })();
+  console.log('SMOKE ' + JSON.stringify({ ...seen, looks, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
   app.quit();
 }).catch((e: Error) => {
   console.error(`SMOKE-FAILED ${e.message}`);

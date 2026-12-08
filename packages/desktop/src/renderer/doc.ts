@@ -106,14 +106,21 @@ export function parseType(v: unknown): BlockType | null {
   if (o.kind === 'heading' && keys === 'kind,level' && (o.level === 1 || o.level === 2 || o.level === 3)) return { kind: 'heading', level: o.level };
   if (o.kind === 'todo' && keys === 'done,kind' && typeof o.done === 'boolean') return { kind: 'todo', done: o.done };
   if (o.kind === 'quote' && keys === 'kind') return { kind: 'quote' };
+  // An image (step 18c): its file, by the same rule as core's IMAGE_FILE, and its size.
+  const side = (n: unknown) => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 100_000;
+  if (o.kind === 'image' && keys === 'file,h,kind,w' && typeof o.file === 'string' && IMAGE_FILE.test(o.file) && side(o.w) && side(o.h)) return { kind: 'image', file: o.file, w: o.w as number, h: o.h as number };
   return null;
 }
+
+/** An image's file name, as core's IMAGE_FILE: the SHA-256 of its bytes and its format (step 18c). */
+export const IMAGE_FILE = /^[0-9a-f]{64}\.(png|jpg|gif|webp)$/;
 
 /** Whether two block types are the same (null: plain text). */
 export function sameType(a: BlockType | null, b: BlockType | null): boolean {
   if (a === null || b === null) return a === b;
   if (a.kind === 'heading' && b.kind === 'heading') return a.level === b.level;
   if (a.kind === 'todo' && b.kind === 'todo') return a.done === b.done;
+  if (a.kind === 'image' && b.kind === 'image') return a.file === b.file && a.w === b.w && a.h === b.h;
   return a.kind === b.kind;
 }
 
@@ -237,7 +244,8 @@ export function pathAt(doc: PMNode, pos: number): Crumb[] {
     const n = $p.node(d);
     if (n.type.name === 'block' || n.type.name === 'stub') around.push(n);
   }
-  if ($p.parent.type.name === 'line') around.pop(); // the row itself
+  // The row itself: in its line, or before it, where an image's picture is (step 18c).
+  if ($p.parent.type.name === 'line' || ($p.parent.type.name === 'block' && $p.index() === 0)) around.pop();
   return around.map((n, depth) => {
     const stub = n.type.name === 'stub';
     return {

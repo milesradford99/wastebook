@@ -86,6 +86,9 @@ export const Dragging = Extension.create({
   ],
 });
 
+/** Where the page shows below the top bar (step 18c): the drag scrolls up from there. */
+const topEdge = (): number => Math.max(0, document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0);
+
 /** Pixels the pointer must move before a press on a bullet becomes a drag. */
 const START_PX = 4;
 /** Within this many pixels of the top or bottom of the window, dragging scrolls it. */
@@ -109,7 +112,10 @@ function press(view: EditorView, e: MouseEvent): boolean {
   const own = el.querySelector<HTMLElement>(':scope > .line');
   if (!own) return false;
   const r = own.getBoundingClientRect();
-  if (e.clientX >= r.left || e.clientY < r.top || e.clientY > r.bottom) return false; // not on its bullet column
+  // An image block's picture sits above its line (step 18c), its bullet beside the picture's top.
+  const pic = el.querySelector<HTMLElement>(':scope > .image');
+  const top = pic ? Math.min(r.top, pic.getBoundingClientRect().top) : r.top;
+  if (e.clientX >= r.left || e.clientY < top || e.clientY > r.bottom) return false; // not on its bullet column
   e.preventDefault(); // no text selection, and the caret stays where it is
   const src0 = view.posAtDOM(el, 0) - 1;
   if (view.state.doc.nodeAt(src0)?.type.name === 'block') drag(view, src0, e.clientX, e.clientY);
@@ -164,7 +170,7 @@ function drag(view: EditorView, src0: number, x0: number, y0: number): void {
   // Near an edge, scroll a little each frame, faster the closer the pointer is.
   const scroll = () => {
     frame = 0;
-    const up = EDGE_PX - y;
+    const up = topEdge() + EDGE_PX - y; // below the window's top bar (step 18c), which takes no presses of the page's
     const down = y - (window.innerHeight - EDGE_PX);
     const by = up > 0 ? -Math.ceil(up / 3) : down > 0 ? Math.ceil(down / 3) : 0;
     if (by === 0) return;

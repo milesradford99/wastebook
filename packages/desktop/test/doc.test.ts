@@ -68,4 +68,7 @@ test('the path to a row: every block it sits in, from the top level down to its 
   assert.deepEqual(path(inLine('p2')), ['0 外层 (stub)']);
   assert.deepEqual(path(inLine('q')), [], 'a top-level row sits in nothing');
   assert.deepEqual(path(0), [], 'between top-level rows');
+  // Just before a block's line (where an image's picture is drawn, step 18c): that block's own row.
+  assert.deepEqual(path(inLine('p1xa') - 1), ['0 外层 (stub)', '1 中间 (stub)', '2 p1.x']);
+  assert.deepEqual(path(inLine('q') - 1), []);
 });

@@ -11,6 +11,7 @@ export function typeOf(b: Pick<Block, 'kind' | 'props'>): BlockType | null {
   if (b.kind === 'heading') return { kind: 'heading', level: b.props.level ?? 1 };
   if (b.kind === 'todo') return { kind: 'todo', done: b.props.done === true };
   if (b.kind === 'quote') return { kind: 'quote' };
+  if (b.kind === 'image') return { kind: 'image', file: b.props.file!, w: b.props.w!, h: b.props.h! }; // step 18c
   return null;
 }
 
@@ -19,6 +20,7 @@ export function kindOf(t: BlockType | null): { kind: Kind; props: Props } {
   if (t === null) return { kind: 'text', props: {} };
   if (t.kind === 'heading') return { kind: 'heading', props: { level: t.level } };
   if (t.kind === 'todo') return { kind: 'todo', props: { done: t.done } };
+  if (t.kind === 'image') return { kind: 'image', props: { file: t.file, w: t.w, h: t.h } };
   return { kind: t.kind, props: {} };
 }
 

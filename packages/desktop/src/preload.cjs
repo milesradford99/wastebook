@@ -24,4 +24,17 @@ contextBridge.exposeInMainWorld('wastebook', {
   counts: (ids) => ipcRenderer.invoke('page:counts', ids),
   /** The page around block `id`, to jump there: { ok, context, rows, atTop, atBottom }. Waits for the answer. */
   around: (id) => ipcRenderer.sendSync('page:around', id),
+  // Step 18c: settings and images.
+  /** The settings: { appearance, theme, pinned, timeZone, systemZone }. */
+  settings: () => ipcRenderer.invoke('settings:get'),
+  /** Change some settings ({ appearance?, theme?, pinned?, timeZone? }, each checked there): the settings as they are now. */
+  setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
+  /** Keep an image (its bytes, as a Uint8Array): { ok, image: { kind: 'image', file, w, h } } or { ok: false, error }. */
+  putImage: (bytes) => ipcRenderer.invoke('image:put', bytes),
+  /** Call `fn` with the settings whenever they change (from the menu, say). Only the value crosses, never the event. */
+  onSettings: (fn) => { ipcRenderer.on('settings:changed', (_e, s) => fn(s)); },
+  /** Call `fn` when the menu asks the page to do something: 'settings' (open them). */
+  onCommand: (fn) => { ipcRenderer.on('ui:command', (_e, c) => fn(c)); },
+  /** Call `fn` with each image chosen with the menu's Insert Image…, already kept. */
+  onInsertImage: (fn) => { ipcRenderer.on('image:insert', (_e, image) => fn(image)); },
 });

@@ -79,7 +79,7 @@ const md = (r: { text: string; runs?: Run[] }) => runsOfRow(r).map((x) => {
 }).join('');
 // A row's type as Markdown would start the line (step 16c), so a test can see it beside the text.
 const mark = (t: BlockType | undefined): string =>
-  !t ? '' : t.kind === 'heading' ? '#'.repeat(t.level) + ' ' : t.kind === 'todo' ? (t.done ? '[x] ' : '[ ] ') : '> ';
+  !t ? '' : t.kind === 'heading' ? '#'.repeat(t.level) + ' ' : t.kind === 'todo' ? (t.done ? '[x] ' : '[ ] ') : t.kind === 'image' ? `![${t.w}x${t.h}] ` : '> ';
 
 /**
  * A window's worth of state, minus the window: rows as the editor holds them
@@ -198,7 +198,7 @@ function session(store: Store, limit = 1000) {
 // - a row with no id, or a second copy of an id, is a new block;
 // - so is a row whose block sits, in the database, inside a deleted block the
 //   page is not bringing back (the database will not touch anything in there);
-// - a new block with no text and nothing under it is not saved.
+// - a new block with no text and nothing under it is not saved, unless it is an image (step 18c).
 const dbView = (s: Store) => pageBefore(s, null, 1_000_000).rows.map((r) => `${'  '.repeat(r.depth)}${mark(r.type)}${md(r)}`);
 function pageView(store: Store, rows: DocRow[]): string[] {
   const seen = new Set<string>();
@@ -217,7 +217,7 @@ function pageView(store: Store, rows: DocRow[]): string[] {
   const hasKept = rows.map(() => false);
   for (let i = rows.length - 1; i >= 0; i--) {
     const r = rows[i]!;
-    keep[i] = !(!known[i] && r.text === '' && !hasKept[i]);
+    keep[i] = !(!known[i] && r.text === '' && r.type?.kind !== 'image' && !hasKept[i]);
     if (keep[i]) for (let j = i - 1; j >= 0; j--) if (rows[j]!.depth === r.depth - 1) { hasKept[j] = true; break; }
   }
   return rows.filter((_, i) => keep[i]).map((r) => `${'  '.repeat(r.depth)}${mark(r.type)}${md(r)}`);
@@ -405,7 +405,10 @@ test('the main process refuses a batch that is not the expected shape', () => {
   assert.throws(() => parseBatch({ ops: [{ kind: 'add', key: 'x', text: 'a', place: { after: 'new:0' } }] }), /key/);
   assert.deepEqual(parseBatch({ ops: [] }), { ops: [] });
   // Block types (step 16c): only the ones there are, in their one form.
-  for (const type of [{ kind: 'code' }, { kind: 'heading', level: 4 }, { kind: 'heading' }, { kind: 'todo' }, { kind: 'todo', done: 1 }, { kind: 'quote', level: 1 }, 'todo']) {
+  const png = `${'0f'.repeat(32)}.png`;
+  for (const type of [{ kind: 'code' }, { kind: 'heading', level: 4 }, { kind: 'heading' }, { kind: 'todo' }, { kind: 'todo', done: 1 }, { kind: 'quote', level: 1 }, 'todo',
+    // Step 18c: an image names a file by its hash, with a whole-pixel size; nothing else.
+    { kind: 'image' }, { kind: 'image', file: png, w: 10 }, { kind: 'image', file: '../x.png', w: 10, h: 10 }, { kind: 'image', file: png, w: 0, h: 10 }, { kind: 'image', file: png, w: 10, h: 10, alt: 'x' }]) {
     assert.throws(() => parseBatch({ ops: [{ kind: 'edit', id: 'x', rev: 1, type }] }), /type/, JSON.stringify(type));
   }
   assert.throws(() => parseBatch({ ops: [{ kind: 'edit', id: 'x', rev: 1 }] }), /text, the type or both/);
@@ -579,7 +582,8 @@ function randomEdit(rows0: DocRow[], rnd: (n: number) => number, mem: { word: nu
     const shift = back[0]!.depth - r.depth;
     rows.splice(subtreeEnd(rows, i), 0, ...back.map((b) => ({ ...b, depth: b.depth - shift })));
   } else if (kind === 11) { // a heading, a to-do, a tick, a quote, or plain text again (step 16c)
-    const types: (BlockType | undefined)[] = [undefined, { kind: 'heading', level: 1 }, { kind: 'heading', level: 3 }, { kind: 'todo', done: false }, { kind: 'todo', done: true }, { kind: 'quote' }];
+    const types: (BlockType | undefined)[] = [undefined, { kind: 'heading', level: 1 }, { kind: 'heading', level: 3 }, { kind: 'todo', done: false }, { kind: 'todo', done: true }, { kind: 'quote' },
+      { kind: 'image', file: `${'0f'.repeat(32)}.png`, w: 640, h: 480 }]; // step 18c
     const { type: _, ...plain } = r;
     const t = types[rnd(types.length)];
     if (!r.stub) rows[i] = t ? { ...plain, type: t } : plain;

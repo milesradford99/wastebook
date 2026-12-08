@@ -127,10 +127,11 @@ export function planSave(saved: Saved, rows: DocRow[]): Plan {
 
   // A new block with no text and nothing under it is not a block yet (a
   // fresh line after Enter): it is saved once something is written in it.
+  // An image is (step 18c): its caption may stay empty.
   const keep = rows.map(() => true);
   const hasKeptChild = rows.map(() => false);
   for (let i = rows.length - 1; i >= 0; i--) {
-    keep[i] = !(ids[i] === null && rows[i]!.text === '' && !hasKeptChild[i]);
+    keep[i] = !(ids[i] === null && rows[i]!.text === '' && rows[i]!.type?.kind !== 'image' && !hasKeptChild[i]);
     if (keep[i] && parentOf[i]! >= 0) hasKeptChild[parentOf[i]!] = true;
   }
 

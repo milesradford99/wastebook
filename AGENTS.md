@@ -4,7 +4,7 @@
 
 - `npm install` once after cloning. Dev-only dependencies: `typescript`, `@types/node`, and, in `packages/desktop` (all pinned), `electron` and `vite`. The page's runtime dependencies are `@tiptap/core` and `@tiptap/pm` (pinned).
 - `npm test` runs every package's tests with `node --test`.
-- `npm run -s wb -- <add|edit|move|rm|restore|fold|unfold|kind|trash|tail|search|log> ...`: the dev CLI (run with no arguments for usage). Data goes to `.local/dev.db` unless `WASTEBOOK_DB` is set; tests always set it to a temp file.
+- `npm run -s wb -- <add|edit|move|rm|restore|fold|unfold|kind|trash|tail|search|log|tz> ...`: the dev CLI (run with no arguments for usage). Data goes to `.local/dev.db` unless `WASTEBOOK_DB` is set; tests always set it to a temp file.
 - `npm run desktop` builds the page (`npm run build:renderer`: Vite, `packages/desktop/vite.config.ts`, from `src/renderer/index.html` into the gitignored `packages/desktop/build/`; the window loads `build/index.html`) and opens the Electron window on the same database as the CLI. The Electron binary (~260MB) is downloaded on first use, not at install, and checked against the checksums in the package.
 - `npm run dev` is `npm run desktop` with the page served by Vite's dev server (`packages/desktop/dev.ts`): a change under `src/renderer/` reloads the window (CSS is swapped in place). Main-process changes still need a restart.
 - `npm run typecheck` runs `tsc` twice (no output files): the Node config, and `packages/desktop/src/renderer/tsconfig.json` for the page (DOM types, no Node types). Node runs `.ts` directly but does not check types, so a test can pass with a type error: run both. CI runs both.
@@ -17,7 +17,7 @@
 ## Desktop (Electron, ADR 0003)
 
 - Only the main process opens the database. The page is sandboxed, context-isolated, has no Node, and reaches the main process only through what `packages/desktop/src/preload.cjs` exposes. Keep that surface narrow and send plain values.
-- The page shows block text with `textContent`, never `innerHTML`. The CSP in `renderer/index.html` allows only the app's own scripts and styles.
+- The page shows block text with `textContent`, never `innerHTML`. The CSP in `renderer/index.html` allows only the app's own scripts and styles, and images only from `wb-file:` (step 18c).
 - Electron runs the main process's `.ts` directly (its Node does type stripping). The preload must stay plain CommonJS: sandboxed preloads cannot load `.ts` or ES modules.
 - No top-level `await` in an Electron entry file: Electron fires `ready` only after the entry module has loaded, so `await app.whenReady()` at the top level waits forever. Use `app.whenReady().then(...)`.
 - The page is TypeScript in `packages/desktop/src/renderer/`, built by Vite. Paths in the built page must stay relative (`base: './'`): it is loaded from `file://`. It must not import `@wastebook/core` or anything that does, not even for types: shapes shared with the main process live in `packages/desktop/src/rows.ts`, which imports nothing.
@@ -158,6 +158,18 @@
 - `new Store(path, { backups })`: before running migrations on a database that already has a schema, a `VACUUM INTO` copy goes to `backups/wastebook-v<version>-<time>.db` next to the database; the app never deletes them. A migration that throws is rolled back (`MigrationError`) and nothing after it runs. A database whose `user_version` is above `SCHEMA_VERSION` is refused, untouched (`NewerDatabaseError`); the packaged app shows the message in a dialog. `test/upgrade.test.ts` holds all three.
 - The packaged app holds a single-instance lock; a second launch quits and brings the first window forward. Only when packaged: the window tests and `npm run dev` start many Electrons.
 - The app's version is `packages/desktop/package.json`'s `version` (0.18.0 = after step 18).
+
+## Look, settings and images (step 18c)
+
+- Settings live in two places, by what they are. The time zone is data: `spaces.time_zone` (migration 11), changed only by `Store.setTimeZone`, which writes an op (`entity: 'space'`, kind `update`) first; the trigger `spaces_update_needs_op` refuses any change to `spaces` without one. How this computer shows the page (appearance, theme, pinned) is `settings.json` next to the database (src/settings.ts), never in the database. `settings:set` routes each key to its place; keep that split.
+- On first open the app sets the space's zone to the system's, once; after that it never follows the system. Never compute a day or a time from the system zone: the page uses `clock.zone` (renderer/clock.ts), core and the CLI `dayKey` / `clockTime` (core/time.ts) with `store.timeZone()`. The two copies are checked against each other in `test/settings.test.ts` (2000 random cases); change both or neither. `zoneOk` asks Intl; a zone it refuses is never stored.
+- Day headers and each block's time are decorations (`Days` in editor.ts), recomputed when the zone changes (`redrawTimes`). Do not put the time back in `renderHTML`: it would not follow a zone change.
+- An image is a block of kind `image` with props `{ file, w, h }` (`checkKind`; `file` matches `IMAGE_FILE`: 64 hex characters of SHA-256, then png / jpg / gif / webp). Its text is the caption. The picture is a widget decoration, never document content. `keepImages` (renderer/kinds.ts) refuses any step that turns an image into another kind or another kind into an image, or changes its file; images come in only as new blocks (`imageTr`). Do not weaken it. A new image block with an empty caption is still saved (save-plan.ts).
+- Image files are `files/<sha256>.<ext>` next to the database, written once (tmp then rename) by `putImage` in the main process, never changed or deleted by the app. The user's data is the whole folder: `files/` must never move or be renamed. Backups (`backups/`) copy only the database.
+- The page reads pictures only as `wb-file://img/<name>`: `protocol.handle` in app.ts answers only host `img` and only a name `imageFile` accepts. Never widen it (another host, a path, a name the app did not write) and never add `file:` to the CSP. The image window test probes this from the page.
+- The bytes come from the page (`image:put`) and are checked in the main process: `sniff` by content, never by name or MIME type; at most `MAX_IMAGE_BYTES`; HEIC goes through `/usr/bin/sips` (macOS only) and is kept as JPEG.
+- Themes (page.css) are sets of custom properties on `[data-theme]`, each with a dark variant in the one `prefers-color-scheme: dark` block; `nativeTheme.themeSource` decides dark. A theme changes colours, fonts and small parts only: every theme keeps the 24px line height, the 680px column and the heading line heights (34 / 30 / 26px). drag.ts, path.ts and the window tests place the pointer by line rects; a theme that moved lines would make the page jump on switching.
+- The window has no title bar (`titleBarStyle: 'hiddenInset'` on macOS): `.topbar` is the drag region (`-webkit-app-region: drag`; its buttons `no-drag`), `--bar-h` tall. Everything that measured from the top of the window measures from the bar's bottom: the path bar sits right under it, drag autoscroll, the format bar, the editor's `scrollMargin`. A new fixed element at the top must too.
 
 ## Editor (Tiptap, ADR 0002)
 

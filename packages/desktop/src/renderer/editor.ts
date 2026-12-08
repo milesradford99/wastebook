@@ -2,7 +2,7 @@
 // holds its line of text and then the blocks under it (ADR 0002).
 import { Editor, Extension, Node } from '@tiptap/core';
 import { history, redo, undo } from '@tiptap/pm/history';
-import { Plugin, TextSelection } from '@tiptap/pm/state';
+import { Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { parseType, type DocJSON } from './doc.ts';
@@ -16,10 +16,8 @@ import { FoldToggles, foldHere, indentOpening, keepFolded, outdentOpening, unfol
 import { moveDown, moveUp } from './outline.ts';
 import { selectMore } from './select.ts';
 import { PasteText } from './paste.ts';
-
-const p2 = (n: number) => String(n).padStart(2, '0');
-export const dayOf = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
-export const timeOf = (ms: number) => { const d = new Date(ms); return `${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+import { dayLabel, dayOf, timeOf } from './clock.ts';
+import { Images } from './images.ts';
 
 // Either blocks, or a stub first (see Stub). block+ comes first: when the
 // editor has to make a node to fill a gap, it makes the first kind listed.
@@ -49,11 +47,13 @@ const Block = Node.create({
       parseHTML: () => null,
       renderHTML: (a) => (a.blockId ? { 'data-block-id': a.blockId } : {}),
     },
+    // When it was written. Shown at its right (data-time) by the Days plugin
+    // below, in the zone the user set (step 18c), so a new zone redraws it.
     createdAt: {
       default: null,
       keepOnSplit: false,
       parseHTML: () => null,
-      renderHTML: (a) => (a.createdAt ? { 'data-time': timeOf(a.createdAt as number) } : {}),
+      renderHTML: () => ({}),
     },
     // Folded (step 15c, fold.ts): what it holds is not on the page. Stored
     // on the block, set only from the database: a split leaves it on the
@@ -76,6 +76,7 @@ const Block = Node.create({
         kind: el.dataset.kind,
         ...(el.dataset.level !== undefined ? { level: Number(el.dataset.level) } : {}),
         ...(el.dataset.kind === 'todo' ? { done: el.dataset.done !== undefined } : {}),
+        ...(el.dataset.kind === 'image' ? { file: el.dataset.file, w: Number(el.dataset.w), h: Number(el.dataset.h) } : {}),
       }),
       renderHTML: (a) => {
         const t = a.blockType as BlockType | null;
@@ -84,6 +85,8 @@ const Block = Node.create({
           'data-kind': t.kind,
           ...(t.kind === 'heading' ? { 'data-level': String(t.level) } : {}),
           ...(t.kind === 'todo' && t.done ? { 'data-done': '' } : {}),
+          // An image (step 18c): what copying it within the page needs to make it again.
+          ...(t.kind === 'image' ? { 'data-file': t.file, 'data-w': String(t.w), 'data-h': String(t.h) } : {}),
         };
       },
     },
@@ -210,37 +213,67 @@ const History = Extension.create({
   }),
 });
 
-// A date header above the first top-level block of each day. Headers follow
-// top-level blocks; a child stays with its parent even if written later.
-const DayHeaders = Extension.create({
+// When each block was written, in the zone the user set (step 18c): a date
+// header above the first top-level block of each day, and each block's time
+// at its right (data-time, drawn by page.css). Headers follow top-level
+// blocks; a child stays with its parent even if written later. Both are
+// decorations, never saved, worked out again when the page changes or the
+// zone does (a transaction with this key's meta: `redrawTimes`).
+export const daysKey = new PluginKey<DecorationSet>('days');
+
+function days(state: EditorState): DecorationSet {
+  const decos: Decoration[] = [];
+  const now = Date.now();
+  let day = '';
+  state.doc.forEach((node: PMNode, offset: number) => {
+    const at = node.attrs.createdAt as number | null;
+    if (at === null || dayOf(at) === day) return;
+    day = dayOf(at);
+    const { date, near } = dayLabel(at, now);
+    const key = `${day} ${near ?? ''}`;
+    const d = day;
+    decos.push(Decoration.widget(offset, () => {
+      const h = document.createElement('h2');
+      h.contentEditable = 'false';
+      h.dataset.day = d; // YYYY-MM-DD, for tests and anyone reading the page
+      const s = document.createElement('span');
+      s.className = 'date';
+      s.textContent = date;
+      h.append(s);
+      if (near) { const n = document.createElement('span'); n.className = 'near'; n.textContent = near; h.append(n); }
+      return h;
+    }, { side: -1, key }));
+  });
+  state.doc.descendants((node, pos) => {
+    if (node.type.name === 'line') return false;
+    const at = node.attrs.createdAt as number | null;
+    if (node.type.name === 'block' && at !== null) decos.push(Decoration.node(pos, pos + node.nodeSize, { 'data-time': timeOf(at) }));
+    return true;
+  });
+  return DecorationSet.create(state.doc, decos);
+}
+
+const Days = Extension.create({
   name: 'dayHeaders',
   addProseMirrorPlugins: () => [
     new Plugin({
-      props: {
-        decorations(state) {
-          const decos: Decoration[] = [];
-          let day = '';
-          state.doc.forEach((node: PMNode, offset: number) => {
-            const at = node.attrs.createdAt as number | null;
-            if (at === null || dayOf(at) === day) return;
-            day = dayOf(at);
-            const label = day;
-            decos.push(Decoration.widget(offset, () => {
-              const h = document.createElement('h2');
-              h.contentEditable = 'false';
-              h.textContent = label;
-              return h;
-            }, { side: -1, key: label }));
-          });
-          return DecorationSet.create(state.doc, decos);
-        },
+      key: daysKey,
+      state: {
+        init: (_, state) => days(state),
+        apply: (tr, set, _old, state) => (tr.docChanged || tr.getMeta(daysKey) ? days(state) : set),
       },
+      props: { decorations: (state) => daysKey.getState(state) },
     }),
   ],
 });
 
+/** Draw every day header and time again (the zone changed): no change to the document, not in undo history, nothing to save. */
+export const redrawTimes = (editor: Editor): void => {
+  editor.view.dispatch(editor.state.tr.setMeta(daysKey, true).setMeta('addToHistory', false));
+};
+
 /** The editor's schema and behaviour, without a window: tests build the schema from this with `getSchema`. */
-export const extensions = [Doc, Text, Line, Block, Stub, PasteText, EditingBlock, History, DayHeaders, FoldToggles, Dragging, BlockKinds, ...Marks, Link, BlockRef, RefSearch, Cited];
+export const extensions = [Doc, Text, Line, Block, Stub, Images, PasteText, EditingBlock, History, Days, FoldToggles, Dragging, BlockKinds, ...Marks, Link, BlockRef, RefSearch, Cited];
 
 export function createEditor(element: HTMLElement, content: DocJSON, more: Extension[] = []): Editor {
   return new Editor({
@@ -248,5 +281,7 @@ export function createEditor(element: HTMLElement, content: DocJSON, more: Exten
     content,
     injectCSS: false, // the page's CSP allows only page.css
     extensions: [...extensions, ...more],
+    // Bringing the caret into view keeps it clear of the window's top bar (step 18c), which floats over the page.
+    editorProps: { scrollMargin: { top: 56, bottom: 24, left: 0, right: 0 } },
   });
 }

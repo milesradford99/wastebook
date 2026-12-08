@@ -1,0 +1,76 @@
+// Settings (step 18c): this computer's in a file (src/settings.ts), the time
+// zone in the database; and the page's clock (renderer/clock.ts), which must
+// count days exactly as core's time.ts does.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { dayKey, clockTime } from '@wastebook/core';
+import { DEFAULTS, loadLocal, parseLocal, parsePatch, saveLocal } from '../src/settings.ts';
+import { dayLabel, dayOf, offsetOf, relativeDay, timeOf, whenOf } from '../src/renderer/clock.ts';
+import { THEMES, DEFAULT_THEME } from '../src/rows.ts';
+
+test('the default look is Notion\'s, following the system, not pinned; six themes', () => {
+  assert.deepEqual(DEFAULTS, { appearance: 'system', theme: 'notion', pinned: false });
+  assert.equal(DEFAULT_THEME, 'notion');
+  assert.deepEqual(THEMES.map((t) => t.id), ['notion', 'bear', 'craft', 'things', 'logseq', 'notes']);
+});
+
+test('the settings file: read back as written; a setting not understood falls back on its own, the rest kept', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wb-set-'));
+  const path = join(dir, 'settings.json');
+  assert.deepEqual(loadLocal(path), DEFAULTS, 'no file: the defaults');
+  saveLocal(path, { appearance: 'dark', theme: 'logseq', pinned: true });
+  assert.deepEqual(loadLocal(path), { appearance: 'dark', theme: 'logseq', pinned: true });
+  assert.ok(!existsSync(`${path}.tmp`), 'written whole, then renamed into place');
+  writeFileSync(path, JSON.stringify({ appearance: 'sepia', theme: 'bear', pinned: 'yes', later: 1 }));
+  assert.deepEqual(loadLocal(path), { appearance: 'system', theme: 'bear', pinned: false });
+  writeFileSync(path, '{ not json');
+  assert.deepEqual(loadLocal(path), DEFAULTS);
+  assert.deepEqual(parseLocal(null), DEFAULTS);
+  assert.match(readFileSync(path, 'utf8'), /not json/, 'reading never rewrites the file');
+});
+
+test('what the page may change: only the settings there are, each to a value it may take', () => {
+  assert.deepEqual(parsePatch({ theme: 'things', pinned: true }), { theme: 'things', pinned: true });
+  assert.deepEqual(parsePatch({ timeZone: 'Asia/Tokyo' }), { timeZone: 'Asia/Tokyo' });
+  for (const bad of [null, [], 'dark', { theme: 'solarized' }, { appearance: 'auto' }, { pinned: 1 }, { systemZone: 'UTC' }, { dbPath: '/tmp/x' }, { timeZone: 5 }, { timeZone: 'x'.repeat(65) }]) {
+    assert.throws(() => parsePatch(bad), /settings/, JSON.stringify(bad));
+  }
+});
+
+test('the page counts days and times exactly as the database side does, in any zone', () => {
+  const zones = ['Asia/Shanghai', 'Europe/London', 'America/Los_Angeles', 'Asia/Kolkata', 'Pacific/Auckland', 'UTC'];
+  let seed = 7;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2 ** 31; return seed / 2 ** 31; };
+  for (let i = 0; i < 2000; i++) {
+    const ms = Math.floor(Date.UTC(2020, 0, 1) + rnd() * 10 * 365 * 86_400_000);
+    const z = zones[i % zones.length]!;
+    assert.equal(dayOf(ms, z), dayKey(ms, z), `${ms} ${z}`);
+    assert.equal(timeOf(ms, z), clockTime(ms, z), `${ms} ${z}`);
+  }
+});
+
+test('day headers and "when" read in the zone set, with 今天 and 昨天 by that zone\'s calendar', () => {
+  const now = Date.UTC(2026, 11, 7, 2, 0); // 10:00 on Monday the 7th in Shanghai; 18:00 on Sunday the 6th in Los Angeles
+  const t = Date.UTC(2026, 11, 6, 15, 30); // 23:30 on the 6th in Shanghai; 07:30 on the 6th in Los Angeles
+  assert.deepEqual(dayLabel(t, now, 'Asia/Shanghai'), { date: '12月6日 周日', near: '昨天' });
+  assert.deepEqual(dayLabel(t, now, 'America/Los_Angeles'), { date: '12月6日 周日', near: '今天' });
+  assert.deepEqual(dayLabel(Date.UTC(2025, 2, 1, 12), now, 'Asia/Shanghai'), { date: '2025年3月1日 周六', near: null });
+  assert.equal(whenOf(t, now, 'Asia/Shanghai'), '昨天 23:30');
+  assert.equal(whenOf(t, now, 'America/Los_Angeles'), '今天 07:30');
+  assert.equal(whenOf(Date.UTC(2026, 10, 3, 12), now, 'Asia/Shanghai'), '11月3日');
+  // Across a month and a year end.
+  assert.equal(relativeDay('2026-12-31', Date.UTC(2027, 0, 1, 12), 'UTC'), '昨天');
+  assert.equal(relativeDay('2026-02-28', Date.UTC(2026, 2, 1, 12), 'UTC'), '昨天');
+  assert.equal(relativeDay('2026-02-27', Date.UTC(2026, 2, 1, 12), 'UTC'), null);
+});
+
+test('a zone\'s offset as the settings show it', () => {
+  const jan = Date.UTC(2026, 0, 15);
+  assert.equal(offsetOf('Asia/Shanghai', jan), 'UTC+8');
+  assert.equal(offsetOf('America/New_York', jan), 'UTC−5');
+  assert.equal(offsetOf('Asia/Kolkata', jan), 'UTC+5:30');
+  assert.equal(offsetOf('UTC', jan), 'UTC');
+});

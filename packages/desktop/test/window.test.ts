@@ -75,7 +75,7 @@ test('the window shows the bottom of the page in an editor, nested, and the page
   assert.equal(seen.atBottom, true, 'opens at the bottom, where you left off');
   assert.equal(seen.focusedAtOpen, true, 'ready to type at once');
   assert.equal(seen.notice, '', 'nothing to warn about');
-  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around'] });
+  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'onSettings', 'onCommand', 'onInsertImage'] });
 });
 
 test('typing goes into the line; Enter at the end starts a new block below', { skip }, async () => {
@@ -409,7 +409,7 @@ test('in development the window loads the page from Vite\'s server; when the pag
     assert.equal(seen.urlAtEnd, url, 'and went nowhere else, not even elsewhere on the dev server');
     assert.equal(seen.rows.at(-1)!.text, '第 4 句，刷新前刚打的', 'after the reload, it is on the page: it was saved as the page went');
     assert.equal(seen.db.at(-1), '第 4 句，刷新前刚打的');
-    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around'], 'the same narrow surface as the built page');
+    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
     assert.deepEqual(seen.logs.filter((l) => /Content.Security.Policy|Refused/i.test(l)), [], 'nothing the CSP had to refuse');
   } finally {
     await server.close();
@@ -794,7 +794,7 @@ test('selecting words shows the format bar over them (after the mouse is let go)
     { bar: 'italic' }, { snapBar: true }, { wait: 600 },
     { bar: 'bold' }, { snapBar: true },
     { key: 'z', meta: true }, { snapBar: true }, // bold back
-    { rowTop: { row: 0, y: 4 } }, { snapBar: true }, // no room above: below
+    { rowTop: { row: 0, y: 42 } }, { snapBar: true }, // just under the window's top bar (38px, step 18c), no room above: below
     { selectText: { row: 1, from: 4, to: 12 } }, { bar: 'code' }, { snapBar: true }, // npm test
     { key: 'Escape' }, { snapBar: true },
     { caret: 2, at: 'end' }, { snapBar: true },
@@ -982,4 +982,72 @@ test('typing after the caret\'s row left the page goes back there: the caret whe
   assert.equal(moved.db.at(-1), '第 xy599 句', 'nothing typed back there');
   assert.ok(!moved.focused);
   for (const s of [seen, moved]) assert.deepEqual(s.logs.filter((l) => /^(error|warning)/.test(l)), []);
+});
+
+// ----- Step 18c: settings, themes, the time zone, images -----
+
+type Look = { pinned: boolean; themeSource: string; theme: string; bg: string; font: string; headers: string[]; days: string[]; times: string[]; pinPressed: string | null; settingsOpen: boolean; checkedTheme: string | null;
+  pictures: { natural: number[]; shown: number[] }[]; lightbox: boolean; captionHint: number };
+type Seen18c = Seen & { looks: Look[]; files: string[]; settingsFile: unknown; zone: string | null };
+
+test('settings: the zone set on first open is the computer\'s; days and times follow the zone set; the menu changes the theme, keeps the window on top, turns it dark; all kept', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('三月五日下午'), { now: Date.UTC(2025, 2, 5, 9, 0) }); // 17:00 the 5th in Shanghai, 09:00 in London
+  store.add(text('六日深夜'), { now: Date.UTC(2025, 2, 6, 15, 30) }); // 23:30 the 6th in Shanghai, 15:30 in London
+  store.add(text('过了零点'), { now: Date.UTC(2025, 2, 6, 17, 0) }); // 01:00 the 7th in Shanghai, still 17:00 the 6th in London
+  assert.equal(store.timeZone(), null);
+  store.close();
+  const seen = await open(db, [
+    { look: true },
+    { settings: { timeZone: 'Asia/Shanghai' } }, { look: true },
+    { settings: { timeZone: 'Europe/London' } }, { look: true },
+    { menu: ['View', '主题', 'Bear'] }, { look: true },
+    { menu: ['View', '窗口置顶'] }, { menu: ['View', '外观', '深色'] }, { look: true },
+    { menu: ['*', '设置…'] }, { look: true },
+    { key: 'Escape' }, { look: true },
+  ]) as Seen18c;
+  const [first, shanghai, london, bear, pinned, settings, closed] = seen.looks;
+  assert.deepEqual([first!.theme, first!.pinned, first!.themeSource, first!.pinPressed], ['notion', false, 'system', 'false'], 'Notion\'s look, following the system, not on top');
+  assert.equal(seen.zone, 'Europe/London', 'the zone is kept in the database');
+  assert.deepEqual(shanghai!.days, ['2025-03-05', '2025-03-06', '2025-03-07']);
+  assert.deepEqual(shanghai!.headers, ['2025年3月5日 周三', '2025年3月6日 周四', '2025年3月7日 周五']);
+  assert.deepEqual(shanghai!.times, ['17:00', '23:30', '01:00']);
+  assert.deepEqual(london!.days, ['2025-03-05', '2025-03-06'], 'the same blocks, another zone: past midnight in Shanghai is still the 6th in London');
+  assert.deepEqual(london!.times, ['09:00', '15:30', '17:00']);
+  assert.equal(bear!.theme, 'bear');
+  assert.match(bear!.font, /Avenir/);
+  assert.notEqual(bear!.bg, '', 'drawn');
+  assert.deepEqual([pinned!.pinned, pinned!.pinPressed, pinned!.themeSource], [true, 'true', 'dark']);
+  assert.deepEqual([settings!.settingsOpen, settings!.checkedTheme], [true, 'bear'], '⌘, opens the settings, the theme in use checked');
+  assert.equal(closed!.settingsOpen, false, 'Escape closes them');
+  assert.deepEqual(seen.settingsFile, { appearance: 'dark', theme: 'bear', pinned: true }, 'this computer\'s settings, in the file next to the database');
+  assert.deepEqual(seen.logs.filter((l) => /Content Security Policy|Refused/.test(l)), []);
+});
+
+test('images: a screenshot pasted with ⌘V is a block of its own, kept as a file, shown at its size, its caption typed under it; a click shows it large', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('看这张截图'), { now: at(5, 10, 0) });
+  store.add(text('下一句'), { now: at(5, 10, 1) });
+  store.close();
+  const seen = await open(db, [
+    { caret: 0, at: 'end' },
+    { clipboardImage: { w: 120, h: 80 } }, { key: 'v', meta: true },
+    { waitImages: 1 }, { look: true },
+    { type: '白板' }, { wait: 800 },
+    { clickImage: 0 }, { look: true },
+    { key: 'Escape' }, { look: true },
+    { probeFiles: true },
+  ]) as Seen18c;
+  const [pasted, large, back, probed] = seen.looks;
+  assert.deepEqual(view(seen.rows), ['看这张截图', '白板', '下一句']);
+  assert.deepEqual(seen.db, ['看这张截图', '![120x80] 白板', '下一句'], 'saved as an image block, its words the caption');
+  assert.equal(seen.files.length, 1);
+  assert.match(seen.files[0]!, /^[0-9a-f]{64}\.png$/, 'kept under the hash of its bytes');
+  assert.deepEqual(pasted!.pictures, [{ natural: [120, 80], shown: [120, 80] }], 'it loaded (through wb-file:, under the CSP), at its own size');
+  assert.equal(pasted!.captionHint, 1, 'its caption is empty, and says so');
+  assert.equal(large!.lightbox, true);
+  assert.equal(back!.lightbox, false);
+  assert.deepEqual(probed, { good: true, otherHost: false, inFolder: false, notAHash: false, upAndOut: false, database: false },
+    'wb-file: answers only for a kept image file, by its name, at img/: no other place, name or path');
+  assert.deepEqual(seen.logs.filter((l) => /Content Security Policy|Refused|Failed to load/.test(l) && !/404/.test(l)), []);
 });

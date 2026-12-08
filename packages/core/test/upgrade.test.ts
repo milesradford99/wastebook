@@ -18,7 +18,9 @@ function fromStep16(path: string): string {
   const id = s.add(text('写在第 16 步的一句')).id;
   s.close();
   const db = new DatabaseSync(path);
-  db.exec('BEGIN; DROP TRIGGER block_refs_insert; DROP TRIGGER block_refs_update; DROP TABLE block_refs; PRAGMA user_version = 9; COMMIT;');
+  db.exec(`BEGIN; DROP TRIGGER block_refs_insert; DROP TRIGGER block_refs_update; DROP TABLE block_refs;
+    DROP TRIGGER spaces_update_needs_op; ALTER TABLE spaces DROP COLUMN time_zone; ALTER TABLE spaces DROP COLUMN last_op_lseq;
+    PRAGMA user_version = 9; COMMIT;`); // and step 18c's columns
   db.close();
   return id;
 }

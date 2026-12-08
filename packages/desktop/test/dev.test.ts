@@ -7,7 +7,8 @@ import { parseDevUrl } from '../src/dev-url.ts';
 
 const configFile = new URL('../vite.config.ts', import.meta.url).pathname;
 const html = new URL('../src/renderer/index.html', import.meta.url).pathname;
-const STRICT = "default-src 'none'; script-src 'self'; style-src 'self'";
+// Step 18c adds images, and only from the app's own wb-file: scheme (app.ts answers it from the files folder).
+const STRICT = "default-src 'none'; script-src 'self'; style-src 'self'; img-src wb-file:";
 const cspOf = (page: string) => /http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(page)?.[1];
 
 test('the window loads a dev server only on this machine: anything else is refused', () => {
