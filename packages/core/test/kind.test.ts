@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Store, SCHEMA_VERSION, ConflictError, KindError, checkKind, text, plainText } from '../src/index.ts';
+import { WITHOUT_STEP_19 } from './older.ts';
 
 const tmpDb = () => join(mkdtempSync(join(tmpdir(), 'wb-')), 'test.db');
 
@@ -118,6 +119,7 @@ test('a database from step 16b upgrades in place: every block becomes text, noth
   before.close();
   const db = new DatabaseSync(path);
   db.exec('BEGIN');
+  db.exec(WITHOUT_STEP_19);
   db.exec('DROP TRIGGER blocks_rev_steps');
   db.exec('DROP TRIGGER block_refs_insert; DROP TRIGGER block_refs_update; DROP TABLE block_refs'); // step 17 came later
   db.exec('DROP TRIGGER spaces_update_needs_op; ALTER TABLE spaces DROP COLUMN time_zone; ALTER TABLE spaces DROP COLUMN last_op_lseq'); // so did step 18c

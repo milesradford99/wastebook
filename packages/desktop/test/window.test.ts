@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { mkdtempSync, readlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { Store, text } from '@wastebook/core';
+import { Store, text, uuidv7 } from '@wastebook/core';
 
 // These open the real Electron window on a scratch database and act on it
 // like a person: real key events, real typed text. Electron needs a screen:
@@ -15,7 +15,7 @@ const skip = process.platform === 'linux' && !process.env.DISPLAY ? 'no display'
 type Row = { depth: number; id: string | null; time: string; text: string; unsaved: boolean };
 type Crumb = { depth: number; time: string; text: string };
 type Bar = { whilePressed?: boolean; shown?: boolean; side?: 'above' | 'below' | null; pressed?: string[]; disabled?: string[]; selected?: string; focused?: boolean; clear?: boolean; centred?: boolean; inWindow?: boolean; underPath?: boolean };
-type Seen = { bars: Bar[]; days: string[]; rows: Row[]; types: string[]; marked: string[]; stubs: string[]; editing: string[]; indents: number[]; folded: { text: string; holds: number }[]; bullets: { text: string; kind: 'folded' | 'open' | 'leaf'; ring: boolean }[]; toggles: { text: string; state: 'open' | 'closed'; shown: boolean; left: boolean }[]; path: Crumb[]; pathBottom: number; topRow: string | null; images: number; scrollY: number; atBottom: boolean; notice: string;
+type Seen = { bars: Bar[]; days: string[]; rows: Row[]; types: string[]; lineHeights: number[]; marked: string[]; stubs: string[]; editing: string[]; indents: number[]; folded: { text: string; holds: number }[]; bullets: { text: string; kind: 'folded' | 'open' | 'leaf'; ring: boolean }[]; toggles: { text: string; state: 'open' | 'closed'; shown: boolean; left: boolean }[]; path: Crumb[]; pathBottom: number; topRow: string | null; images: number; scrollY: number; atBottom: boolean; notice: string;
   focusedAtOpen: boolean; page: { require: string; process: string; api: string[] };
   scrolls: { id: string; before: number; after: number }[];
   sweep: { stops: number; misses: unknown[] };
@@ -1173,4 +1173,27 @@ test('settings: 安装 links the skill for agents to this app and this database;
   assert.deepEqual(s.tail(10).map((b) => b.content.runs[0]?.t), ['窗口里写的'], 'read only');
   s.close();
   assert.deepEqual(seen.logs.filter((l) => /Content Security Policy|Refused|error/i.test(l)), []);
+});
+
+test('step 19: an item block and its responses show their tags in front, on lines as tall as any; Backspace or a typed # does not change them, words do', { skip }, async () => {
+  const { db, store } = scratch();
+  const start = store.add(text('答应老王周五前报价'), { now: at(8, 9, 0) });
+  const ib = store.add(text('给老王报价'), { now: at(8, 9, 1), kind: 'item', props: { item: uuidv7(), start: start.id } });
+  store.add(text(''), { now: at(8, 9, 2), parent: ib.id, kind: 'response', props: { answer: 'later', day: '2026-12-20' } });
+  store.add(text('他说不急'), { now: at(8, 9, 3), parent: ib.id, kind: 'response', props: { answer: 'not_item' } });
+  store.add(text('财务还没给数'), { now: at(8, 9, 4), parent: ib.id });
+  store.close();
+  const seen = await open(db, [
+    { caret: 1, at: 'end' }, { type: '（等财务）' },
+    { caret: 3, at: 0 }, { key: 'Backspace' }, // at the start of a response: nothing
+    { caret: 1, at: 0 }, { type: '# ' }, // at the start of the item block: just text
+    { wait: 800 },
+  ]);
+  assert.deepEqual(seen.types, ['', '{事项} ', '{晚点再说 · 12月20日} ', '{不是事项} ', '']);
+  assert.deepEqual(view(seen.rows), ['答应老王周五前报价', '事项# 给老王报价（等财务）', '  晚点再说 · 12月20日', '  不是事项他说不急', '  财务还没给数'],
+    'the tag is drawn in the line, never part of its words');
+  assert.deepEqual(new Set(seen.lineHeights), new Set([24]), 'every line one line tall');
+  assert.deepEqual(seen.db, ['答应老王周五前报价', '{item} # 给老王报价（等财务）', '  {later 2026-12-20} ', '  {not_item} 他说不急', '  财务还没给数'], 'saved: the words changed, the kinds did not');
+  assert.deepEqual(seen.rows.map((r) => r.unsaved), [false, false, false, false, false]);
+  assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
 });

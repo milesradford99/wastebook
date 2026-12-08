@@ -17,7 +17,7 @@ paths:
 
 - `keepEdges` (load.ts): no edit removes a stub (saving would delete the unloaded rows inside it), and while rows below are unloaded the bottom edge (`tailChain`) stays the same.
 - `keepFolded` (fold.ts): no folded block ends up holding a block. To put something inside, unfold it first (`fitOnly` / `fit`).
-- `keepImages` (kinds.ts): no step turns an image into another kind or back, or changes its file. Images come in only as new blocks (`imageTr`).
+- `keepFixed` (kinds.ts): no step turns a block of a fixed kind (`isFixed`: an image, an item block, a response) into another kind or back, or changes its props. Images come in only as new blocks (`imageTr`); item blocks and responses only from the panel (step 23), never from a marker, the / menu or a paste.
 - A block marked 未存 stops trimming, folding and jumping: those take rows off the page, which needs a clean page (`autosave.clean()`).
 
 ## Keep what follows a block

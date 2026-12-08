@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { uuidv7 } from './ids.ts';
 import { appendKey, between } from './order-key.ts';
 import { normalize, plainText, type Content } from './content.ts';
-import { checkKind, type Kind, type Props } from './kind.ts';
+import { checkKind, FIXED_KINDS, KindError, type Kind, type Props } from './kind.ts';
 import { zoneOk } from './time.ts';
 
 export type Block = {
@@ -405,6 +405,175 @@ const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
      OR NOT EXISTS (SELECT 1 FROM ops WHERE lseq = NEW.last_op_lseq
                       AND entity = 'space' AND entity_id = OLD.id AND kind = 'update')
    BEGIN SELECT RAISE(ABORT, 'spaces: a change must follow its op'); END;`,
+
+  // 12 (step 19, ADR 0004): everything the AI steps need, in one migration,
+  // so no later step changes the tables again (decided 2026-12-08: the user
+  // keeps real data here, and each upgrade is a risk to it).
+  //
+  // In the notes, two new kinds of block, made by what the user presses on
+  // the panel. An item block says which item it is about and the block that
+  // item started from; a response says what the user answered (and, for
+  // later, the day). Both are fixed once made: they never become another
+  // kind, nor another kind one of them, nor change what their props say;
+  // taking one back is deleting it. A response is made only right under an
+  // item block. The kinds a block may have are listed here too, so a kind
+  // added later needs a migration, and a version that does not know it
+  // refuses the file instead of reading those blocks as text.
+  //
+  // The panel: what the AI makes of the notes, all of it rebuildable from
+  // them. items (one thing to do or wait for), item_blocks (which blocks
+  // count toward it, each with why), reviews (each version of the panel:
+  // how far into the op log it had read, the opening words, open while the
+  // AI works), changes (every write to items or item_blocks, with why, in
+  // the review that made it: the row before and after, so a review can be
+  // undone). Nothing writes items or item_blocks except as the newest
+  // change says, in the one open review. surfacings: which item was brought
+  // back on which day, and why then. None of these are blocks: they are
+  // not in the op log; changes is their own log.
+  `CREATE TRIGGER blocks_kind_known BEFORE INSERT ON blocks
+   WHEN NEW.kind NOT IN ('text', 'heading', 'todo', 'quote', 'image', 'item', 'response')
+   BEGIN SELECT RAISE(ABORT, 'blocks: unknown kind'); END;
+   CREATE TRIGGER blocks_kind_known_update BEFORE UPDATE OF kind ON blocks
+   WHEN NEW.kind NOT IN ('text', 'heading', 'todo', 'quote', 'image', 'item', 'response')
+   BEGIN SELECT RAISE(ABORT, 'blocks: unknown kind'); END;
+   CREATE TRIGGER blocks_fixed_kinds BEFORE UPDATE OF kind, props ON blocks
+   WHEN (OLD.kind IN ('item', 'response') OR NEW.kind IN ('item', 'response'))
+     AND (NEW.kind IS NOT OLD.kind OR NEW.props IS NOT OLD.props)
+   BEGIN SELECT RAISE(ABORT, 'blocks: an item block or a response stays as it was made; delete it instead'); END;
+   CREATE TRIGGER blocks_item_made BEFORE INSERT ON blocks
+   WHEN NEW.kind = 'item' AND NOT (
+     json_type(NEW.props, '$.item') = 'text' AND json_type(NEW.props, '$.start') = 'text'
+     AND (SELECT count(*) FROM json_each(NEW.props)) = 2)
+   BEGIN SELECT RAISE(ABORT, 'blocks: an item block holds its item and the block it started from'); END;
+   CREATE TRIGGER blocks_response_made BEFORE INSERT ON blocks
+   WHEN NEW.kind = 'response' AND NOT (
+     NEW.parent_id IS NOT NULL
+     AND EXISTS (SELECT 1 FROM blocks WHERE id = NEW.parent_id AND kind = 'item' AND deleted_at IS NULL)
+     AND json_extract(NEW.props, '$.answer') IN ('done', 'later', 'drop', 'not_item', 'not_done')
+     AND CASE WHEN json_extract(NEW.props, '$.answer') = 'later'
+       THEN json_type(NEW.props, '$.day') = 'text' AND (SELECT count(*) FROM json_each(NEW.props)) = 2
+       ELSE (SELECT count(*) FROM json_each(NEW.props)) = 1 END)
+   BEGIN SELECT RAISE(ABORT, 'blocks: a response is made right under an item block, and says one of its answers'); END;
+
+   CREATE TABLE reviews (
+     id         TEXT PRIMARY KEY,                    -- UUIDv7
+     space_id   TEXT NOT NULL REFERENCES spaces(id),
+     kind       TEXT NOT NULL DEFAULT 'review' CHECK (kind IN ('review', 'undo')),
+     undoes     TEXT REFERENCES reviews(id),         -- an undo: the review it takes back
+     seen_lseq  INTEGER NOT NULL CHECK (seen_lseq >= 0), -- this version has read the notes up to this op
+     agent      TEXT,                                -- who reviewed (Claude Code, the app's own AI...)
+     opening    TEXT,                                -- the opening words, written while open
+     state      TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'done', 'dropped')),
+     started_at INTEGER NOT NULL,
+     ended_at   INTEGER,
+     CHECK ((kind = 'undo') = (undoes IS NOT NULL)),
+     CHECK ((state = 'open') = (ended_at IS NULL))
+   );
+   CREATE UNIQUE INDEX reviews_one_open ON reviews(space_id) WHERE state = 'open';
+   CREATE INDEX reviews_space ON reviews(space_id, started_at);
+   CREATE TRIGGER reviews_no_delete BEFORE DELETE ON reviews
+   BEGIN SELECT RAISE(ABORT, 'reviews are never deleted'); END;
+   CREATE TRIGGER reviews_closed BEFORE UPDATE ON reviews
+   WHEN OLD.state <> 'open'
+     OR NEW.id IS NOT OLD.id OR NEW.space_id IS NOT OLD.space_id OR NEW.kind IS NOT OLD.kind
+     OR NEW.undoes IS NOT OLD.undoes OR NEW.seen_lseq IS NOT OLD.seen_lseq
+     OR NEW.agent IS NOT OLD.agent OR NEW.started_at IS NOT OLD.started_at
+   BEGIN SELECT RAISE(ABORT, 'reviews: only an open review changes, and only its opening words and its end'); END;
+
+   CREATE TABLE changes (
+     seq       INTEGER PRIMARY KEY AUTOINCREMENT,      -- order; never reused
+     id        TEXT NOT NULL UNIQUE,                   -- UUIDv7
+     space_id  TEXT NOT NULL REFERENCES spaces(id),
+     review_id TEXT NOT NULL REFERENCES reviews(id),
+     at        INTEGER NOT NULL,
+     item_id   TEXT NOT NULL,
+     block_id  TEXT,                                   -- null: the item itself; else its item_blocks row for this block
+     before    TEXT,                                   -- the row as JSON before; null: it was not there
+     after     TEXT,                                   -- the row as JSON after; null: taken away
+     why       TEXT NOT NULL CHECK (trim(why) <> ''),
+     CHECK (before IS NOT NULL OR after IS NOT NULL)
+   );
+   CREATE INDEX changes_review ON changes(review_id, seq);
+   CREATE INDEX changes_item ON changes(item_id, seq);
+   CREATE TRIGGER changes_no_update BEFORE UPDATE ON changes
+   BEGIN SELECT RAISE(ABORT, 'changes are append-only'); END;
+   CREATE TRIGGER changes_no_delete BEFORE DELETE ON changes
+   BEGIN SELECT RAISE(ABORT, 'changes are append-only'); END;
+   CREATE TRIGGER changes_in_open_review BEFORE INSERT ON changes
+   WHEN NOT EXISTS (SELECT 1 FROM reviews WHERE id = NEW.review_id AND space_id = NEW.space_id AND state = 'open')
+   BEGIN SELECT RAISE(ABORT, 'changes: only in an open review'); END;
+
+   CREATE TABLE items (
+     id          TEXT PRIMARY KEY,                    -- UUIDv7
+     space_id    TEXT NOT NULL REFERENCES spaces(id),
+     title       TEXT NOT NULL CHECK (trim(title) <> ''), -- one line: 给老王报价
+     progress    TEXT NOT NULL DEFAULT '',            -- where it is now, whose move it is: 等财务给数
+     due         TEXT CHECK (due IS NULL OR due GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'), -- only when the words named a day
+     state       TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'done', 'dropped')),
+     next_step   TEXT NOT NULL DEFAULT '',            -- one small thing to start right away
+     merged_into TEXT,                                -- merged: the item it went into (no foreign key: an undo may take either away)
+     created_at  INTEGER NOT NULL,
+     last_change INTEGER NOT NULL                     -- changes.seq of the change that made this row what it is
+   );
+   CREATE INDEX items_space ON items(space_id, state);
+   CREATE TABLE item_blocks (
+     item_id     TEXT NOT NULL REFERENCES items(id),
+     block_id    TEXT NOT NULL,                       -- no foreign key, as block_refs: it may not be synced yet
+     space_id    TEXT NOT NULL REFERENCES spaces(id),
+     role        TEXT NOT NULL CHECK (role IN ('start', 'mention', 'result')),
+     why         TEXT NOT NULL CHECK (trim(why) <> ''),
+     last_change INTEGER NOT NULL,
+     PRIMARY KEY (item_id, block_id)
+   ) WITHOUT ROWID;
+   CREATE UNIQUE INDEX item_blocks_one_start ON item_blocks(item_id) WHERE role = 'start';
+   CREATE INDEX item_blocks_block ON item_blocks(block_id);
+
+   CREATE TRIGGER items_insert_needs_change BEFORE INSERT ON items
+   WHEN NOT EXISTS (SELECT 1 FROM changes c JOIN reviews r ON r.id = c.review_id
+     WHERE c.seq = NEW.last_change AND c.seq = (SELECT max(seq) FROM changes) AND r.state = 'open'
+       AND c.item_id = NEW.id AND c.block_id IS NULL AND c.before IS NULL AND c.after IS NOT NULL)
+   BEGIN SELECT RAISE(ABORT, 'items: a write must follow its change'); END;
+   CREATE TRIGGER items_update_needs_change BEFORE UPDATE ON items
+   WHEN NEW.id IS NOT OLD.id OR NEW.last_change IS OLD.last_change
+     OR NOT EXISTS (SELECT 1 FROM changes c JOIN reviews r ON r.id = c.review_id
+     WHERE c.seq = NEW.last_change AND c.seq = (SELECT max(seq) FROM changes) AND r.state = 'open'
+       AND c.item_id = OLD.id AND c.block_id IS NULL AND c.before IS NOT NULL AND c.after IS NOT NULL)
+   BEGIN SELECT RAISE(ABORT, 'items: a write must follow its change'); END;
+   CREATE TRIGGER items_delete_needs_change BEFORE DELETE ON items
+   WHEN NOT EXISTS (SELECT 1 FROM changes c JOIN reviews r ON r.id = c.review_id
+     WHERE c.seq = (SELECT max(seq) FROM changes) AND r.state = 'open'
+       AND c.item_id = OLD.id AND c.block_id IS NULL AND c.after IS NULL)
+   BEGIN SELECT RAISE(ABORT, 'items: a write must follow its change'); END;
+   CREATE TRIGGER item_blocks_insert_needs_change BEFORE INSERT ON item_blocks
+   WHEN NOT EXISTS (SELECT 1 FROM changes c JOIN reviews r ON r.id = c.review_id
+     WHERE c.seq = NEW.last_change AND c.seq = (SELECT max(seq) FROM changes) AND r.state = 'open'
+       AND c.item_id = NEW.item_id AND c.block_id = NEW.block_id AND c.before IS NULL AND c.after IS NOT NULL)
+   BEGIN SELECT RAISE(ABORT, 'item_blocks: a write must follow its change'); END;
+   CREATE TRIGGER item_blocks_update_needs_change BEFORE UPDATE ON item_blocks
+   WHEN NEW.item_id IS NOT OLD.item_id OR NEW.block_id IS NOT OLD.block_id OR NEW.last_change IS OLD.last_change
+     OR NOT EXISTS (SELECT 1 FROM changes c JOIN reviews r ON r.id = c.review_id
+     WHERE c.seq = NEW.last_change AND c.seq = (SELECT max(seq) FROM changes) AND r.state = 'open'
+       AND c.item_id = OLD.item_id AND c.block_id = OLD.block_id AND c.before IS NOT NULL AND c.after IS NOT NULL)
+   BEGIN SELECT RAISE(ABORT, 'item_blocks: a write must follow its change'); END;
+   CREATE TRIGGER item_blocks_delete_needs_change BEFORE DELETE ON item_blocks
+   WHEN NOT EXISTS (SELECT 1 FROM changes c JOIN reviews r ON r.id = c.review_id
+     WHERE c.seq = (SELECT max(seq) FROM changes) AND r.state = 'open'
+       AND c.item_id = OLD.item_id AND c.block_id = OLD.block_id AND c.after IS NULL)
+   BEGIN SELECT RAISE(ABORT, 'item_blocks: a write must follow its change'); END;
+
+   CREATE TABLE surfacings (
+     id       TEXT PRIMARY KEY,                       -- UUIDv7
+     space_id TEXT NOT NULL REFERENCES spaces(id),
+     item_id  TEXT NOT NULL,                          -- no foreign key: the panel may be rebuilt, this stays as history
+     day      TEXT NOT NULL CHECK (day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+     why      TEXT NOT NULL CHECK (trim(why) <> ''), -- why now
+     at       INTEGER NOT NULL,
+     UNIQUE (space_id, day, item_id)
+   );
+   CREATE TRIGGER surfacings_no_update BEFORE UPDATE ON surfacings
+   BEGIN SELECT RAISE(ABORT, 'surfacings are append-only'); END;
+   CREATE TRIGGER surfacings_no_delete BEFORE DELETE ON surfacings
+   BEGIN SELECT RAISE(ABORT, 'surfacings are append-only'); END;`,
 ];
 
 /** The schema version a fully upgraded database has. */
@@ -509,6 +678,13 @@ export class Store {
         : { parent: opts.parent ?? null };
       const { kind, props } = checkKind(opts.kind ?? 'text', opts.props ?? {});
       const { parentId, orderKey } = this.locate(place, now, null);
+      // Step 19: a response answers the item block it sits right under; an
+      // item block starts from a block that is there. (Triggers check the first too.)
+      if (kind === 'response' && (parentId === null || this.get(parentId)?.kind !== 'item')) throw new KindError('a response goes right under an item block');
+      if (kind === 'item') {
+        const start = this.get(props.start!);
+        if (!start || start.deletedAt !== null) throw new NotFoundError(`block ${props.start} (where the item started)`);
+      }
       const id = uuidv7(now);
       const block: Block = { id, spaceId: this.spaceId, content, parentId, orderKey, rev: 1, createdAt: now, deletedAt: null, collapsed: false, kind, props };
       const patch: BlockPatch = { content, order_key: orderKey, created_at: now };
@@ -545,7 +721,15 @@ export class Store {
     if (change.kind !== undefined) Object.assign(patch, checkKind(change.kind, change.props ?? {}));
     else if (change.props !== undefined) throw new Error('update: props go with a kind');
     if (Object.keys(patch).length === 0) throw new Error('update: nothing to change');
-    return this.change(id, baseRev, now, 'update', () => patch);
+    return this.change(id, baseRev, now, 'update', () => {
+      // Step 19: an item block or a response stays as it was made (FIXED_KINDS).
+      const was = this.get(id)!;
+      if (patch.kind !== undefined && (FIXED_KINDS.includes(was.kind) || FIXED_KINDS.includes(patch.kind))
+        && (patch.kind !== was.kind || JSON.stringify(patch.props) !== JSON.stringify(was.props))) {
+        throw new KindError('an item block or a response stays as it was made; delete it instead');
+      }
+      return patch;
+    });
   }
 
   /** Hide a block from the page. Its row, content, position and history stay. */

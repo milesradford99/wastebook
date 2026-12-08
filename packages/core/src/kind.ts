@@ -8,15 +8,53 @@
 // began): it goes through `Store.update` like the text, bumps rev, and
 // conflicts with a change made elsewhere from the same rev.
 
-export const KINDS = ['text', 'heading', 'todo', 'quote', 'image'] as const;
+import { BLOCK_ID } from './content.ts';
+import { dayOk } from './time.ts';
+
+export const KINDS = ['text', 'heading', 'todo', 'quote', 'image', 'item', 'response'] as const;
 export type Kind = (typeof KINDS)[number];
+
+/**
+ * What a response says (step 19, ADR 0004 decision 5), as stored. done: it
+ * has an outcome, nothing more to keep in mind. later: bring it back on a
+ * day. drop: it is real, and you have decided not to do it. not_item: the
+ * AI was wrong, this was never something to do or wait for. not_done: the
+ * AI said it was done, and it is not. Kept apart (drop vs not_item) so how
+ * often the AI is wrong can be counted.
+ */
+export const ANSWERS = ['done', 'later', 'drop', 'not_item', 'not_done'] as const;
+export type Answer = (typeof ANSWERS)[number];
+
+/**
+ * The kinds that are what they are for good (step 19): an item block and a
+ * response are made as one, and never become another kind, nor another kind
+ * one of them, nor change what their props say. An item block keeps which
+ * item and which first block it is about; a response keeps what it said.
+ * To take one back, delete the block (ADR 0004 decision 7). Triggers hold
+ * this too (migration 12).
+ */
+export const FIXED_KINDS: readonly Kind[] = ['item', 'response'];
 
 /**
  * Exactly the keys the kind needs: `level` for a heading, `done` for a to-do;
  * for an image (step 18c) the file that holds it and its size in pixels, so
  * the page can leave room for it before it has loaded. Nothing for the rest.
  */
-export type Props = { level?: 1 | 2 | 3; done?: boolean; file?: string; w?: number; h?: number };
+export type Props = {
+  level?: 1 | 2 | 3;
+  done?: boolean;
+  file?: string;
+  w?: number;
+  h?: number;
+  /** An item block (step 19): the item it is about (a panel item's id; the panel may lose it, see `start`). */
+  item?: string;
+  /** An item block: the block that item started from. How the item is found again when the panel merges or rebuilds it. */
+  start?: string;
+  /** A response (step 19): what it says. */
+  answer?: Answer;
+  /** A "later" response: the day to bring the item back, YYYY-MM-DD. Only for later, and always for later. */
+  day?: string;
+};
 
 /**
  * An image's file (step 18c): named by the SHA-256 of its bytes, so the same
@@ -68,6 +106,24 @@ export function checkKind(kind: unknown, props: unknown = {}): { kind: Kind; pro
       const side = (v: unknown) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= IMAGE_MAX_SIDE;
       if (!side(p.w) || !side(p.h)) throw new KindError('an image needs its width and height in pixels');
       return { kind: 'image', props: { file: p.file, w: p.w as number, h: p.h as number } };
+    }
+    case 'item': {
+      // Step 19 (ADR 0004 decision 4): both ids, so the item can be found
+      // again from its first block once the panel has merged or rebuilt it.
+      only('item', 'start');
+      if (typeof p.item !== 'string' || !BLOCK_ID.test(p.item)) throw new KindError('an item block needs the id of its item');
+      if (typeof p.start !== 'string' || !BLOCK_ID.test(p.start)) throw new KindError('an item block needs the id of the block its item started from');
+      return { kind: 'item', props: { item: p.item, start: p.start } };
+    }
+    case 'response': {
+      only('answer', 'day');
+      if (!(ANSWERS as readonly unknown[]).includes(p.answer)) throw new KindError(`a response is one of ${ANSWERS.join(', ')}`);
+      if (p.answer === 'later') {
+        if (!dayOk(p.day)) throw new KindError('a later response needs its day, YYYY-MM-DD');
+        return { kind: 'response', props: { answer: 'later', day: p.day } };
+      }
+      if (p.day !== undefined) throw new KindError('only a later response has a day');
+      return { kind: 'response', props: { answer: p.answer as Answer } };
     }
     default:
       only();

@@ -8,6 +8,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store, text, plainText } from '../src/index.ts';
+import { WITHOUT_STEP_19 } from './older.ts';
 
 // Another process takes the write lock, says so, holds it for `ms`, then lets go.
 const HOLD = `
@@ -63,7 +64,7 @@ test('two processes upgrading the same old database: one upgrades, the other fin
   s0.add(text('写在旧版本的一句'));
   s0.close();
   const raw = new DatabaseSync(db);
-  raw.exec(`BEGIN; DROP TRIGGER block_refs_insert; DROP TRIGGER block_refs_update; DROP TABLE block_refs;
+  raw.exec(`BEGIN; ${WITHOUT_STEP_19} DROP TRIGGER block_refs_insert; DROP TRIGGER block_refs_update; DROP TABLE block_refs;
     DROP TRIGGER spaces_update_needs_op; ALTER TABLE spaces DROP COLUMN time_zone; ALTER TABLE spaces DROP COLUMN last_op_lseq;
     PRAGMA user_version = 9; COMMIT;`); // as step 16 left it (upgrade.test.ts)
   raw.close();

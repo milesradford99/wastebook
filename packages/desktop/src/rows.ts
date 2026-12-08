@@ -7,7 +7,20 @@
  * level, a to-do and whether it is done, or a quote. The database keeps this
  * in its own columns (kind, props), never in the text.
  */
-export type BlockType = { kind: 'heading'; level: 1 | 2 | 3 } | { kind: 'todo'; done: boolean } | { kind: 'quote' } | ImageType;
+export type BlockType = { kind: 'heading'; level: 1 | 2 | 3 } | { kind: 'todo'; done: boolean } | { kind: 'quote' } | ImageType | ItemType | ResponseType;
+
+/**
+ * An item block (step 19, ADR 0004 decision 4): made when the user answers
+ * or comments on an item on the panel. `item` is the item's id, `start` the
+ * block the item started from; its words are the item's title, copied.
+ */
+export type ItemType = { kind: 'item'; item: string; start: string };
+
+/** What a response says (step 19); core's ANSWERS. */
+export type Answer = 'done' | 'later' | 'drop' | 'not_item' | 'not_done';
+
+/** A response (step 19): what the user answered on an item, right under its item block; `day` only for later. */
+export type ResponseType = { kind: 'response'; answer: Answer; day?: string };
 
 /**
  * An image (step 18c): a block of its own, its words the caption. `file` is

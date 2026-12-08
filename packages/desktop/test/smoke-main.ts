@@ -79,9 +79,11 @@ type Action =
   | { railPick: string };
 
 // A block's kind as Markdown would start its line (step 16c): '## ', '[ ] ', '[x] ', '> ', or nothing for text.
-const mark = (r: { type?: { kind: string; level?: number; done?: boolean } }): string =>
+const mark = (r: { type?: { kind: string; level?: number; done?: boolean; answer?: string; day?: string } }): string =>
   !r.type ? '' : r.type.kind === 'heading' ? '#'.repeat(r.type.level ?? 1) + ' ' : r.type.kind === 'todo' ? (r.type.done ? '[x] ' : '[ ] ')
-    : r.type.kind === 'image' ? `![${(r.type as { w?: number }).w}x${(r.type as { h?: number }).h}] ` : '> '; // an image (step 18c): its size, then its caption
+    : r.type.kind === 'image' ? `![${(r.type as { w?: number }).w}x${(r.type as { h?: number }).h}] ` // an image (step 18c): its size, then its caption
+    : r.type.kind === 'item' ? '{item} ' : r.type.kind === 'response' ? `{${r.type.answer}${r.type.day ? ' ' + r.type.day : ''}} ` // step 19
+    : '> ';
 
 // A row's text with its marks (step 16d) the way Markdown writes them.
 const WRAP: Record<string, string> = { b: '**', i: '*', s: '~~', code: '`' };
@@ -618,7 +620,8 @@ app.whenReady().then(async () => {
       // refused would send the next keys somewhere else, silently.
       await js(`(() => {
         const line = [...document.querySelectorAll('.block:not(.stub)')].at(${a.caret}).querySelector(':scope > .line');
-        const textNode = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode();
+        // The first text you can type into: not a tag drawn in the line (step 19).
+        const textNode = document.createTreeWalker(line, NodeFilter.SHOW_TEXT, { acceptNode: (n) => n.parentElement.closest('[contenteditable=false]') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT }).nextNode();
         const at = ${JSON.stringify(a.at)};
         const node = textNode ?? line;
         const offset = textNode ? (at === 'end' ? textNode.length : at) : 0;
@@ -681,8 +684,11 @@ app.whenReady().then(async () => {
       const k = b.dataset.kind;
       if (k === 'heading') return '#'.repeat(Number(b.dataset.level)) + ' ';
       if (k === 'todo') return b.querySelector(':scope > .check')?.getAttribute('aria-checked') === 'true' ? '[x] ' : '[ ] ';
+      if (k === 'item' || k === 'response') return '{' + (b.querySelector(':scope > .line > .tag')?.textContent ?? '') + '} '; // step 19: the tag drawn in front
       return k === 'quote' ? '> ' : '';
     }),
+    // Each row's line height in px (step 19: a tag in front must not make a line taller).
+    lineHeights: [...document.querySelectorAll('.block:not(.stub) > .line')].map((l) => Math.round(l.getBoundingClientRect().height)),
     editing: [...document.querySelectorAll('.line.editing')].map((l) => l.textContent), // the lines drawn as being edited
     // Where each row's line starts, in em, from where a top-level line starts:
     // every level is 1.5em further in (drag.ts draws its drop line by that).

@@ -4,6 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { WITHOUT_STEP_19 } from '../../core/test/older.ts';
 
 const main = new URL('../src/main.ts', import.meta.url).pathname;
 
@@ -226,9 +227,9 @@ test('wb opens the data as the app does: a copy before an upgrade, and a newer d
   const db = join(dir, 'wastebook.db');
   const run = on(db);
   run('add', '旧版本写的');
-  // As the last version left it: one migration short (upgrade.test.ts makes the same shape).
+  // As the last version left it: one migration short (step 19's, as core's tests take it off).
   const raw = new DatabaseSync(db);
-  raw.exec(`BEGIN; DROP TRIGGER spaces_update_needs_op; ALTER TABLE spaces DROP COLUMN time_zone; ALTER TABLE spaces DROP COLUMN last_op_lseq;
+  raw.exec(`BEGIN; ${WITHOUT_STEP_19}
     PRAGMA user_version = ${(raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version - 1}; COMMIT;`);
   raw.close();
   assert.equal(parse(run('tail').trim()).text, '旧版本写的');
@@ -336,4 +337,31 @@ test('day prints the blocks of a day, or of days from one to another, as the pag
   const now = on(db0());
   now('add', '今天写的');
   assert.deepEqual(now('day').trim().split('\n').map((l) => parse(l).text), ['今天写的'], 'no date: today');
+});
+
+test('step 19: an item block prints which block its item started from; responses under it print what they say; neither changes kind', async () => {
+  const { Store, text, uuidv7 } = await import('@wastebook/core');
+  const db = join(mkdtempSync(join(tmpdir(), 'wb-')), 'cli.db');
+  const s = new Store(db);
+  const start = s.add(text('答应老王周五前报价'));
+  const ib = s.add(text('给老王报价'), { kind: 'item', props: { item: uuidv7(), start: start.id } });
+  s.add(text(''), { parent: ib.id, kind: 'response', props: { answer: 'later', day: '2026-12-20' } });
+  s.add(text('他说不急'), { parent: ib.id, kind: 'response', props: { answer: 'not_item' } });
+  s.add(text('财务还没给数'), { parent: ib.id });
+  s.close();
+  const wb = (...args: string[]) => execFileSync(process.execPath, [main, ...args], { env: { ...process.env, WASTEBOOK_DB: db }, encoding: 'utf8' });
+  const lines = wb('tail').trim().split('\n').map(parse);
+  const startRef = lines[0]!.ref;
+  assert.deepEqual(lines.map((l) => l.text), [
+    '答应老王周五前报价',
+    `{item from ${startRef}} 给老王报价`,
+    '    {later 2026-12-20} ',
+    '    {not an item} 他说不急',
+    '    财务还没给数',
+  ]);
+  assert.match(wb('show', lines[1]!.ref), new RegExp(`^item [0-9a-f-]{36}, started from ${startRef}$`, 'm'));
+  assert.match(wb('help'), /\{item from <ref>\}/);
+  assert.throws(() => wb('kind', lines[2]!.ref, 'todo'), (e: { stderr: string; status: number }) => e.status === 2 && /stays as it was made/.test(e.stderr));
+  assert.throws(() => wb('kind', lines[1]!.ref, 'h1'), (e: { stderr: string }) => /stays as it was made/.test(e.stderr));
+  assert.equal(wb('tail').trim().split('\n').map(parse)[2]!.text, '    {later 2026-12-20} ', 'nothing was written');
 });

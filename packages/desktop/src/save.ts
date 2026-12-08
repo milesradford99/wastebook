@@ -44,6 +44,8 @@ export function parseBatch(x: unknown): SaveBatch {
         const add: SaveOp = { kind: 'add', key, text: str(o.text, 'text'), place: place(o.place) };
         if (o.runs !== undefined) { const r = runs(o.runs, add.text); if (r) add.runs = r; }
         if (o.type !== undefined) { const t = type(o.type); if (t === null) bad('a new block\'s type is a type or absent'); add.type = t!; }
+        // Step 19: item blocks and responses are made on the panel (step 23), never by the page's own editing.
+        if (add.type?.kind === 'item' || add.type?.kind === 'response') bad('an item block or a response is not made on the page');
         return add;
       }
       case 'restore': return { kind: 'restore', id: str(o.id, 'id'), rev: rev(o.rev) };

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Store, SCHEMA_VERSION, NewerDatabaseError, MigrationError, text } from '../src/index.ts';
+import { WITHOUT_STEP_19 } from './older.ts';
 
 const tmpDir = () => mkdtempSync(join(tmpdir(), 'wb-up-'));
 const version = (path: string) => { const db = new DatabaseSync(path); const v = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version; db.close(); return v; };
@@ -18,7 +19,7 @@ function fromStep16(path: string): string {
   const id = s.add(text('写在第 16 步的一句')).id;
   s.close();
   const db = new DatabaseSync(path);
-  db.exec(`BEGIN; DROP TRIGGER block_refs_insert; DROP TRIGGER block_refs_update; DROP TABLE block_refs;
+  db.exec(`BEGIN; ${WITHOUT_STEP_19} DROP TRIGGER block_refs_insert; DROP TRIGGER block_refs_update; DROP TABLE block_refs;
     DROP TRIGGER spaces_update_needs_op; ALTER TABLE spaces DROP COLUMN time_zone; ALTER TABLE spaces DROP COLUMN last_op_lseq;
     PRAGMA user_version = 9; COMMIT;`); // and step 18c's columns
   db.close();

@@ -388,6 +388,23 @@ h2 .near {
 }
 .block[data-kind="todo"][data-done] > .line { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); }
 
+/* Step 19: an item block and a response, each with a tag at the start of its
+   line (a decoration, kinds.ts tagOf): 事项, or what was answered. Small and
+   inline, so the line keeps its height. */
+.tag {
+  display: inline-block;
+  margin-right: 0.45em;
+  padding: 0 0.45em;
+  border-radius: var(--radius);
+  font-size: 12px;
+  line-height: 18px;
+  vertical-align: 1px;
+  user-select: none;
+  white-space: nowrap;
+}
+.item-tag { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 600; }
+.answer { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); }
+
 /* The block being edited (the caret's line, editor.ts): a soft background
    behind its own lines, bullet and time included, never the blocks under it. */
 .ProseMirror-focused .line.editing::before {

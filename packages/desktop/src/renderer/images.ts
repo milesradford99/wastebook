@@ -11,7 +11,7 @@
 // HEIC into JPEG, and keeps them under the hash of their bytes. Each comes
 // in as a new block after the caret's block (or in place of the caret's
 // block, if that is new and empty); never by changing a block's type
-// (kinds.ts, keepImages).
+// (kinds.ts, keepFixed).
 import { Extension } from '@tiptap/core';
 import { Plugin, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';

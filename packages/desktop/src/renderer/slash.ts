@@ -18,7 +18,7 @@ import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } 
 import type { EditorView } from '@tiptap/pm/view';
 import type { BlockType } from '../rows.ts';
 import { icon, PATHS } from './icons.ts';
-import { setType, typeAt } from './kinds.ts';
+import { isFixed, setType, typeAt } from './kinds.ts';
 import { fromMenu } from './refs.ts';
 
 /**
@@ -42,7 +42,7 @@ export type SlashItem = (typeof SLASH_ITEMS)[number];
 export function slashAt(state: EditorState): { from: number; to: number; query: string } | null {
   const { $from, empty } = state.selection;
   if (!empty || $from.parent.type.name !== 'line') return null;
-  if (typeAt(state.doc, $from.before(-1))?.kind === 'image') return null; // a caption: an image stays an image
+  if (isFixed(typeAt(state.doc, $from.before(-1)))) return null; // a caption, an item block, a response: it stays what it is
   const before = $from.parent.textBetween(0, $from.parentOffset, undefined, '￼');
   const m = /^[/、]([^\s/、￼]{0,20})$/.exec(before);
   return m ? { from: $from.start(), to: $from.pos, query: m[1]! } : null;

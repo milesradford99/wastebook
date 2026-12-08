@@ -32,9 +32,17 @@ paths:
 - `content` is `{ v: 1, runs }`. A run is `{ t, m?, h?, r? }`: marks from `MARKS` (`b`, `i`, `s`, `code`), a link address `h` (only what `linkOk` accepts: http, https, mailto), or a reference `r` (a block id; no marks, never joined, kept with no words). `normalize` is the one check and the one stored form. Never put Markdown, `((..))` or `[..](..)` in the text.
 - `plain_text` is derived from `content` by `Store` (never in an op patch) and holds the words of links and references, never an address or id. Search reads it through `blocks_fts` (FTS5 `trigram`, by `rid`); words under 3 characters go through `LIKE`. `rid` and `id` never change.
 - A block's kind is `blocks.kind` + `blocks.props` (`checkKind`, core/kind.ts, is the one check): `heading {level}`, `todo {done}`, `quote {}`, `image {file, w, h}` (`file` matches `IMAGE_FILE`: 64 hex characters of SHA-256, then png / jpg / gif / webp). Never in the text. Changing kind or props is an edit (`Store.update`, rev + 1, can conflict); do not give it a rev-less op.
+- Item blocks and responses (step 19, ADR 0004): `item {item, start}` (two UUIDv7s: the panel item, and the block it started from, which must be there when it is made) and `response {answer, day?}` (`ANSWERS`; `day`, a `dayOk` YYYY-MM-DD, only and always for `later`). A response is made only right under an item block. Both are `FIXED_KINDS`: no update changes their kind or props, either way (KindError; triggers `blocks_fixed_kinds`, `blocks_item_made`, `blocks_response_made`); their words may change, and taking one back is deleting it. They come only from the panel (step 23), never from the page's editing (`parseBatch` refuses a new one) or `wb kind`. The kinds a block may have are also listed in trigger `blocks_kind_known`: a new kind needs a migration.
 - Folding is `blocks.collapsed`: `Store.fold` writes its own op (`fold`) and keeps `rev`, so it never conflicts. Never fold through `Store.change` or bump `rev` for it.
 - `block_refs` (who refers to whom) is derived and local, kept by triggers; no foreign key. `referrers` / `refCounts` count only live blocks in sight.
 - The time zone is `spaces.time_zone`, changed only by `Store.setTimeZone` (an op first; the trigger `spaces_update_needs_op` refuses any other change). A zone `zoneOk` (Intl) refuses is never stored. Days and times come from `dayKey` / `clockTime` (core/time.ts) with `store.timeZone()`, never the system zone. The page has a copy (renderer/clock.ts); `test/settings.test.ts` keeps them equal: change both or neither.
+
+## The panel (step 19, ADR 0004; written from step 20)
+
+- What the AI makes of the notes, all rebuildable from them, never blocks and never in `ops`: `items`, `item_blocks` (which blocks count toward an item: role `start` / `mention` / `result`, and why), `reviews` (each version of the panel: `seen_lseq`, the opening words; `undo` reviews name what they undo), `changes` (the panel's own log), `surfacings` (an item brought back on a day, and why).
+- Every write to `items` or `item_blocks` is described first by a row in `changes` (the row before and after as JSON, a non-empty why) in the one open review, and the write names it (`last_change`). Triggers allow only a write the newest change describes: never reuse a change, never write after its review closed. To undo a review, write its changes' `before`s back, newest first, in an `undo` review: `changes` only grows.
+- One open review per space (`reviews_one_open`). A closed review never changes; an open one changes only its opening words and its end. `changes` and `surfacings` are append-only; `reviews` are never deleted.
+- No later migration changes these tables (decided 2026-12-08). Old-database fixtures in tests take step 19 off with `WITHOUT_STEP_19` (`core/test/older.ts`); a later migration adds its own there.
 
 ## CLI (`wb`: also how agents read, step 18d, ADR 0004)
 
@@ -43,6 +51,7 @@ paths:
 - `wb tail` prints inside folded blocks (`outline(..., { insideFolded: true })`): folding is the window's view, not the data. The page's reads never do.
 - A block's code is its id's last 6 characters, more where 6 would name two blocks (`cli/src/refs.ts`, every id read on open). Never print a fixed 6: `resolve` refuses an ending two blocks share.
 - `wb day` counts days as the page's day headers do (the top-level block's creation, in the notes' zone); `wb show` and `wb search` print the blocks above.
+- An item block prints as `{item from <ref of its start>}`, a response as `{done}`, `{later YYYY-MM-DD}`, `{dropped}`, `{not an item}`, `{not done}`; `wb help` says what each means.
 - `wb help` is the only description of wb (the skill says only to run it). A new command or column goes there; a test checks every command is named.
 - `wb` opens the database as the app does: `backups/` next to it, `NewerDatabaseError` and `MigrationError` printed, exit 2.
 

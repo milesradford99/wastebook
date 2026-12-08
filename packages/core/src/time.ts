@@ -48,3 +48,17 @@ export function zoneOk(zone: unknown): zone is string {
 export function systemZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
+
+/**
+ * A day written as YYYY-MM-DD that is on the calendar: 2026-13-40 or
+ * 2026-02-30 is not one. How a day is stored wherever a day is stored (step
+ * 19: a "later" response, an item's due day, a surfacing), and what `wb day`
+ * takes.
+ */
+export function dayOk(d: unknown): d is string {
+  if (typeof d !== 'string') return false;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d);
+  if (!m) return false;
+  const t = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return t.getUTCFullYear() >= 1000 && t.toISOString().slice(0, 10) === d;
+}

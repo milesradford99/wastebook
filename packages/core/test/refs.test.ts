@@ -6,6 +6,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store, REF_COUNTS_SQL, ContentError, normalize, plainText, hasMarks, refsOf, linkOk, text, uuidv7, SCHEMA_VERSION, type Content } from '../src/index.ts';
+import { WITHOUT_STEP_19 } from './older.ts';
 
 const c = (...runs: Content['runs']): Content => ({ v: 1, runs });
 
@@ -93,6 +94,7 @@ test('a database from before step 17 gets the table, filled from what its conten
   const t1 = s0.add(text('目标'));
   const a = s0.add(c({ t: '目标', r: t1.id }));
   // As step 16d left it: no table, no triggers, version 9.
+  s0.db.exec(WITHOUT_STEP_19);
   s0.db.exec('DROP TRIGGER block_refs_insert; DROP TRIGGER block_refs_update; DROP TABLE block_refs; PRAGMA user_version = 9;');
   // ... and without step 18c's columns, which come after.
   s0.db.exec('DROP TRIGGER spaces_update_needs_op; ALTER TABLE spaces DROP COLUMN time_zone; ALTER TABLE spaces DROP COLUMN last_op_lseq;');

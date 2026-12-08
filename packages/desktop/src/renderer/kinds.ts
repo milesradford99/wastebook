@@ -16,7 +16,8 @@ import { Plugin, TextSelection, type Command, type EditorState, type Transaction
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { AttrStep } from '@tiptap/pm/transform';
 import type { Node as PMNode } from '@tiptap/pm/model';
-import type { BlockType } from '../rows.ts';
+import type { Answer, BlockType } from '../rows.ts';
+import { sameType } from './doc.ts';
 import { selectedBlocks } from './outline.ts';
 
 /** The kind a line's start asks for, typed in full with the space after it; null if none. */
@@ -39,6 +40,30 @@ export function markerAt(text: string): { type: BlockType; marker: string } | nu
   const type = m ? typeFromMarker(m[0]) : null;
   return type ? { type, marker: m![0] } : null;
 }
+
+/**
+ * The kinds a block keeps for good: an image (step 18c: its picture is not
+ * in its words), an item block and a response (step 19: what the user
+ * pressed on the panel; taking one back is deleting it). Never made by a
+ * marker, a command or a paste, and never changed into another kind or back.
+ */
+export const isFixed = (t: BlockType | null | undefined): boolean =>
+  t?.kind === 'image' || t?.kind === 'item' || t?.kind === 'response';
+
+/**
+ * What the tag in front of an item block or a response says (step 19). The
+ * page only shows them for now: the panel makes them (step 23).
+ */
+export function tagOf(t: BlockType | null | undefined): string | null {
+  if (t?.kind === 'item') return '事项';
+  if (t?.kind !== 'response') return null;
+  if (t.answer === 'later') {
+    const [, m, d] = (t.day ?? '').split('-').map(Number);
+    return `晚点再说 · ${m}月${d}日`;
+  }
+  return ANSWER_TAGS[t.answer];
+}
+const ANSWER_TAGS: Record<Exclude<Answer, 'later'>, string> = { done: '办完了', drop: '放下', not_item: '不是事项', not_done: '没办完' };
 
 /** The type of the block at `pos` (null: plain text, or not a block). */
 export const typeAt = (doc: PMNode, pos: number): BlockType | null =>
@@ -64,7 +89,7 @@ function caretBlock(state: EditorState): number | null {
 export const clearTypeAtStart: Command = (state, dispatch) => {
   const at = caretBlock(state);
   if (at === null || state.selection.$from.parentOffset !== 0 || typeAt(state.doc, at) === null) return false;
-  if (typeAt(state.doc, at)?.kind === 'image') return true;
+  if (isFixed(typeAt(state.doc, at))) return true;
   dispatch?.(setType(state.tr, at, null));
   return true;
 };
@@ -73,7 +98,7 @@ export const clearTypeAtStart: Command = (state, dispatch) => {
 export const clearTypeWhenEmpty: Command = (state, dispatch) => {
   const at = caretBlock(state);
   if (at === null || state.selection.$from.parent.content.size !== 0 || typeAt(state.doc, at) === null) return false;
-  if (typeAt(state.doc, at)?.kind === 'image') return false; // an empty caption: Enter makes a new block below, as anywhere
+  if (isFixed(typeAt(state.doc, at))) return false; // an empty caption, or an empty response: Enter makes a new block below, as anywhere
   dispatch?.(setType(state.tr, at, null));
   return true;
 };
@@ -93,7 +118,7 @@ export const toggleTodo: Command = (state, dispatch) => {
   const blocks: { pos: number; type: BlockType | null }[] = [];
   for (let i = sel.start, pos = sel.from; i < sel.end; i++) {
     const n = sel.parent.child(i);
-    if (n.type.name === 'block' && (n.attrs.blockType as BlockType | null)?.kind !== 'image') blocks.push({ pos, type: (n.attrs.blockType as BlockType | null) ?? null }); // an image stays one (step 18c)
+    if (n.type.name === 'block' && !isFixed(n.attrs.blockType as BlockType | null)) blocks.push({ pos, type: (n.attrs.blockType as BlockType | null) ?? null }); // an image stays one (step 18c), and so on
     pos += n.nodeSize;
   }
   if (blocks.length === 0) return true;
@@ -109,23 +134,22 @@ export const toggleTodo: Command = (state, dispatch) => {
 };
 
 /**
- * An image block stays an image, and no other block becomes one, by changing
- * its type (step 18c): its picture is not in its words, so turning it into
- * text would lose it, and turning text into an image has no picture to show.
- * Images come in and go out only as whole blocks (images.ts). Refused here,
- * whatever the command.
+ * A block of a fixed kind (`isFixed`) stays exactly what it is, and no other
+ * block becomes one, by changing its type. An image (step 18c): its picture
+ * is not in its words, so turning it into text would lose it, and turning
+ * text into an image has no picture to show; images come in and go out only
+ * as whole blocks (images.ts). An item block and a response (step 19): the
+ * database refuses the change too, and a refused save would stop saving the
+ * page. Refused here, whatever the command.
  */
-export const keepImages = new Plugin({
+export const keepFixed = new Plugin({
   filterTransaction: (tr) => !tr.steps.some((step, i) => {
     if (!(step instanceof AttrStep) || step.attr !== 'blockType') return false;
     const before = (tr.docs[i]!.nodeAt(step.pos)?.attrs.blockType as BlockType | null | undefined) ?? null;
     const after = step.value as BlockType | null;
-    return (before?.kind === 'image') !== (after?.kind === 'image') || (before?.kind === 'image' && !sameImage(before, after));
+    return (isFixed(before) || isFixed(after)) && !sameType(before, after);
   }),
 });
-
-const sameImage = (a: BlockType | null, b: BlockType | null): boolean =>
-  a?.kind === 'image' && b?.kind === 'image' && a.file === b.file && a.w === b.w && a.h === b.h;
 
 export const BlockKinds = Extension.create({
   name: 'blockKinds',
@@ -139,7 +163,7 @@ export const BlockKinds = Extension.create({
       handler: ({ state, range }) => {
         const type = typeFromMarker(state.doc.textBetween(range.from, range.to));
         const $from = state.doc.resolve(range.from);
-        if (!type || $from.parent.type.name !== 'line' || $from.parentOffset !== 0 || typeAt(state.doc, $from.before(-1))?.kind === 'image') return null;
+        if (!type || $from.parent.type.name !== 'line' || $from.parentOffset !== 0 || isFixed(typeAt(state.doc, $from.before(-1)))) return null;
         const tr = state.tr;
         tr.delete(range.from, range.to);
         setType(tr, $from.before(-1), type);
@@ -151,7 +175,7 @@ export const BlockKinds = Extension.create({
     'Mod-Enter': ({ editor }) => toggleTodo(editor.state, editor.view.dispatch),
   }),
   addProseMirrorPlugins: () => [
-    keepImages,
+    keepFixed,
     // The box in front of a to-do's line. A decoration: never part of the
     // text, never saved. A press on it ticks or unticks the to-do, as an
     // ordinary edit (undo takes it back; autosave saves it).
@@ -162,6 +186,20 @@ export const BlockKinds = Extension.create({
           state.doc.descendants((node, pos) => {
             if (node.type.name === 'line') return false;
             const type = node.attrs.blockType as BlockType | null | undefined;
+            const tag = node.type.name === 'block' ? tagOf(type) : null;
+            if (tag !== null) {
+              // Step 19: the tag of an item block or a response, inline at the
+              // start of its line (pos + 2: inside the block, inside its line),
+              // before the caret's place there, so it never takes a line of its own.
+              decos.push(Decoration.widget(pos + 2, () => {
+                const el = document.createElement('span');
+                el.className = type?.kind === 'item' ? 'tag item-tag' : 'tag answer';
+                el.contentEditable = 'false';
+                el.textContent = tag;
+                return el;
+              }, { side: -1, key: `tag-${tag}`, ignoreSelection: true, marks: [] }));
+              return true;
+            }
             if (node.type.name !== 'block' || type?.kind !== 'todo') return true;
             const done = type.done;
             decos.push(Decoration.widget(pos + 1, (view, getPos) => {

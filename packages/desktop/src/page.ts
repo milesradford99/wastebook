@@ -12,6 +12,8 @@ export function typeOf(b: Pick<Block, 'kind' | 'props'>): BlockType | null {
   if (b.kind === 'todo') return { kind: 'todo', done: b.props.done === true };
   if (b.kind === 'quote') return { kind: 'quote' };
   if (b.kind === 'image') return { kind: 'image', file: b.props.file!, w: b.props.w!, h: b.props.h! }; // step 18c
+  if (b.kind === 'item') return { kind: 'item', item: b.props.item!, start: b.props.start! }; // step 19
+  if (b.kind === 'response') return { kind: 'response', answer: b.props.answer!, ...(b.props.day !== undefined ? { day: b.props.day } : {}) };
   return null;
 }
 
@@ -21,6 +23,8 @@ export function kindOf(t: BlockType | null): { kind: Kind; props: Props } {
   if (t.kind === 'heading') return { kind: 'heading', props: { level: t.level } };
   if (t.kind === 'todo') return { kind: 'todo', props: { done: t.done } };
   if (t.kind === 'image') return { kind: 'image', props: { file: t.file, w: t.w, h: t.h } };
+  if (t.kind === 'item') return { kind: 'item', props: { item: t.item, start: t.start } };
+  if (t.kind === 'response') return { kind: 'response', props: { answer: t.answer, ...(t.day !== undefined ? { day: t.day } : {}) } };
   return { kind: t.kind, props: {} };
 }
 

@@ -2,7 +2,7 @@
 // document (ADR 0002: block id + content, nothing editor-specific crosses).
 // Pure functions: no DOM, so tests run them in plain Node.
 import type { Node as PMNode } from '@tiptap/pm/model';
-import { MARKS, type BlockType, type Mark, type PageBelow, type PageRow, type Run } from '../rows.ts';
+import { MARKS, type Answer, type BlockType, type Mark, type PageBelow, type PageRow, type Run } from '../rows.ts';
 import { BLOCK_ID, linkOk } from './links.ts';
 
 /** ProseMirror's JSON for a node: what editor.getJSON() returns and setContent takes. */
@@ -109,7 +109,20 @@ export function parseType(v: unknown): BlockType | null {
   // An image (step 18c): its file, by the same rule as core's IMAGE_FILE, and its size.
   const side = (n: unknown) => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 100_000;
   if (o.kind === 'image' && keys === 'file,h,kind,w' && typeof o.file === 'string' && IMAGE_FILE.test(o.file) && side(o.w) && side(o.h)) return { kind: 'image', file: o.file, w: o.w as number, h: o.h as number };
+  // An item block and a response (step 19), by core's rules (kind.ts).
+  if (o.kind === 'item' && keys === 'item,kind,start' && typeof o.item === 'string' && BLOCK_ID.test(o.item) && typeof o.start === 'string' && BLOCK_ID.test(o.start)) return { kind: 'item', item: o.item, start: o.start };
+  if (o.kind === 'response' && keys === 'answer,kind' && typeof o.answer === 'string' && ['done', 'drop', 'not_item', 'not_done'].includes(o.answer)) return { kind: 'response', answer: o.answer as Answer };
+  if (o.kind === 'response' && keys === 'answer,day,kind' && o.answer === 'later' && dayOk(o.day)) return { kind: 'response', answer: 'later', day: o.day };
   return null;
+}
+
+// A day on the calendar, YYYY-MM-DD: core's dayOk (time.ts), which the page cannot import.
+function dayOk(d: unknown): d is string {
+  if (typeof d !== 'string') return false;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d);
+  if (!m) return false;
+  const t = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return t.getUTCFullYear() >= 1000 && t.toISOString().slice(0, 10) === d;
 }
 
 /** An image's file name, as core's IMAGE_FILE: the SHA-256 of its bytes and its format (step 18c). */
@@ -121,6 +134,8 @@ export function sameType(a: BlockType | null, b: BlockType | null): boolean {
   if (a.kind === 'heading' && b.kind === 'heading') return a.level === b.level;
   if (a.kind === 'todo' && b.kind === 'todo') return a.done === b.done;
   if (a.kind === 'image' && b.kind === 'image') return a.file === b.file && a.w === b.w && a.h === b.h;
+  if (a.kind === 'item' && b.kind === 'item') return a.item === b.item && a.start === b.start;
+  if (a.kind === 'response' && b.kind === 'response') return a.answer === b.answer && a.day === b.day;
   return a.kind === b.kind;
 }
 

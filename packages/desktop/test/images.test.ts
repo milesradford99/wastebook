@@ -16,7 +16,7 @@ import { applySave, parseBatch } from '../src/save.ts';
 import { extensions } from '../src/renderer/editor.ts';
 import { parseType, readRows, rowsToDoc } from '../src/renderer/doc.ts';
 import { imageTr, imageUrl, shownWidth } from '../src/renderer/images.ts';
-import { clearTypeAtStart, clearTypeWhenEmpty, keepImages, setType, toggleTodo } from '../src/renderer/kinds.ts';
+import { clearTypeAtStart, clearTypeWhenEmpty, keepFixed, setType, toggleTodo } from '../src/renderer/kinds.ts';
 import { afterSave, planSave, savedFrom } from '../src/renderer/save-plan.ts';
 import type { ImageType } from '../src/rows.ts';
 
@@ -112,7 +112,7 @@ function page(): { store: Store; state: EditorState } {
   store.add(text('白板'), { parent: p.id });
   store.add(text('之后'));
   store.add(text('一张旧图'), { kind: 'image', props: { file: FILE, w: 10, h: 20 } });
-  const state = EditorState.create({ schema, doc: schema.nodeFromJSON(rowsToDoc(pageBefore(store, null, 100).rows)), plugins: [history(), keepImages] });
+  const state = EditorState.create({ schema, doc: schema.nodeFromJSON(rowsToDoc(pageBefore(store, null, 100).rows)), plugins: [history(), keepFixed] });
   return { store, state };
 }
 

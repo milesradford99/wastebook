@@ -8,6 +8,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store, SCHEMA_VERSION, NotFoundError, text, plainText } from '../src/index.ts';
+import { WITHOUT_STEP_19 } from './older.ts';
 
 const page = (rows: { block: { content: Parameters<typeof plainText>[0] }; depth: number }[]) => rows.map((r) => '  '.repeat(r.depth) + plainText(r.block.content));
 
@@ -97,7 +98,7 @@ test('a database made before step 15c is upgraded: nothing in it is folded, and 
   // references table of step 17 and the time zone of step 18c, which came later) and mark it as version 7.
   const s0 = new Store(path);
   const a = s0.add(text('old'));
-  s0.db.exec(`DROP TRIGGER blocks_rev_steps;
+  s0.db.exec(`${WITHOUT_STEP_19} DROP TRIGGER blocks_rev_steps;
     DROP TRIGGER block_refs_insert; DROP TRIGGER block_refs_update; DROP TABLE block_refs;
     DROP TRIGGER spaces_update_needs_op; ALTER TABLE spaces DROP COLUMN time_zone; ALTER TABLE spaces DROP COLUMN last_op_lseq;
     ALTER TABLE blocks DROP COLUMN collapsed;

@@ -11,7 +11,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { longRefs, MIN_REF } from './refs.ts';
-import { Store, ConflictError, CycleError, NotFoundError, NewerDatabaseError, MigrationError, text, plainText, dayKey, clockTime, systemZone, zoneOk, type Block, type Content, type Kind, type Place, type Props } from '@wastebook/core';
+import { Store, ConflictError, CycleError, NotFoundError, NewerDatabaseError, MigrationError, text, plainText, dayKey, dayOk, clockTime, systemZone, zoneOk, type Block, type Content, type Kind, type Place, type Props, type Answer, KindError } from '@wastebook/core';
 
 // `npm run package` builds this file into the app and defines this as true
 // (package.ts). Run from there, wb finds the data where the app keeps it
@@ -85,6 +85,14 @@ READ
   starts '# ' '## ' '### ' heading, '[ ] ' to-do, '[x] ' to-do done, '> ' quote,
          '![w×h](file) ' picture (the text is its caption), '▸ ' folded in the
          window (what is inside still prints)
+         '{item from <ref>} ' an item block: the user pressed something on the
+         panel about the item that started at block <ref>; its text is that
+         item's title. What sits under it is the user's answers and comments
+         on that item:
+         '{done} ' '{later YYYY-MM-DD} ' '{dropped} ' '{not an item} '
+         '{not done} ' a response: done; bring it back that day; real, but
+         not doing it; never was something to do (the AI was wrong); not
+         done after all (the AI said it was). Its text, if any, is theirs
   Output is plain lines: pipe it into rg, grep, head as you like.
 
 RULES
@@ -112,8 +120,16 @@ function marker(kind: Kind, props: Props): string {
   if (kind === 'todo') return props.done ? '[x] ' : '[ ] ';
   if (kind === 'quote') return '> ';
   if (kind === 'image') return `![${props.w}×${props.h}](${props.file}) `; // step 18c: its words are the caption
+  // Step 19: an item block (its words: the item's title, copied) and a
+  // response (its words, if any: what the user added). The item is named by
+  // the block it started from, the one thing here a ref can find.
+  if (kind === 'item') return `{item from ${ref(props.start!)}} `;
+  if (kind === 'response') return `{${ANSWER_WORDS[props.answer!]}${props.day ? ' ' + props.day : ''}} `;
   return '';
 }
+
+// How a response prints (step 19): what the user answered, in plain words.
+const ANSWER_WORDS: Record<Answer, string> = { done: 'done', later: 'later', drop: 'dropped', not_item: 'not an item', not_done: 'not done' };
 
 // A block's text with its marks (step 16d), written the way Markdown would:
 // **bold**, *italic*, ~~struck~~, `code`; a link (step 17) as [words](address),
@@ -191,15 +207,6 @@ function where(store: Store, b: Block): string {
     return [...w].length > PATH_CHARS ? [...w].slice(0, PATH_CHARS).join('') + '…' : w;
   });
   return up.length > 0 ? `  ← ${up.join(' › ')}` : '';
-}
-
-// A day as YYYY-MM-DD that is on the calendar: 2026-13-40 or 2026-02-30 is
-// a mistake to report, not a day nothing was written on.
-function dayOk(d: string): boolean {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d);
-  if (!m) return false;
-  const t = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
-  return t.toISOString().slice(0, 10) === d;
 }
 
 if (cmd === 'add') {
@@ -309,7 +316,7 @@ if (cmd === 'add') {
   try {
     console.log(`changed  ${line(store.update(id, store.get(id)!.rev, to))}`);
   } catch (e) {
-    if (e instanceof NotFoundError) fail(`wb kind: ${e.message}`);
+    if (e instanceof NotFoundError || e instanceof KindError) fail(`wb kind: ${e.message}. Nothing was written.`);
     throw e;
   } finally {
     store.close();
@@ -340,6 +347,7 @@ if (cmd === 'add') {
   if (b.rev > 1) times.push(`last changed ${stamp(store.changedAt(id)!)}`);
   if (b.deletedAt !== null) times.push(`deleted (in the trash) ${stamp(b.deletedAt)}`);
   console.log(`${ref(id)}  r${b.rev}  ${times.join(', ')}`);
+  if (b.kind === 'item') console.log(`item ${b.props.item}, started from ${ref(b.props.start!)}`); // step 19
   up.forEach((a, depth) => console.log(line(a, depth)));
   for (const { block, depth } of store.outline([b], { insideFolded: true })) console.log(line(block, up.length + depth));
   store.close();

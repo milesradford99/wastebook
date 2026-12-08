@@ -35,6 +35,7 @@ paths:
 
 - On the page and the wire a kind is one value, `BlockType` (rows.ts; null = text), the `blockType` attribute of a block. `parseType` (doc.ts) is the page's one check; `typeOf` / `kindOf` (page.ts) convert to core's kind and props.
 - A marker typed at a line's start (`# `, `## `, `### `, `[] `, `[ ] `, `[x] `, `> `, `【】 `, `》 `) is an input rule: the marker leaves the text, the type is set with one attribute step. Only when the text before the caret is exactly the marker.
+- A fixed kind (`isFixed`: an image, an item block, a response) never changes by a marker, Backspace, Enter, ⌘Enter or the / menu (`keepFixed` refuses the step anyway). Item blocks and responses carry only `data-kind` in their HTML, so a copy pasted within the page is plain text. Their tag (`tagOf`: 事项, or the answer) is a widget inside the line, before the caret's place: test helpers that look for a line's text skip `[contenteditable=false]`.
 - `blockType` has `keepOnSplit: false`; Enter from a to-do makes an open to-do; Enter on an empty typed line, or Backspace at its start, makes it text. ⌘Enter makes a to-do or ticks it. Ticking the box is an ordinary edit. A heading changes only its own line's size.
 
 ## Marks (marks.ts)
