@@ -30,7 +30,7 @@ Every string the user can see says what a thing is or what happened, in as few w
 ## Working here
 
 - Build in the order of `docs/milestones.md`, one step at a time; each step gets `docs/build-log/NN-name.md` with its acceptance card.
-- `docs/adr/` holds approved decisions. Read ADR 0001 before adding a table.
+- `docs/adr/` holds approved decisions. Read ADR 0001 before adding a table, and ADR 0004 before anything about items, the panel, or how agents read and write notes.
 - Rules for one area are in `.claude/rules/` and load when you open a file they cover. Agents that do not load them: read the one for the area before changing it.
   - `core.md`: the store, op log, schema, order keys, content and kinds as stored.
   - `electron.md`: main process, preload, CSP, dev server, packaging, where data lives.

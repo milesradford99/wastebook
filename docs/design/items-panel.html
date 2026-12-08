@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>事项、面板和整理：ADR 0004 示意图</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #37352f; --mut: #787774; --line: #e3e2e0; --soft: #f7f6f3;
+    --blue: #2383e2; --green: #0f7b6c; --orange: #d9730d;
+    --blue-bg: #e7f3f8; --green-bg: #edf3ec; --orange-bg: #fbecdd;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #191919; --fg: #e3e2e0; --mut: #9b9a97; --line: #3a3a3a; --soft: #232323;
+      --blue: #529cca; --green: #4dab9a; --orange: #ffa344;
+      --blue-bg: #1c3140; --green-bg: #1d3530; --orange-bg: #3d2a17;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 15px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  }
+  main { max-width: 1000px; margin: 0 auto; padding: 40px 20px 80px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  h2 { font-size: 19px; margin: 56px 0 4px; }
+  .lead { color: var(--mut); margin: 0 0 16px; }
+  .num { color: var(--mut); font-weight: 400; margin-right: 6px; }
+  svg { width: 100%; height: auto; display: block; }
+  figure { margin: 0; border: 1px solid var(--line); border-radius: 10px; padding: 16px; background: var(--bg); }
+
+  /* svg */
+  .box { fill: var(--bg); stroke: var(--line); stroke-width: 1.5; }
+  .box-g { fill: var(--green-bg); stroke: var(--green); stroke-width: 1.2; }
+  .box-o { fill: var(--orange-bg); stroke: var(--orange); stroke-width: 1.2; }
+  .box-b { fill: var(--blue-bg); stroke: var(--blue); stroke-width: 1.2; }
+  .db { fill: var(--soft); stroke: var(--fg); stroke-width: 1.5; }
+  .row { fill: var(--bg); stroke: var(--line); }
+  .row-new { fill: var(--orange-bg); stroke: var(--orange); }
+  .logbar { fill: var(--blue-bg); stroke: var(--blue); }
+  .hdr { fill: var(--soft); }
+  .t { fill: var(--fg); font-size: 14px; font-weight: 600; }
+  .tx { fill: var(--fg); font-size: 13.5px; }
+  .s { fill: var(--mut); font-size: 12px; }
+  .sg { fill: var(--green); font-size: 12px; }
+  .so { fill: var(--orange); font-size: 12px; }
+  .sb { fill: var(--blue); font-size: 12px; }
+  .wire { stroke: var(--mut); stroke-width: 1.5; fill: none; }
+  .wire-g { stroke: var(--green); stroke-width: 1.6; fill: none; }
+  .wire-d { stroke: var(--mut); stroke-width: 1.3; fill: none; stroke-dasharray: 5 4; }
+  .ah { fill: var(--mut); }
+  .ahg { fill: var(--green); }
+  .tick-b { stroke: var(--blue); stroke-width: 3; }
+  .tick-g { stroke: var(--green); stroke-width: 3; }
+  .tick-o { stroke: var(--orange); stroke-width: 3; }
+  .axis { stroke: var(--line); stroke-width: 2; }
+  .cursor { stroke: var(--fg); stroke-width: 2; }
+  .page { fill: var(--bg); stroke: var(--line); }
+  .bullet { fill: var(--mut); }
+  .hl-g { fill: var(--green-bg); }
+  .chip { fill: var(--blue-bg); }
+
+  /* panel mock */
+  .mock { display: grid; grid-template-columns: 1fr; gap: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .mock-bar { padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--soft); font-weight: 600; display: flex; gap: 18px; align-items: baseline; }
+  .mock-bar span { color: var(--mut); font-weight: 400; font-size: 13px; }
+  .mock-body { padding: 16px; display: grid; gap: 14px; }
+  .sec { font-size: 13px; color: var(--mut); margin: 4px 0 -4px; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  .card h3 { margin: 0; font-size: 16px; }
+  .meta { color: var(--mut); font-size: 13px; }
+  .meta b { color: var(--orange); font-weight: 500; }
+  .crumb { color: var(--mut); font-size: 12.5px; margin-top: 8px; }
+  .lbl { font-size: 12px; color: var(--mut); margin: 10px 0 2px; }
+  .quote { border-left: 3px solid var(--orange); padding: 2px 10px; background: var(--orange-bg); border-radius: 0 4px 4px 0; }
+  .lines { margin: 0; padding: 0; list-style: none; }
+  .lines li { padding: 2px 0; }
+  .time { color: var(--mut); font-size: 12.5px; margin-right: 8px; font-variant-numeric: tabular-nums; }
+  .ref { background: var(--blue-bg); color: var(--blue); border-radius: 4px; padding: 0 4px; font-size: 13.5px; }
+  .from { color: var(--mut); font-size: 12px; margin-left: 6px; }
+  .input { margin-top: 6px; border: 1px solid var(--line); border-radius: 6px; height: 32px; }
+  .acts { display: flex; gap: 6px; margin-top: 10px; }
+  .acts span { border: 1px solid var(--line); border-radius: 6px; padding: 2px 10px; font-size: 13px; }
+  .todo { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .todo:last-child { border-bottom: 0; }
+  .box-ck { width: 14px; height: 14px; border: 1.5px solid var(--mut); border-radius: 3px; flex: none; transform: translateY(2px); }
+  .note { font-size: 13px; color: var(--mut); border-left: 3px solid var(--line); padding: 2px 10px; margin-top: 12px; }
+
+  pre { background: var(--soft); border: 1px solid var(--line); border-radius: 10px; padding: 16px; font: 13px/1.65 ui-monospace, "SF Mono", Menlo, monospace; overflow-x: auto; margin: 0; }
+  pre .c { color: var(--mut); }
+  pre .o { color: var(--orange); }
+  pre .g { color: var(--green); }
+
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .col { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .col h3 { margin: 0 0 8px; font-size: 15px; }
+  .col ol { margin: 0; padding-left: 20px; }
+  .col li { margin: 4px 0; }
+  .col .was { color: var(--mut); font-size: 12.5px; }
+  .old li { color: var(--mut); }
+  .reject { margin-top: 12px; border: 1px dashed var(--line); border-radius: 8px; padding: 10px 14px; color: var(--mut); font-size: 13.5px; }
+  .ask { border: 1px solid var(--line); border-radius: 10px; padding: 4px 18px; }
+  .ask li { margin: 10px 0; }
+  .mat { fill: var(--soft); stroke: var(--fg); stroke-width: 1.2; }
+  .tagr { fill: var(--soft); stroke: var(--line); }
+  .fix { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .fix-row { display: grid; grid-template-columns: 1.2fr 1.3fr 1.6fr 0.9fr; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--line); font-size: 14px; }
+  .fix-row:first-child { border-top: 0; }
+  .fix-head { background: var(--soft); color: var(--mut); font-size: 12.5px; }
+  .now { color: var(--green); }
+  .later { color: var(--mut); }
+</style>
+</head>
+<body>
+<main>
+<h1>事项、面板和整理</h1>
+<p class="lead"><a href="../adr/0004-items-and-panel.md">ADR 0004</a> 的示意图，2026-12-08 讨论时画的。图里的事和字都是编的。</p>
+
+<!-- 1 -->
+<h2><span class="num">1</span>整体</h2>
+<p class="lead">你做的一切都在流水账里，在面板上按的也是。面板是 AI 整理出来的，删了能从流水账重新整理出来。</p>
+<figure>
+<svg viewBox="0 0 960 425" role="img" aria-label="整体">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ah"/></marker>
+  </defs>
+  <rect x="20" y="40" width="210" height="60" rx="8" class="box-b"/>
+  <text x="36" y="65" class="t">你在页面上写字</text>
+  <text x="36" y="86" class="s">写、改、挪、删、勾待办</text>
+
+  <rect x="20" y="130" width="210" height="60" rx="8" class="box-g"/>
+  <text x="36" y="155" class="t">你在面板上按</text>
+  <text x="36" y="176" class="s">落到页面底部，也是块</text>
+
+  <rect x="20" y="220" width="210" height="60" rx="8" class="box-o"/>
+  <text x="36" y="245" class="t">AI 整理</text>
+  <text x="36" y="266" class="s">只改面板，不碰你的块</text>
+
+  <rect x="320" y="24" width="320" height="272" rx="10" class="db"/>
+  <text x="340" y="50" class="t">一个数据库（就是现在这个）</text>
+  <rect x="340" y="64" width="280" height="38" rx="6" class="row"/>
+  <text x="354" y="88" class="tx"><tspan font-weight="600">流水账</tspan>　你的一切</text>
+  <rect x="340" y="110" width="280" height="84" rx="6" class="row-new"/>
+  <text x="354" y="134" class="tx"><tspan font-weight="600">面板</tspan>　AI 整理出来的</text>
+  <text x="354" y="158" class="s">· 一件件事项，和哪些块说的是它</text>
+  <text x="354" y="180" class="s">· 这一版看到了流水账的哪里为止</text>
+  <rect x="340" y="202" width="280" height="38" rx="6" class="row-new"/>
+  <text x="354" y="226" class="tx"><tspan font-weight="600">整理记录</tspan>　每次改了面板什么</text>
+  <rect x="340" y="250" width="280" height="34" rx="6" class="logbar"/>
+  <text x="354" y="272" class="tx">操作日志：每一处变化一条，按先后排</text>
+
+  <line x1="230" y1="70" x2="316" y2="83" class="wire" marker-end="url(#a)"/>
+  <line x1="230" y1="160" x2="316" y2="92" class="wire" marker-end="url(#a)"/>
+  <line x1="230" y1="250" x2="316" y2="160" class="wire" marker-end="url(#a)"/>
+
+  <rect x="730" y="40" width="210" height="60" rx="8" class="box"/>
+  <text x="746" y="65" class="t">页面</text>
+  <text x="746" y="86" class="s">还是按时间往下写</text>
+  <rect x="730" y="130" width="210" height="60" rx="8" class="box"/>
+  <text x="746" y="155" class="t">面板</text>
+  <text x="746" y="176" class="s">还开着的事项 + 没勾的待办</text>
+  <rect x="730" y="220" width="210" height="60" rx="8" class="box"/>
+  <text x="746" y="245" class="t">wb review</text>
+  <text x="746" y="266" class="s">整理一次要看的东西</text>
+
+  <line x1="640" y1="83" x2="726" y2="70" class="wire" marker-end="url(#a)"/>
+  <line x1="640" y1="150" x2="726" y2="160" class="wire" marker-end="url(#a)"/>
+  <line x1="640" y1="228" x2="726" y2="250" class="wire" marker-end="url(#a)"/>
+
+  <rect x="250" y="328" width="440" height="84" rx="10" class="box"/>
+  <text x="266" y="350" class="t">谁来整理（一次只能一个在整理）</text>
+  <rect x="266" y="362" width="200" height="42" rx="7" class="box-o"/>
+  <text x="278" y="380" class="tx" font-weight="600">现在：Claude Code</text>
+  <text x="278" y="397" class="s">你在对话里叫它</text>
+  <rect x="476" y="362" width="200" height="42" rx="7" class="box"/>
+  <text x="488" y="380" class="tx" font-weight="600">以后：App 自己的 AI</text>
+  <text x="488" y="397" class="s">打开时、停笔后</text>
+
+  <polyline points="835,282 835,370 694,370" class="wire" marker-end="url(#a)"/>
+  <text x="845" y="330" class="s">读</text>
+  <polyline points="248,370 125,370 125,286" class="wire" marker-end="url(#a)"/>
+  <text x="135" y="330" class="s">改面板</text>
+</svg>
+</figure>
+
+<!-- 2 -->
+<h2><span class="num">2</span>面板的每一版，都写着它看到了哪里</h2>
+<p class="lead">不单独记"读到哪"。面板这一版是看着流水账的哪一刻整理出来的，就写在这一版上。下一次整理：拿这一版，加上那一刻之后的变化，整理出下一版。</p>
+<figure>
+<svg viewBox="0 0 960 270" role="img" aria-label="面板版本与流水账位置">
+  <defs>
+    <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ah"/></marker>
+  </defs>
+  <rect x="250" y="16" width="260" height="58" rx="8" class="box-o"/>
+  <text x="380" y="40" text-anchor="middle" class="t">面板第 1 版</text>
+  <text x="380" y="60" text-anchor="middle" class="s">看到 12-06 23:10 为止</text>
+  <rect x="610" y="16" width="260" height="58" rx="8" class="box-o"/>
+  <text x="740" y="40" text-anchor="middle" class="t">面板第 2 版</text>
+  <text x="740" y="60" text-anchor="middle" class="s">看到 12-08 09:30 为止</text>
+  <line x1="512" y1="45" x2="606" y2="45" class="wire" marker-end="url(#a2)"/>
+  <text x="560" y="100" text-anchor="middle" class="s">第 1 版 + 这一段的变化</text>
+  <text x="560" y="118" text-anchor="middle" class="s">→ 整理一次 → 第 2 版</text>
+
+  <line x1="380" y1="74" x2="380" y2="176" class="cursor"/>
+  <line x1="740" y1="74" x2="740" y2="176" class="cursor"/>
+
+  <line x1="30" y1="160" x2="930" y2="160" class="axis"/>
+  <g class="tick-b">
+    <line x1="45" y1="148" x2="45" y2="172"/><line x1="70" y1="148" x2="70" y2="172"/><line x1="98" y1="148" x2="98" y2="172"/>
+    <line x1="130" y1="148" x2="130" y2="172"/><line x1="162" y1="148" x2="162" y2="172"/><line x1="190" y1="148" x2="190" y2="172"/>
+    <line x1="228" y1="148" x2="228" y2="172"/><line x1="255" y1="148" x2="255" y2="172"/><line x1="305" y1="148" x2="305" y2="172"/>
+    <line x1="335" y1="148" x2="335" y2="172"/><line x1="360" y1="148" x2="360" y2="172"/>
+    <line x1="420" y1="148" x2="420" y2="172"/><line x1="470" y1="148" x2="470" y2="172"/><line x1="512" y1="148" x2="512" y2="172"/>
+    <line x1="600" y1="148" x2="600" y2="172"/><line x1="645" y1="148" x2="645" y2="172"/><line x1="700" y1="148" x2="700" y2="172"/>
+    <line x1="790" y1="148" x2="790" y2="172"/><line x1="830" y1="148" x2="830" y2="172"/><line x1="905" y1="148" x2="905" y2="172"/>
+  </g>
+  <g class="tick-g">
+    <line x1="280" y1="148" x2="280" y2="172"/><line x1="550" y1="148" x2="550" y2="172"/><line x1="675" y1="148" x2="675" y2="172"/><line x1="860" y1="148" x2="860" y2="172"/>
+  </g>
+  <text x="930" y="140" text-anchor="end" class="s">现在</text>
+
+  <path d="M30,184 L30,192 L378,192 L378,184" class="wire"/>
+  <text x="204" y="212" text-anchor="middle" class="s">第 1 次整理看的</text>
+  <path d="M382,184 L382,192 L738,192 L738,184" class="wire"/>
+  <text x="560" y="212" text-anchor="middle" class="s">第 2 次整理看的：只有这一段</text>
+  <text x="835" y="212" text-anchor="middle" class="s">还没整理</text>
+
+  <line x1="30" y1="244" x2="30" y2="258" class="tick-b"/><text x="40" y="256" class="s">你在页面上写的</text>
+  <line x1="170" y1="244" x2="170" y2="258" class="tick-g"/><text x="180" y="256" class="s">你在面板上按的（也是页面上的块）</text>
+  <text x="470" y="256" class="s">隔一天整理就看一天，隔一周就看一周；换一个 AI 来整理也接得上。</text>
+</svg>
+</figure>
+
+<!-- 3 -->
+<h2><span class="num">3</span>面板上一件事项记了什么</h2>
+<p class="lead">全是 AI 写的。你的回应和评论不记在这里，它们在流水账里。</p>
+<div class="cols">
+  <div class="col">
+    <h3>事项（AI 写的）</h3>
+    <ul class="lines">
+      <li><b>标题</b>　给老王报价</li>
+      <li><b>现在到哪了</b>　等财务给数，然后发给老王</li>
+      <li><b>什么时候要</b>　12-12（原话里说了日子才有）</li>
+      <li><b>办完没</b>　还开着 / 办完了 / 放下</li>
+      <li><b>相关的块</b>　开头那块；后来说到它的；说明结果的那块。每块附一句为什么算</li>
+    </ul>
+    <div class="note">"等别人"还是"该我做"，写在"现在到哪了"那句话里，不另设一栏。</div>
+  </div>
+  <div class="col">
+    <h3>不在这里的（都在流水账里）</h3>
+    <ul class="lines">
+      <li>你按的办完了、晚点再说、放下、不是事项：块的一种，叫"回应"</li>
+      <li>你写的评论：普通的块</li>
+      <li>你勾的待办：那一块自己勾上</li>
+    </ul>
+    <div class="note">面板显示时，把你最新的回应叠上去：你按了办完了，它马上从面板上下去，不等下一次整理。AI 整理时也不能违背你最新的回应。</div>
+  </div>
+</div>
+
+<!-- 4 -->
+<h2><span class="num">4</span>事项块：你在面板上按一下，页面底部多出来的那块</h2>
+<p class="lead">它显示 AI 给这件事起的标题，跟着 AI 的说法变；你不能改它的字，能删（删了就是撤掉这次评论）。下面的子块是你的评论和回应。关键是两头都看得到对方。</p>
+<figure>
+<svg viewBox="0 0 960 520" role="img" aria-label="事项块与原来的块双向相连">
+  <defs>
+    <marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ah"/></marker>
+  </defs>
+  <rect x="20" y="16" width="600" height="490" rx="10" class="page"/>
+  <text x="40" y="42" class="s">页面（流水账）</text>
+
+  <!-- 12-05 -->
+  <text x="40" y="78" class="t">12-05 周五</text>
+  <circle cx="50" cy="105" r="3" class="bullet"/>
+  <text x="62" y="110" class="tx">周会</text>
+  <circle cx="74" cy="137" r="3" class="bullet"/>
+  <text x="86" y="142" class="tx">跟老王说了，周五前给他报价</text>
+  <rect x="400" y="128" width="130" height="21" rx="10" class="tagr"/>
+  <text x="465" y="143" text-anchor="middle" class="s">给老王报价 · 跟进 1</text>
+  <text x="600" y="142" text-anchor="end" class="s">10:03</text>
+
+  <!-- 12-06 -->
+  <text x="40" y="186" class="t">12-06 周六</text>
+  <circle cx="50" cy="213" r="3" class="bullet"/>
+  <text x="62" y="218" class="tx">财务那边先要一个大概的数</text>
+  <rect x="400" y="204" width="130" height="21" rx="10" class="tagr"/>
+  <text x="465" y="219" text-anchor="middle" class="s">给老王报价 · 跟进 1</text>
+  <text x="600" y="218" text-anchor="end" class="s">15:20</text>
+
+  <text x="40" y="254" class="s">⋯</text>
+
+  <!-- 12-08 -->
+  <text x="40" y="292" class="t">12-08 周一</text>
+  <circle cx="50" cy="319" r="3" class="bullet"/>
+  <text x="62" y="324" class="tx">下午去看房</text>
+  <text x="600" y="324" text-anchor="end" class="s">08:50</text>
+
+  <!-- matter block -->
+  <rect x="40" y="340" width="568" height="64" rx="8" class="mat"/>
+  <circle cx="54" cy="359" r="3.5" class="bullet"/>
+  <text x="66" y="364" class="t">◆ 给老王报价</text>
+  <text x="66" y="390" class="s">开头 12-05「跟老王说了，周五前给他报价」· 相关 2 块 ▸</text>
+  <text x="600" y="364" text-anchor="end" class="s">09:14</text>
+
+  <circle cx="74" cy="429" r="3" class="bullet"/>
+  <text x="86" y="434" class="tx">财务说数下周一给</text>
+  <circle cx="74" cy="463" r="3" class="bullet"/>
+  <rect x="84" y="451" width="128" height="21" rx="10" class="box-o"/>
+  <text x="148" y="466" text-anchor="middle" class="so">晚点再说 · 12-11</text>
+
+  <!-- back link curve -->
+  <path d="M46,372 C0,300 0,180 72,146" class="wire-d" marker-end="url(#a4)"/>
+
+  <!-- annotations -->
+  <text x="650" y="132" class="t">往回看</text>
+  <text x="650" y="152" class="s">说到这件事的原来的块，行尾有个淡淡的小标签：</text>
+  <text x="650" y="170" class="s">事项标题 + 后来跟进了几次。点开列出那几个</text>
+  <text x="650" y="188" class="s">事项块（日期和第一句评论），可以跳过去。</text>
+  <line x1="646" y1="146" x2="534" y2="140" class="wire" marker-end="url(#a4)"/>
+
+  <text x="650" y="330" class="t">事项块本身</text>
+  <text x="650" y="350" class="s">标题是 AI 现在的说法；字不能改，块能删。</text>
+  <text x="650" y="368" class="s">样子和普通块一眼能分开。</text>
+  <line x1="646" y1="344" x2="612" y2="358" class="wire" marker-end="url(#a4)"/>
+
+  <text x="650" y="400" class="t">往前看</text>
+  <text x="650" y="420" class="s">第二行是开头那块的原话和相关几块；</text>
+  <text x="650" y="438" class="s">点 ▸ 在原地展开来龙去脉，每块可以跳过去。</text>
+  <line x1="646" y1="414" x2="612" y2="392" class="wire" marker-end="url(#a4)"/>
+
+  <text x="650" y="474" class="t">下面的子块</text>
+  <text x="650" y="494" class="s">评论（普通的字）和回应（块的一种）。</text>
+  <line x1="646" y1="470" x2="216" y2="462" class="wire" marker-end="url(#a4)"/>
+</svg>
+</figure>
+<div class="cols" style="margin-top:16px">
+  <div class="col">
+    <h3>事项块上记两样</h3>
+    <ul class="lines">
+      <li><b>说的是哪件事项</b>：用来显示 AI 现在的标题。</li>
+      <li><b>那件事的开头块</b>：你自己写的那句。AI 把两件事并成一件、或者整个面板重新整理过，事项换了，靠开头块还能找回它现在属于哪件事。</li>
+      <li>块里的字是标题的一份副本，搜索和 <code>wb</code> 读的是它；AI 改了标题就跟着刷新，和第 17 步引用的副本一样。</li>
+    </ul>
+  </div>
+  <div class="col">
+    <h3>两头怎么连上</h3>
+    <ul class="lines">
+      <li><b>往前</b>（事项块 → 原来的块）：事项块记着事项，面板记着这件事的相关块。</li>
+      <li><b>往回</b>（原来的块 → 事项块）：不另存。显示时查一下：这块属于哪件事项，哪些事项块指着那件事。</li>
+      <li>事项块和它下面的字，天然算这件事的一部分，AI 不用再猜。</li>
+    </ul>
+  </div>
+</div>
+<div class="reject">同一件事接着按：如果页面最底下已经是这件事的事项块，新的评论和回应接在它下面，不再起一块。</div>
+
+<!-- 5 -->
+<h2><span class="num">5</span>面板</h2>
+<p class="lead">按钮和评论框都只是往页面底部写块。</p>
+<div class="mock">
+  <div class="mock-bar">事项 <span>还开着 2 · 没勾的待办 2</span></div>
+  <div class="mock-body">
+    <div class="sec">还开着</div>
+    <div class="card">
+      <h3>等 Codex 把 0.18.0 库的升级跑完</h3>
+      <div class="meta">等 Codex 跑完 · <b>6 天没动静</b></div>
+      <div class="lbl">开头</div>
+      <div class="quote">让 Codex 拿 0.18.0 打出来的库试一遍升级<span class="from">12-02 › onepage › 第 18c 步</span></div>
+      <div class="input"></div>
+      <div class="acts"><span>办完了</span><span>晚点再说</span><span>放下</span><span>不是事项</span></div>
+    </div>
+    <div class="sec">晚点的（到日子再出现）</div>
+    <div class="card">
+      <h3>给老王报价</h3>
+      <div class="meta">等财务给数，然后发给老王 · 12-12 要 · <b>晚点再说，12-11 回来</b></div>
+      <div class="lbl">开头</div>
+      <div class="quote">跟老王说了，周五前给他报价<span class="from">12-05 › 周会</span></div>
+      <div class="lbl">后来</div>
+      <ul class="lines">
+        <li><span class="time">12-06 15:20</span>财务那边先要一个大概的数</li>
+        <li><span class="time">12-08 09:14</span>财务说数下周一给<span class="from">你的评论</span></li>
+      </ul>
+      <div class="input"></div>
+      <div class="acts"><span>办完了</span><span>晚点再说</span><span>放下</span><span>不是事项</span></div>
+    </div>
+    <div class="sec">没勾的待办</div>
+    <div class="card">
+      <div class="todo"><div class="box-ck"></div><div>买显示器支架<div class="crumb" style="margin:0">12-07</div></div></div>
+      <div class="todo"><div class="box-ck"></div><div>回复房东续租的事<div class="crumb" style="margin:0">12-04 › 搬家</div></div></div>
+    </div>
+  </div>
+</div>
+
+<!-- 6 -->
+<h2><span class="num">6</span>AI 看到的同一样东西</h2>
+<p class="lead">两头的连接在文字里也有：原来的块行尾带 <code>〔事项 e1〕</code>，事项块写明 e1 和开头块。一次 <code>rg e1</code> 两头都找到。</p>
+<pre><span class="c">$ wb tail</span>
+# 12-05 周五
+- 周会 ^7c11 10:00
+  - 跟老王说了，周五前给他报价 ^a1b2 10:03  <span class="o">〔事项 e1〕</span>
+# 12-06 周六
+- 财务那边先要一个大概的数 ^c4e2 15:20  <span class="o">〔事项 e1〕</span>
+# 12-08 周一
+- 下午去看房 ^f0aa 08:50
+- <span class="o">〔事项 e1 给老王报价 · 开头 a1b2〕</span> ^f1c2 09:14
+  - 财务说数下周一给 ^f1c3 09:14
+  - <span class="g">〔回应 晚点再说 · 12-11〕</span> ^f1c4 09:14
+
+<span class="c">$ wb review</span>
+面板第 1 版，看到 12-06 23:10 为止。这次看到 12-08 09:30。
+
+<span class="o">还开着的事项（23 件）</span>
+[e1] 给老王报价
+     现在到哪了：等财务给数，然后发给老王
+     什么时候要：12-12
+     相关的块：开头 a1b2 · 后来 c4e2
+…
+
+<span class="o">那之后流水账的变化</span>
+新写的  12-08 09:14 [f1c2] 〔事项 e1 给老王报价 · 开头 a1b2〕
+          └ [f1c3] 财务说数下周一给
+          └ [f1c4] 〔回应 晚点再说 · 12-11〕
+改过的  [7f3c] 「问一下 Logseq 的做法」→「问过了，他们是因为文件同步才转的」
+勾上的  [b7c0] 「回复物业」</pre>
+
+<!-- 7 -->
+<h2><span class="num">7</span>路线图怎么变</h2>
+<div class="cols">
+  <div class="col old">
+    <h3>原来（第三组）</h3>
+    <ol start="19">
+      <li>作者 principals</li>
+      <li>第一次调用 Agent SDK</li>
+      <li>线索 threads</li>
+      <li>规则标记"很久没动静"</li>
+      <li>调度器、注意力预算、浮现记录</li>
+      <li>开场白</li>
+      <li>增量摘要</li>
+      <li>接下来干嘛</li>
+      <li>线索的"属于"关系、合并</li>
+    </ol>
+  </div>
+  <div class="col">
+    <h3>现在建议</h3>
+    <ol style="list-style:none;padding-left:0">
+      <li><b>18d</b> wb + skill，设置里手动装（已定）</li>
+      <li><b>19</b> <b>面板的存法</b> + <code>wb review</code> + skill 里写怎么整理；用 Claude Code 在你的真实笔记上整理，把准确度磨出来<br><span class="was">原 21、22</span></li>
+      <li><b>20</b> <b>面板、事项块、回应</b><br><span class="was">新的</span></li>
+      <li><b>21</b> <b>App 自己的 AI</b> 按时机整理，用同一套，只给它 <code>wb</code><br><span class="was">原 19、20</span></li>
+      <li><b>22–27</b> 很久没动静、调度和浮现记录、开场白、增量摘要、接下来干嘛、事项之间的"属于"<br><span class="was">原 22–27，顺序不变</span></li>
+    </ol>
+  </div>
+</div>
+
+<!-- 8 -->
+<h2><span class="num">8</span>已定</h2>
+<ol class="ask">
+  <li>回应（Response）是块的一种，四种，每件事项上都有：<b>办完了 · Done</b>、<b>晚点再说 · Later</b>（带一个日子）、<b>放下 · Drop</b>、<b>不是事项 · Not an item</b>。不回应就是还开着。</li>
+  <li>AI 判断办完了的事项上，多一个 <b>没办完 · Not done</b>：反驳 AI 的判断，也存成一块回应。你自己按错了"办完了"，删掉那块回应。</li>
+  <li>块上的三个操作：<b>算进… · Add to item…</b>、<b>另起事项 · New item</b>、<b>不属于这件 · Not part of this</b>。</li>
+  <li>叫法：事项 Item，事项块 Item block。</li>
+  <li>事项块记两样：说的是哪件事项，和那件事的开头块。</li>
+  <li>原来块上的小标签一直淡淡地显示。</li>
+  <li>路线图按图 7 重排。</li>
+</ol>
+
+<!-- 9 -->
+<h2><span class="num">9</span>一件事项从出现到结束</h2>
+<p class="lead">办完了、放下，都不是永远关上：你后来又写到它，它就回来。只有你自己的话能让它回来，AI 不会无缘无故把它翻出来。</p>
+<figure>
+<svg viewBox="0 0 960 340" role="img" aria-label="事项的一生">
+  <defs>
+    <marker id="a9" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ah"/></marker>
+  </defs>
+  <rect x="30" y="150" width="170" height="50" rx="8" class="box"/>
+  <text x="115" y="172" text-anchor="middle" class="t">AI 认出一件事</text>
+  <text x="115" y="191" text-anchor="middle" class="s">或你从某块起一件</text>
+
+  <rect x="300" y="150" width="170" height="50" rx="8" class="box-o"/>
+  <text x="385" y="172" text-anchor="middle" class="t">还开着</text>
+  <text x="385" y="191" text-anchor="middle" class="s">在面板上</text>
+
+  <rect x="300" y="272" width="170" height="50" rx="8" class="box"/>
+  <text x="385" y="294" text-anchor="middle" class="t">晚点再说</text>
+  <text x="385" y="313" text-anchor="middle" class="s">到那天回到面板</text>
+
+  <rect x="700" y="70" width="200" height="50" rx="8" class="box-g"/>
+  <text x="800" y="92" text-anchor="middle" class="t">办完了</text>
+  <text x="800" y="111" text-anchor="middle" class="s">面板上"刚办完的"留几天</text>
+
+  <rect x="700" y="150" width="200" height="50" rx="8" class="box"/>
+  <text x="800" y="172" text-anchor="middle" class="t">放下</text>
+  <text x="800" y="191" text-anchor="middle" class="s">同上</text>
+
+  <rect x="700" y="230" width="200" height="50" rx="8" class="box"/>
+  <text x="800" y="252" text-anchor="middle" class="t">不是事项</text>
+  <text x="800" y="271" text-anchor="middle" class="s">AI 看错了</text>
+  <text x="800" y="302" text-anchor="middle" class="s">你自己再提起，才会再出现</text>
+
+  <line x1="200" y1="175" x2="296" y2="175" class="wire" marker-end="url(#a9)"/>
+  <line x1="365" y1="200" x2="365" y2="268" class="wire" marker-end="url(#a9)"/>
+  <line x1="405" y1="270" x2="405" y2="204" class="wire" marker-end="url(#a9)"/>
+  <text x="355" y="240" text-anchor="end" class="s">你按晚点再说</text>
+  <text x="415" y="240" class="s">到了那天</text>
+
+  <line x1="470" y1="162" x2="696" y2="98" class="wire" marker-end="url(#a9)"/>
+  <text x="505" y="86" class="s">你按办完了；或 AI 看到了结果</text>
+  <line x1="470" y1="175" x2="696" y2="175" class="wire" marker-end="url(#a9)"/>
+  <text x="560" y="168" class="s">你按放下</text>
+  <line x1="470" y1="188" x2="696" y2="252" class="wire" marker-end="url(#a9)"/>
+  <text x="530" y="240" class="s">你按不是事项</text>
+
+  <path d="M790,68 C760,14 440,14 400,146" class="wire-d" marker-end="url(#a9)"/>
+  <text x="600" y="30" text-anchor="middle" class="s">你后来又写到它 · 按了没办完 · 删掉那块回应 → 又开着</text>
+</svg>
+</figure>
+<div class="cols" style="margin-top:16px">
+  <div class="col">
+    <h3>AI 判断办完了的时候</h3>
+    <ul class="lines">
+      <li>它要指出是哪一块说明了结果，比如 12-10「报价发过去了」。</li>
+      <li>面板上"刚办完的"里写着：AI 认为办完了，依据是那块。</li>
+      <li>不对就按"没办完"（只在 AI 判断的事项上有），这一下也是流水账里的一块回应。</li>
+    </ul>
+  </div>
+  <div class="col">
+    <h3>办完以后又写到它</h3>
+    <ul class="lines">
+      <li>还是同一个目标没达到（"老王嫌贵，要重报"）：这件事重新打开，面板上写着因为哪块。</li>
+      <li>是新的一件事（"老王又要了一份合同"）：另起一件，开头就是新写的那块，和旧的那件互相能看到。</li>
+      <li>按错了"办完了"：删掉那块回应就行，面板马上回到原样。</li>
+    </ul>
+  </div>
+</div>
+<p class="lead" style="margin-top:12px">回应四种：<b>办完了 · 晚点再说 · 放下 · 不是事项</b>，不回应就是还开着；AI 判断办完了的事项上另有 <b>没办完</b>。"放下"是真有这件事、你决定不办了；"不是事项"是 AI 看错了。分开记，才数得出 AI 认错了多少。</p>
+
+<!-- 10 -->
+<h2><span class="num">10</span>AI 弄错了，你怎么改</h2>
+<p class="lead">怎么改都是在流水账里写一块。能做成按钮的，面板马上变；只能用话说的，下次整理时 AI 照着改。</p>
+<div class="fix">
+  <div class="fix-row fix-head"><div>哪里错了</div><div>你做什么</div><div>流水账里多了什么</div><div>面板</div></div>
+  <div class="fix-row"><div><b>随口一句被当成了事</b></div><div>按"不是事项"</div><div>事项块 + 回应：不是事项</div><div class="now">马上下去</div></div>
+  <div class="fix-row"><div><b>一块漏了</b>：其实说的是某件事</div><div>在那块的小标签或块菜单上选"算进…"（Add to item…），挑一件</div><div>那件事的事项块，下面一个引用那块的子块</div><div class="now">马上出现在"后来"里</div></div>
+  <div class="fix-row"><div><b>某块该单独算一件事</b></div><div>块菜单上选"另起事项"（New item）</div><div>一个还没有标题的事项块，开头就是那块</div><div class="now">马上出现，标题等整理</div></div>
+  <div class="fix-row"><div><b>一块被算错了事</b></div><div>小标签上选"不属于这件"（Not part of this）</div><div>那件事的事项块下面一句评论：「((那块)) 跟这事无关」，程序替你写好</div><div class="later">下次整理拿掉</div></div>
+  <div class="fix-row"><div><b>意思理解错了</b>：标题、"现在到哪了"不对</div><div>在面板上写一句评论</div><div>事项块下面一句评论：「其实是要报两个方案」</div><div class="later">下次整理改</div></div>
+  <div class="fix-row"><div><b>两件其实是一件</b>，或一件其实是两件</div><div>写一句评论，引用另一件的开头</div><div>事项块下面一句评论</div><div class="later">下次整理并开或拆开</div></div>
+  <div class="fix-row"><div><b>整理一次全乱了</b></div><div>退回那次整理</div><div>什么都不多：只有面板退回上一版，流水账不动</div><div class="now">马上回到上一版</div></div>
+</div>
+<div class="cols" style="margin-top:16px">
+  <div class="col">
+    <h3>改过的不会被改回去</h3>
+    <ul class="lines">
+      <li>每次整理碰到一件事，<code>wb review</code> 都把你在它的事项块下写过的话全部列给 AI，不只是新写的那一次。你一个月前说的"跟这事无关"，AI 今天还看得到。</li>
+      <li>按钮做出来的（回应、"算进…"那个引用），程序会检查：AI 的改动违背它就被拒绝。</li>
+      <li>用话说的，靠 AI 读懂。面板上"现在到哪了"那句话会跟着变，你一看就知道它懂没懂。</li>
+    </ul>
+  </div>
+  <div class="col">
+    <h3>撤销你自己的操作</h3>
+    <ul class="lines">
+      <li>你的每个操作都是一块：删掉那块就撤销了。</li>
+      <li>删掉整个事项块，就是撤掉那一次的全部评论和回应。</li>
+    </ul>
+  </div>
+</div>
+
+<!-- 11 -->
+<h2><span class="num">11</span>一块以后能不能算进一件新的事</h2>
+<p class="lead">能。一块也可以同时算在几件事里，比如「跟老王说了报价，顺便约了下周吃饭」。</p>
+<div class="cols">
+  <div class="col">
+    <h3>旧块什么时候会被重新看</h3>
+    <ul class="lines">
+      <li><b>新写的话提到了它</b>：引用了它，或者它下面多了子块。它跟着变化进到下次整理。</li>
+      <li><b>它自己被改了</b>：改过的块也在变化里。</li>
+      <li><b>AI 认出一件新事时往回找</b>：用 <code>wb</code> 搜以前有没有提过，找到了就把那块认作开头。比如今天写「报价的事得赶紧了」，AI 搜出 12-05 那句当开头。</li>
+      <li><b>你说</b>：选"算进…"或"另起事项"（图 10）。</li>
+    </ul>
+  </div>
+  <div class="col">
+    <h3>不会发生的</h3>
+    <ul class="lines">
+      <li>AI 不会每次都把所有旧块翻一遍：花费只跟新写的有关。</li>
+      <li>没被新写的话碰到、也没被搜到的旧块，就留在原来的事里；要重新认，得有人提到它。</li>
+      <li>真想全部重来：删掉面板，从流水账从头整理一遍。你的回应和评论都在流水账里，一样不丢。</li>
+    </ul>
+  </div>
+</div>
+</main>
+
+</body>
+</html>
