@@ -31,6 +31,8 @@ contextBridge.exposeInMainWorld('wastebook', {
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
   /** Keep an image (its bytes, as a Uint8Array): { ok, image: { kind: 'image', file, w, h } } or { ok: false, error }. */
   putImage: (bytes) => ipcRenderer.invoke('image:put', bytes),
+  /** The first block of each day on the page, top to bottom: [{ day: 'YYYY-MM-DD', id }] (the day rail). */
+  days: () => ipcRenderer.invoke('page:days'),
   /** Call `fn` with the settings whenever they change (from the menu, say). Only the value crosses, never the event. */
   onSettings: (fn) => { ipcRenderer.on('settings:changed', (_e, s) => fn(s)); },
   /** Call `fn` when the menu asks the page to do something: 'settings' (open them). */

@@ -76,6 +76,24 @@ export function whenOf(ms: number, now = Date.now(), zone = clock.zone): string 
   return `${p.year}年${Number(p.month)}月${Number(p.day)}日`;
 }
 
+/** Monday 0 … Sunday 6 for the calendar day `day` (YYYY-MM-DD). Calendar arithmetic, no zone. */
+export function weekdayOf(day: string): number {
+  const [y, m, d] = day.split('-').map(Number) as [number, number, number];
+  return (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7;
+}
+
+/** How many days month `month` (YYYY-MM) has. */
+export function daysInMonth(month: string): number {
+  const [y, m] = month.split('-').map(Number) as [number, number];
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
+/** 12月7日 周一 for the calendar day `day` (YYYY-MM-DD). */
+export function dayName(day: string): string {
+  const [, m, d] = day.split('-').map(Number) as [number, number, number];
+  return `${m}月${d}日 周${'一二三四五六日'[weekdayOf(day)]}`;
+}
+
 /** A zone's offset from UTC now, as the settings show it: UTC+8, UTC−5, UTC+5:30, UTC. */
 export function offsetOf(zone: string, now = Date.now()): string {
   try {

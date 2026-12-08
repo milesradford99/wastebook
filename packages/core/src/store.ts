@@ -609,6 +609,18 @@ export class Store {
     return rows.reverse().map(toBlock);
   }
 
+  /**
+   * Every live top-level block's id and creation time, top to bottom (step
+   * 18c: which days the page has, for the day rail). Two columns per row,
+   * read straight off the sibling index: a year of a busy journal is a few
+   * thousand rows.
+   */
+  topTimes(): { id: string; createdAt: number }[] {
+    return (this.db
+      .prepare('SELECT id, created_at FROM blocks WHERE space_id = ? AND parent_id IS NULL AND deleted_at IS NULL ORDER BY order_key, id')
+      .all(this.spaceId) as { id: string; created_at: number }[]).map((r) => ({ id: r.id, createdAt: r.created_at }));
+  }
+
   /** The live children of each of these blocks, in order, in one query. Blocks with none are left out. */
   children(parentIds: string[]): Map<string, Block[]> {
     const out = new Map<string, Block[]>();

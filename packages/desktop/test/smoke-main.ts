@@ -70,7 +70,11 @@ type Action =
   | { waitImages: number } // until this many pictures on the page have loaded
   // Ask wb-file: from the page for the first picture's file, and for names and
   // places the main process must refuse; note in `looks` which of them loaded.
-  | { probeFiles: true };
+  | { probeFiles: true }
+  // The day rail (step 18c's review): move the mouse onto its marks; click
+  // a day in its calendar (scrolled into the calendar's view first).
+  | { railHover: true }
+  | { railPick: string };
 
 // A block's kind as Markdown would start its line (step 16c): '## ', '[ ] ', '[x] ', '> ', or nothing for text.
 const mark = (r: { type?: { kind: string; level?: number; done?: boolean } }): string =>
@@ -147,6 +151,23 @@ app.whenReady().then(async () => {
       pictures: [...document.querySelectorAll('.block > .image img')].map((i) => { const r = i.getBoundingClientRect(); return { natural: [i.naturalWidth, i.naturalHeight], shown: [Math.round(r.width), Math.round(r.height)] }; }),
       lightbox: !!document.querySelector('.lightbox'),
       captionHint: [...document.querySelectorAll('.line.caption-empty')].length,
+      settingsPin: !!document.querySelector('.settings-box input[type="checkbox"]'),
+      scrollbars: getComputedStyle(document.documentElement).scrollbarWidth,
+      rail: (() => {
+        const r = document.querySelector('.day-rail'); if (!r) return null;
+        const here = r.querySelector('.date.here')?.dataset.day ?? null;
+        const h = here ? document.querySelector('main h2[data-day="' + here + '"]') : null;
+        return { hidden: r.hidden, open: getComputedStyle(r.querySelector('.panel')).visibility === 'visible',
+          ticks: [...r.querySelectorAll('.tick')].map((t) => t.dataset.month + (t.classList.contains('here') ? '*' : '')),
+          months: [...r.querySelectorAll('.month')].map((m) => m.dataset.month + ':' + [...m.querySelectorAll('button.date')].map((d) => Number(d.dataset.day.slice(8))).join(',')),
+          here, headerTop: h ? Math.round(h.getBoundingClientRect().top) : null,
+          barBottom: Math.round(document.querySelector('.topbar').getBoundingClientRect().bottom) };
+      })(),
+      searchPanel: (() => {
+        const p = document.querySelector('.search-box:not([hidden]) .panel'); if (!p) return null;
+        const b = p.getBoundingClientRect();
+        return { centre: Math.round(b.left + b.width / 2), window: Math.round(innerWidth / 2), top: Math.round(b.top), animation: getComputedStyle(p).animationName, transform: getComputedStyle(p).transform };
+      })(),
     })`)),
   });
   for (const a of JSON.parse(process.env.WASTEBOOK_ACTIONS ?? '[]') as Action[]) {
@@ -193,6 +214,19 @@ app.whenReady().then(async () => {
         if (t > 5000) throw new Error(`only ${n} of ${a.waitImages} pictures loaded`);
         await sleep(50);
       }
+      continue;
+    }
+    if ('railHover' in a) {
+      const at = await js(`(() => { const b = document.querySelector('.day-rail .ticks').getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
+      wc.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
+      await sleep(300);
+      continue;
+    }
+    if ('railPick' in a) {
+      const at = await js(`(() => { const el = document.querySelector('.day-rail button.date[data-day="${a.railPick}"]'); el.scrollIntoView({ block: 'center' }); const b = el.getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
+      wc.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      wc.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      await sleep(500);
       continue;
     }
     if ('probeFiles' in a) {

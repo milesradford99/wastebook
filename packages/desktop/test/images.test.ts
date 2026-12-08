@@ -63,8 +63,8 @@ test('an image is kept once, under the hash of its bytes; anything else is refus
   assert.deepEqual(new Uint8Array(readFileSync(join(d, a.file))), png(1600, 900));
   putImage(d, png(1600, 900, 1));
   assert.equal(readdirSync(d).length, 2, 'other bytes, another file');
-  assert.throws(() => putImage(d, bytes('<svg/>')), /认不出/);
-  assert.throws(() => putImage(d, png(0, 10)), /大小/);
+  assert.throws(() => putImage(d, bytes('<svg/>')), /不支持的格式/);
+  assert.throws(() => putImage(d, png(0, 10)), /尺寸/);
   const big = new Uint8Array(MAX_IMAGE_BYTES + 1);
   big.set(png(10, 10));
   assert.throws(() => putImage(d, big), /太大/);
@@ -78,7 +78,7 @@ test('HEIC is turned into JPEG first, and kept as that JPEG', () => {
   assert.equal(asked, 1);
   assert.match(out.file, /\.jpg$/);
   assert.deepEqual([out.w, out.h], [3024, 4032]);
-  assert.throws(() => putImage(d, heic(), () => heic()), /认不出/, 'a conversion that gives no JPEG is refused');
+  assert.throws(() => putImage(d, heic(), () => heic()), /不支持的格式/, 'a conversion that gives no JPEG is refused');
 });
 
 test('the window gets image files and nothing else: no other names, no paths', () => {

@@ -3,7 +3,7 @@
 // (loading near an edge, unloading far from it), and
 // shows the blocks the top row sits in at the top of the window, and floats
 // the format bar over selected words.
-import type { Around, Command, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch } from '../rows.ts';
+import type { Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch } from '../rows.ts';
 import { SAVED, startAutosave, Unsaved } from './autosave.ts';
 import { rowsToDoc } from './doc.ts';
 import { createEditor, redrawTimes } from './editor.ts';
@@ -16,6 +16,7 @@ import { startPath } from './path.ts';
 import { linkOpener } from './marks.ts';
 import { forgetTargets, refs, startRefs } from './refs.ts';
 import { startSearch } from './search.ts';
+import { startRail } from './rail.ts';
 
 declare global {
   interface Window {
@@ -30,6 +31,7 @@ declare global {
       search(query: string, limit?: number): Promise<Found[]>;
       referrers(id: string): Promise<Found[]>;
       counts(ids: string[]): Promise<[string, number][]>;
+      days(): Promise<DayStart[]>;
       around(id: string): Around;
       // Step 18c: settings and images.
       settings(): Promise<Settings>;
@@ -71,7 +73,8 @@ async function start(): Promise<void> {
     refs.back = win.back; // ⌘[
     const search = startSearch(editor, api, (id) => refs.jump!(id)); // ⌘K
     // Step 18c: the top bar and the settings (⌘, from the menu), images in and out.
-    const chrome = startChrome(api, settings, { onZone: () => redrawTimes(editor), openSearch: () => search.open(), refocus: () => editor.commands.focus() });
+    const rail = startRail(editor, api, (id) => refs.jump!(id)); // the day rail on the right
+    const chrome = startChrome(api, settings, { onZone: () => { redrawTimes(editor); rail.refresh(); }, openSearch: () => search.open(), refocus: () => editor.commands.focus() });
     api.onSettings((s) => chrome.update(s));
     api.onCommand((c) => { if (c === 'settings') chrome.open(); });
     images.put = (bytes) => api.putImage(bytes);

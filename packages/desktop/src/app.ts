@@ -9,7 +9,7 @@ import { Store, systemZone } from '@wastebook/core';
 import { imageFile, ImageError, parseBytes, putImage } from './images.ts';
 import { APPEARANCES, THEMES, type Command, type ImageType, type PutImage, type Settings } from './rows.ts';
 import { loadLocal, parsePatch, saveLocal, type LocalSettings } from './settings.ts';
-import { CHUNK_ROWS, foldRequest, openLink, pageAfter, pageAround, pageBefore, parseAnchor, parseFold, parseId, parseIds, refCounts, referrersOf, refTargets, searchBlocks } from './page.ts';
+import { CHUNK_ROWS, dayStarts, foldRequest, openLink, pageAfter, pageAround, pageBefore, parseAnchor, parseFold, parseId, parseIds, refCounts, referrersOf, refTargets, searchBlocks } from './page.ts';
 import { applySave, parseBatch } from './save.ts';
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
@@ -132,7 +132,7 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
           try {
             win?.webContents.send('image:insert', putImage(filesDir, new Uint8Array(readFileSync(p))));
           } catch (e) {
-            void dialog.showMessageBox(win!, { type: 'warning', message: '这张图片放不进来', detail: `${p}\n${(e as Error).message}` });
+            void dialog.showMessageBox(win!, { type: 'warning', message: '无法插入图片', detail: `${p}\n${(e as Error).message}` });
           }
         }
       });
@@ -147,7 +147,7 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
     try {
       return { ok: true, image: putImage(filesDir, parseBytes(v)) };
     } catch (e) {
-      return { ok: false, error: e instanceof ImageError ? e.message : `放不进来：${(e as Error).message}` };
+      return { ok: false, error: e instanceof ImageError ? e.message : `无法插入：${(e as Error).message}` };
     }
   });
   if (!protocol.isProtocolHandled('wb-file')) {
@@ -183,6 +183,7 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
   ipcMain.handle('page:search', (_e, q: unknown, limit: unknown) => searchBlocks(store, q, limit ?? undefined));
   ipcMain.handle('page:referrers', (_e, id: unknown) => referrersOf(store, parseId(id)));
   ipcMain.handle('page:counts', (_e, ids: unknown) => refCounts(store, parseIds(ids)));
+  ipcMain.handle('page:days', () => dayStarts(store, store.timeZone() ?? systemZone())); // step 18c: the day rail
   // Synchronous, like fold: it may unfold the blocks the target sits in, and
   // the page replaces what it holds with the answer, so nothing may be typed
   // meanwhile.

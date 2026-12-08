@@ -447,7 +447,7 @@ export function startWindow(
     return true;
   };
   const misfit = (): false => {
-    notice.textContent = '前后的内容和库里对不上了（可能在别处改过），没有接着加载。关掉窗口重新打开就好。';
+    notice.textContent = '数据在别处改过，已停止加载。重新打开窗口可恢复。';
     edges.atTop = edges.atBottom = true; // stop loading
     return false;
   };
@@ -520,10 +520,10 @@ export function startWindow(
     const node = view.state.doc.nodeAt(pos);
     const id = node?.type.name === 'block' ? (node.attrs.blockId as string | null) : null;
     if (!node || id === null) return false;
-    const gone = (): false => { notice.textContent = '这一块在别处被删掉了，没能折叠或展开。关掉窗口重新打开就好。'; return false; };
+    const gone = (): false => { notice.textContent = '这一块已在别处删除，无法折叠或展开。'; return false; };
     if (collapse) {
       if (node.attrs.collapsed || node.childCount < 2) return false;
-      if (!autosave.clean()) { notice.textContent = '有块没存上，先不折叠：折起来的行会离开窗口，没存上的改动就丢了。'; return false; }
+      if (!autosave.clean()) { notice.textContent = '有块未保存，暂不折叠。'; return false; }
       const r = api.fold({ id, collapsed: true, fit: false });
       if (!r.ok) return gone();
       const line = () => view.dom.querySelector<HTMLElement>(`[data-block-id="${id}"] > .line`);
@@ -543,7 +543,7 @@ export function startWindow(
       const r = api.fold({ id, collapsed: false, fit: fitOnly || !autosave.clean() });
       if (!r.ok) {
         if (r.reason === 'gone') return gone();
-        if (!fitOnly) notice.textContent = '有块没存上，这一块里的内容又太多，先不展开：展开时窗口要先卸掉下面的行。';
+        if (!fitOnly) notice.textContent = '有块未保存，暂不展开。';
         return false;
       }
       const chain = chainOf(view.state.doc, id);
@@ -586,9 +586,9 @@ export function startWindow(
     const at = find(view.state.doc, id);
     if (at < 0 || view.state.doc.nodeAt(at)!.type.name !== 'block') {
       autosave.flush();
-      if (!autosave.clean()) { notice.textContent = '有块没存上，先不跳：跳过去时窗口要换成那一块附近的内容，没存上的改动会丢。'; return false; }
+      if (!autosave.clean()) { notice.textContent = '有块未保存，暂不跳转。'; return false; }
       const r = api.around(id);
-      if (!r.ok) { notice.textContent = '要去的那一块已经删掉了，或者在删掉的块里。'; if (lost?.id === id) lost = null; return false; }
+      if (!r.ok) { notice.textContent = '这一块已删除。'; if (lost?.id === id) lost = null; return false; }
       const tr = view.state.tr;
       jumpTr(tr, r);
       view.dispatch(tr);

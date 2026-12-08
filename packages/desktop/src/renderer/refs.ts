@@ -96,7 +96,7 @@ class RefView implements NodeView {
     this.dom.textContent = words === '' ? '空白的块' : words;
     this.dom.classList.toggle('gone', gone);
     this.dom.classList.toggle('empty', words === '');
-    this.dom.title = gone ? '这一块已经删掉了，这里显示的是它删掉前的字' : '';
+    this.dom.title = gone ? '已删除' : '';
   }
 
   ignoreMutation(): boolean { return true; }
@@ -295,7 +295,7 @@ class Picker {
     head.className = 'head';
     head.textContent = frame.head;
     this.el.append(head);
-    if (items.length === 0) {
+    if (items.length === 0 && hint !== '') {
       const p = document.createElement('div');
       p.className = 'hint';
       p.textContent = hint;
@@ -347,7 +347,6 @@ export function queryAt(state: EditorState): { from: number; to: number; query: 
   return m ? { from: $from.pos - m[0].length, to: $from.pos, query: m[1]! } : null;
 }
 
-const SEARCH_DELAY_MS = 80;
 const searchKey = new PluginKey('refSearch');
 
 export const RefSearch = Extension.create({
@@ -358,8 +357,7 @@ export const RefSearch = Extension.create({
     let picker: Picker | null = null;
     let dismissed = -1; // Escape: the box stays closed for the (( that starts here
     let asked = '';
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const close = () => { clearTimeout(timer); picker?.close(); asked = ''; };
+    const close = () => { picker?.close(); asked = ''; };
     const pick = (f: Found) => {
       const view = editor.view;
       const q = queryAt(view.state);
@@ -376,18 +374,16 @@ export const RefSearch = Extension.create({
       picker ??= Object.assign(new Picker('search'), { onPick: pick });
       const at = view.coordsAtPos(q.from);
       const words = q.query.trim();
-      if (words === '') { asked = ''; picker.show(at.left, at.bottom, [], '输入几个字，找要引用的块', { head: '引用一块' }); return; }
+      if (words === '') { asked = ''; picker.show(at.left, at.bottom, [], '', { head: '引用' }); return; }
       if (words === asked && picker.open) return;
       asked = words;
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        const self = view.state.selection.$from.node(-1)?.attrs.blockId as string | null | undefined;
-        void refs.api!.search(words).then((found) => {
-          if (asked !== words || !queryAt(view.state)) return; // typed on meanwhile, or the (( is gone
-          const pos = view.coordsAtPos(queryAt(view.state)!.from);
-          picker!.show(pos.left, pos.bottom, found.filter((f) => f.id !== self), '没有找到含这几个字的块', { head: '引用一块', query: words, keys: true });
-        });
-      }, SEARCH_DELAY_MS);
+      // Asked at once, as the search box does (step 18c's review): no waiting for typing to pause.
+      const self = view.state.selection.$from.node(-1)?.attrs.blockId as string | null | undefined;
+      void refs.api!.search(words).then((found) => {
+        if (asked !== words || !queryAt(view.state)) return; // typed on meanwhile, or the (( is gone
+        const pos = view.coordsAtPos(queryAt(view.state)!.from);
+        picker!.show(pos.left, pos.bottom, found.filter((f) => f.id !== self), '没有结果', { head: '引用', query: words, keys: true });
+      });
     };
     return [
       new Plugin({
@@ -426,7 +422,7 @@ function citedWidget(id: string, n: number): HTMLElement {
   const el = document.createElement('span');
   el.className = 'cited';
   el.textContent = String(n);
-  el.title = `${n} 处引用了这一块`;
+  el.title = `${n} 处引用`;
   el.dataset.of = id;
   el.addEventListener('mousedown', (e) => {
     e.preventDefault();
@@ -435,7 +431,7 @@ function citedWidget(id: string, n: number): HTMLElement {
     const r = el.getBoundingClientRect();
     void refs.api.referrers(id).then((list) => {
       listPicker ??= Object.assign(new Picker('referrers'), { onPick: (f: Found) => { listPicker!.close(); refs.jump?.(f.id); } });
-      listPicker.show(r.right - 400, r.bottom, list, '没有块引用它了', { head: list.length ? `${list.length} 处引用了这一块` : '引用了这一块的' });
+      listPicker.show(r.right - 400, r.bottom, list, '没有引用', { head: list.length ? `${list.length} 处引用` : '引用' });
     });
   });
   return el;

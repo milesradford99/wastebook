@@ -12,7 +12,6 @@ import { foundItem } from './refs.ts';
 
 /** How many blocks the box lists at most. */
 export const SEARCH_LIMIT = 20;
-const SEARCH_DELAY_MS = 80;
 
 export type SearchApi = { search(query: string, limit?: number): Promise<Found[]> };
 
@@ -34,7 +33,7 @@ export function startSearch(editor: Editor, api: SearchApi, go: (id: string) => 
   icon.className = 'icon';
   const input = document.createElement('input');
   input.type = 'text';
-  input.placeholder = '搜索写过的块';
+  input.placeholder = '搜索';
   input.spellcheck = false;
   input.autocomplete = 'off';
   const esc = document.createElement('kbd');
@@ -44,7 +43,7 @@ export function startSearch(editor: Editor, api: SearchApi, go: (id: string) => 
   list.className = 'results';
   const foot = document.createElement('div');
   foot.className = 'foot';
-  for (const [k, what] of [['↑↓', '选择'], ['↵', '跳过去'], ['esc', '关闭']] as const) {
+  for (const [k, what] of [['↑↓', '选择'], ['↵', '跳转'], ['esc', '关闭']] as const) {
     const span = document.createElement('span');
     const kbd = document.createElement('kbd');
     kbd.textContent = k;
@@ -58,7 +57,6 @@ export function startSearch(editor: Editor, api: SearchApi, go: (id: string) => 
   let items: Found[] = [];
   let chosen = 0;
   let asked = '';
-  let timer: ReturnType<typeof setTimeout> | undefined;
   let hadCaret = false;
 
   const mark = (scroll: boolean) => {
@@ -72,31 +70,32 @@ export function startSearch(editor: Editor, api: SearchApi, go: (id: string) => 
     list.replaceChildren(p);
     foot.hidden = true;
   };
+  const clear = () => { items = []; list.replaceChildren(); foot.hidden = true; };
   const show = (found: Found[], query: string) => {
     items = found;
     chosen = 0;
-    if (found.length === 0) { hint('没有找到含这几个字的块'); return; }
+    if (found.length === 0) { hint('没有结果'); return; }
     list.replaceChildren(...found.map((f, i) => foundItem(f, i, query)));
     foot.hidden = false;
     mark(true);
   };
+  // Asked at once on every change: a search takes a few milliseconds in the
+  // main process (step 18c measured under 6 ms on a year of blocks), so no
+  // waiting for typing to pause. An answer for words no longer in the box
+  // is dropped; what is shown stays until the newer answer replaces it.
   const run = () => {
     const words = input.value.trim();
-    clearTimeout(timer);
-    if (words === '') { asked = ''; items = []; hint('输入几个字，搜你写过的所有块'); return; }
+    if (words === '') { asked = ''; clear(); return; }
     if (words === asked) return;
     asked = words;
-    timer = setTimeout(() => {
-      void api.search(words, SEARCH_LIMIT).then((found) => {
-        if (box.hidden || input.value.trim() !== words) return; // typed on meanwhile, or closed
-        show(found, words);
-      });
-    }, SEARCH_DELAY_MS);
+    void api.search(words, SEARCH_LIMIT).then((found) => {
+      if (box.hidden || input.value.trim() !== words) return; // typed on meanwhile, or closed
+      show(found, words);
+    });
   };
 
   const close = (giveBack: boolean) => {
     if (box.hidden) return;
-    clearTimeout(timer);
     box.hidden = true;
     delete document.body.dataset.search;
     if (giveBack && hadCaret) editor.view.focus();

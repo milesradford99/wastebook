@@ -94,7 +94,11 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
   window.addEventListener('scroll', scrolled, { passive: true });
   scrolled();
 
-  const set = async (patch: SettingsPatch): Promise<void> => { update(await api.setSettings(patch)); };
+  // The page shows the change at once; the main process's answer (what was kept) follows a few milliseconds later.
+  const set = async (patch: SettingsPatch): Promise<void> => {
+    if (patch.timeZone === undefined) update({ ...s, ...patch });
+    update(await api.setSettings(patch));
+  };
 
   // ----- the settings box -----
   const box = document.createElement('div');
@@ -119,12 +123,11 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
   close.addEventListener('click', () => hide());
   head.append(title, close);
 
-  const section = (name: string, hint?: string): HTMLElement => {
+  const section = (name: string): HTMLElement => {
     const sec = document.createElement('section');
     const h = document.createElement('h4');
     h.textContent = name;
     sec.append(h);
-    if (hint) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = hint; sec.append(p); }
     panel.append(sec);
     return sec;
   };
@@ -149,7 +152,7 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
 
   // Theme: a small picture of each, drawn in its own colours (page.css reads
   // data-theme on the card as it does on the page).
-  const themes = section('主题', '照这几个 App 各自的默认样子做的，每个都有浅色和深色。');
+  const themes = section('主题');
   const grid = document.createElement('div');
   grid.className = 'themes';
   grid.setAttribute('role', 'radiogroup');
@@ -185,21 +188,10 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
   });
   themes.append(grid);
 
-  // The window.
-  const win = section('窗口');
-  const pinRow = document.createElement('label');
-  pinRow.className = 'switch-row';
-  const pinText = document.createElement('span');
-  pinText.textContent = '窗口置顶：总在其他窗口前面';
-  const pinBox = document.createElement('input');
-  pinBox.type = 'checkbox';
-  pinBox.className = 'switch';
-  pinBox.addEventListener('change', () => void set({ pinned: pinBox.checked }));
-  pinRow.append(pinText, pinBox);
-  win.append(pinRow);
+  // Pinning the window on top is not here: the bar's pin and the menu (⌘⇧P) do it (step 18c's review).
 
   // The time zone days are counted in.
-  const tz = section('日期与时间', '每天的分隔和每块的时间按这个时区算。这个设置跟着数据走，不跟着电脑走：出门在外也还是按它分日子。');
+  const tz = section('时区');
   const now = document.createElement('div');
   now.className = 'zone-now';
   const useSystem = document.createElement('button');
@@ -209,8 +201,8 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
   const filter = document.createElement('input');
   filter.type = 'search';
   filter.className = 'zone-filter';
-  filter.placeholder = '搜时区：Shanghai、Tokyo、New York、UTC…';
-  filter.setAttribute('aria-label', '搜时区');
+  filter.placeholder = '搜索时区';
+  filter.setAttribute('aria-label', '搜索时区');
   const list = document.createElement('div');
   list.className = 'zones';
   list.setAttribute('role', 'listbox');
@@ -242,21 +234,20 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
   const draw = (): void => {
     for (const b of segButtons) b.setAttribute('aria-checked', String(b.dataset.value === s.appearance));
     for (const c of cards) c.setAttribute('aria-checked', String(c.dataset.theme === s.theme));
-    pinBox.checked = s.pinned;
     now.replaceChildren();
     const z = document.createElement('strong');
     z.textContent = s.timeZone.replaceAll('_', ' ');
     const o = document.createElement('span');
     o.className = 'offset';
-    o.textContent = `${offsetOf(s.timeZone)} · 现在 ${timeOf(Date.now(), s.timeZone)}`;
+    o.textContent = `${offsetOf(s.timeZone)} · ${timeOf(Date.now(), s.timeZone)}`;
     now.append(z, o);
     useSystem.hidden = s.systemZone === s.timeZone;
-    useSystem.textContent = `改用这台电脑的时区（${s.systemZone.replaceAll('_', ' ')}，${offsetOf(s.systemZone)}）`;
+    useSystem.textContent = `使用系统时区（${s.systemZone.replaceAll('_', ' ')}，${offsetOf(s.systemZone)}）`;
     drawZones();
     pin.setAttribute('aria-pressed', String(s.pinned));
     const dark = isDark(s.appearance);
     mode.replaceChildren(dark ? ICONS.moon() : ICONS.sun());
-    mode.title = dark ? '换成浅色' : '换成深色';
+    mode.title = dark ? '切换到浅色' : '切换到深色';
     mode.setAttribute('aria-label', mode.title);
   };
 

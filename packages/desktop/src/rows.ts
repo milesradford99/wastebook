@@ -164,3 +164,6 @@ export type SaveResult =
       failed: { op: number; reason: 'conflict' | 'gone' | 'cycle' }[];
     }
   | { ok: false; error: string };
+
+/** The first top-level block of a day, for the day rail (step 18c): `day` YYYY-MM-DD in the zone set. */
+export type DayStart = { day: string; id: string };

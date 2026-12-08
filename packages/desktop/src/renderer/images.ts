@@ -62,7 +62,7 @@ export function imageTr(state: EditorState, image: ImageType): Transaction | nul
 /** Put the image in at the caret (see imageTr). False if it could not go there. */
 export function insertImage(view: EditorView, image: ImageType): boolean {
   const tr = imageTr(view.state, image);
-  if (!tr) { images.warn('先把光标放在一行里，再插入图片'); return false; }
+  if (!tr) { images.warn('光标不在行内，无法插入图片'); return false; }
   view.dispatch(tr);
   view.focus();
   return true;
@@ -116,7 +116,6 @@ function picture(image: ImageType): HTMLElement {
   img.style.setProperty('--shown-w', `${shownWidth(image.w, image.h)}px`);
   img.addEventListener('error', () => fig.classList.add('missing'));
   fig.append(img);
-  fig.title = '点一下看大图';
   fig.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
     e.preventDefault(); // the caret stays where it is

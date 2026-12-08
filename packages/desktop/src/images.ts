@@ -102,7 +102,7 @@ function exifTurned(t: Uint8Array): boolean {
 
 /** HEIC to JPEG, with macOS's own `sips` (no library). Elsewhere: refused. */
 export function heicToJpeg(b: Uint8Array): Uint8Array {
-  if (process.platform !== 'darwin') throw new ImageError('这台电脑转不了 HEIC 图片，请先存成 JPG 或 PNG');
+  if (process.platform !== 'darwin') throw new ImageError('无法转换 HEIC，请用 JPG 或 PNG');
   const dir = mkdtempSync(join(tmpdir(), 'wb-heic-'));
   try {
     writeFileSync(join(dir, 'in.heic'), b);
@@ -110,7 +110,7 @@ export function heicToJpeg(b: Uint8Array): Uint8Array {
     return new Uint8Array(readFileSync(join(dir, 'out.jpg')));
   } catch (e) {
     if (e instanceof ImageError) throw e;
-    throw new ImageError('这张 HEIC 图片转不成 JPG');
+    throw new ImageError('HEIC 转换失败');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -134,9 +134,9 @@ export function putImage(dir: string, bytes: Uint8Array, convert: (b: Uint8Array
   let b = bytes;
   let f = sniff(b);
   if (f === 'heic') { b = convert(b); f = sniff(b); }
-  if (f === null || f === 'heic') throw new ImageError('认不出这种图片：只收 PNG、JPG、GIF、WebP 和 HEIC');
+  if (f === null || f === 'heic') throw new ImageError('不支持的格式（支持 PNG、JPG、GIF、WebP、HEIC）');
   const size = sizeOf(b, f);
-  if (!size || size.w < 1 || size.h < 1 || size.w > 100_000 || size.h > 100_000) throw new ImageError('读不出这张图片的大小');
+  if (!size || size.w < 1 || size.h < 1 || size.w > 100_000 || size.h > 100_000) throw new ImageError('无法读取图片尺寸');
   const file = `${createHash('sha256').update(b).digest('hex')}.${f}`;
   const path = join(dir, file);
   if (!existsSync(path)) {

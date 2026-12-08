@@ -86,9 +86,9 @@ export function startAutosave(
 
     const refused = after.failedRows.length + after.problems;
     notice.textContent = after.error !== null
-      ? `保存出错：${after.error}。下次改动时会再试。`
+      ? `保存出错：${after.error}。下次改动时重试。`
       : refused > 0
-        ? `有 ${refused} 块没存上：它们在别处被改过或删掉了（比如在命令行里）。窗口里对它们的修改还在，但没写进库；关掉窗口重新打开，会看到库里的版本。`
+        ? `${refused} 块未保存：已在别处修改或删除。重新打开窗口可看到库里的版本。`
         : '';
   };
   const schedule = () => {

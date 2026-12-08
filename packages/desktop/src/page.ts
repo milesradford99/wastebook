@@ -1,7 +1,7 @@
 // What the window is given to show: plain values only, so nothing but data
 // crosses from the main process to the page.
-import { BLOCK_ID, NotFoundError, linkOk, hasMarks, plainText, type Block, type Content, type Kind, type OutlineRow, type Props, type Store } from '@wastebook/core';
-import type { Around, BlockType, FoldRequest, FoldResult, Found, PageBelow, PageChunk, PageRow, RefTarget } from './rows.ts';
+import { BLOCK_ID, NotFoundError, dayKey, linkOk, hasMarks, plainText, type Block, type Content, type Kind, type OutlineRow, type Props, type Store } from '@wastebook/core';
+import type { Around, BlockType, DayStart, FoldRequest, FoldResult, Found, PageBelow, PageChunk, PageRow, RefTarget } from './rows.ts';
 import { subtreeOf } from './renderer/doc.ts'; // pure, no imports at run time: shared with the page
 
 export type { PageBelow, PageChunk, PageRow };
@@ -229,4 +229,27 @@ export async function openLink(url: unknown, open: (url: string) => void | Promi
   if (!linkOk(url)) return false;
   await open(url);
   return true;
+}
+
+/**
+ * The first top-level block of each day, top to bottom (step 18c, the day
+ * rail): the same rule as the page's day headers, a new day wherever a
+ * top-level block was written on another day than the one above it. A day
+ * that comes back further down (a block moved there) is listed again, as
+ * its header is drawn again. Days are read in `zone`, a quarter hour at a
+ * time: every zone's offset is a whole number of quarter hours, so all the
+ * moments in one quarter fall on one day.
+ */
+export function dayStarts(store: Store, zone: string): DayStart[] {
+  const out: DayStart[] = [];
+  const quarter = new Map<number, string>();
+  let last = '';
+  for (const b of store.topTimes()) {
+    const q = Math.floor(b.createdAt / 900_000);
+    let day = quarter.get(q);
+    if (day === undefined) { day = dayKey(b.createdAt, zone); quarter.set(q, day); }
+    if (day !== last) out.push({ day, id: b.id });
+    last = day;
+  }
+  return out;
 }

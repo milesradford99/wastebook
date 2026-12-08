@@ -171,6 +171,23 @@
 - Themes (page.css) are sets of custom properties on `[data-theme]`, each with a dark variant in the one `prefers-color-scheme: dark` block; `nativeTheme.themeSource` decides dark. A theme changes colours, fonts and small parts only: every theme keeps the 24px line height, the 680px column and the heading line heights (34 / 30 / 26px). drag.ts, path.ts and the window tests place the pointer by line rects; a theme that moved lines would make the page jump on switching.
 - The window has no title bar (`titleBarStyle: 'hiddenInset'` on macOS): `.topbar` is the drag region (`-webkit-app-region: drag`; its buttons `no-drag`), `--bar-h` tall. Everything that measured from the top of the window measures from the bar's bottom: the path bar sits right under it, drag autoscroll, the format bar, the editor's `scrollMargin`. A new fixed element at the top must too.
 
+## Day rail and search speed (step 18c's review)
+
+- No scrollbars (`* { scrollbar-width: none }`): the day rail (renderer/rail.ts) is how you find your place. It lists days from `page:days` (`dayStarts` in page.ts: the first top-level block of each day, by the same rule as the day headers, in the zone set; `Store.topTimes` reads two columns off the sibling index). A day on the page is scrolled to; another goes through `refs.jump`, never a second way of loading the page. The quarter-hour cache in `dayStarts` is right only because every zone's offset is a whole number of quarter hours; `test/rail.test.ts` checks it in +5:45 and +5:30 zones.
+- The search box and the (( box ask the main process on every change, with no delay (a search there takes a few milliseconds on a year of blocks); an answer for words no longer typed is dropped. Do not add a debounce back: it was most of the delay you could feel.
+- Centre a floating panel with `left: 0; right: 0; margin: 0 auto`, never `transform: translateX(-50%)`: an entrance animation that moves it sets `transform` and replaces the centring while it runs, so the panel slides in sideways.
+- Keeping the window on top lives in the top bar and the menu only, not in the settings box.
+
+## Words on screen (step 18c's review)
+
+Every string the user can see (`textContent`, `title`, `placeholder`, `aria-label`, CSS `content`, notices, dialogs, menu labels) says what a thing is or what happened, in as few words as that takes.
+- A label names the thing or the action: 搜索, 时区, 使用系统时区, 展开（⌘↓）.
+- A notice says what happened and, only if you must do something, what: 有块未保存，暂不跳转。 Not why the program works that way.
+- No happy talk: no welcome, praise, reassurance or selling (就好, 轻松, 照这几个 App 的样子做的, 每个都有…).
+- No metadiscourse: no words about the interface or how to use it (输入几个字，搜…, 点一下看大图, 这个设置跟着数据走…). An empty box stays empty; a tooltip is the action and its key.
+- The reasons go in code comments, this file and the build log, never on screen.
+- Before each commit, read every new or changed visible string against this list.
+
 ## Editor (Tiptap, ADR 0002)
 
 - One document. A `block` node holds its `line` first, then the blocks under it (`line block*`), mirroring `parent_id`. The document (and a stub) is `block+ | (stub block*)`: `block+` stays first, because ProseMirror fills gaps with the first type listed.

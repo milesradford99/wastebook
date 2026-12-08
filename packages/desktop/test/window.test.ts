@@ -75,7 +75,7 @@ test('the window shows the bottom of the page in an editor, nested, and the page
   assert.equal(seen.atBottom, true, 'opens at the bottom, where you left off');
   assert.equal(seen.focusedAtOpen, true, 'ready to type at once');
   assert.equal(seen.notice, '', 'nothing to warn about');
-  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'onSettings', 'onCommand', 'onInsertImage'] });
+  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'onSettings', 'onCommand', 'onInsertImage'] });
 });
 
 test('typing goes into the line; Enter at the end starts a new block below', { skip }, async () => {
@@ -167,7 +167,7 @@ test('a block changed somewhere else meanwhile is not overwritten: it is marked,
   ]);
   assert.deepEqual(seen.db, ['命令行里改的', '第二句，这句没人动过']);
   assert.deepEqual(seen.rows.map((r) => r.unsaved), [true, false]);
-  assert.match(seen.notice, /没存上/);
+  assert.match(seen.notice, /未保存/);
 });
 
 test('undo after a save: the undone text is saved too', { skip }, async () => {
@@ -409,7 +409,7 @@ test('in development the window loads the page from Vite\'s server; when the pag
     assert.equal(seen.urlAtEnd, url, 'and went nowhere else, not even elsewhere on the dev server');
     assert.equal(seen.rows.at(-1)!.text, '第 4 句，刷新前刚打的', 'after the reload, it is on the page: it was saved as the page went');
     assert.equal(seen.db.at(-1), '第 4 句，刷新前刚打的');
-    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
+    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
     assert.deepEqual(seen.logs.filter((l) => /Content.Security.Policy|Refused/i.test(l)), [], 'nothing the CSP had to refuse');
   } finally {
     await server.close();
@@ -550,11 +550,12 @@ test('a short page that grows past the window when a block unfolds (and shrinks 
   store.fold(big.id, true);
   store.close();
   const seen = await open(db, [{ measure: true }, { toggle: 1 }, { measure: true }, { toggle: 1 }, { measure: true }]);
-  // Where scrollbars are always shown (a mouse plugged in, or the macOS
-  // setting), the page gets one as it grows past the window. Its column
-  // must not move when that happens.
+  // The page grows past the window and shrinks back: its column must not
+  // move. There is no scrollbar to take room (step 18c's review), even where
+  // the system always shows them.
   const [a, b, c] = seen.lefts;
-  assert.deepEqual([a!.left, b!.left, c!.left], [a!.left, a!.left, a!.left], `the column stays put (scrollbar ${a!.scrollbar} → ${b!.scrollbar} → ${c!.scrollbar} px)`);
+  assert.deepEqual([a!.left, b!.left, c!.left], [a!.left, a!.left, a!.left], 'the column stays put');
+  assert.deepEqual([a!.scrollbar, b!.scrollbar, c!.scrollbar], [0, 0, 0], 'no scrollbar');
 });
 
 test('drag a block by its bullet, with the mouse: before a row, or in it as its first child; Escape lets go without moving; undo puts it back', { skip }, async () => {
@@ -930,7 +931,7 @@ test('a block not saved (changed elsewhere, marked 未存) stops a jump: the win
   ]);
   const mine = seen.rows.find((r) => r.text === '会被别处改的，我的改动');
   assert.ok(mine?.unsaved, 'still on the page, marked');
-  assert.match(seen.notice, /先不跳/);
+  assert.match(seen.notice, /暂不跳转/);
   assert.ok(!seen.rows.some((r) => r.text === '很久以前的事'), 'the window was not replaced');
 });
 
@@ -944,12 +945,12 @@ test('⌘K opens the search box; blocks whose own words match come first, each w
   store.add(text('最后一行'), { now: at(7, 9, 1) });
   store.close();
   const empty = await open(db, [{ wait: 300 }, { key: 'k', meta: true }]);
-  assert.deepEqual(empty.search, { value: '', focused: true, items: ['输入几个字，搜你写过的所有块'], chosen: -1, where: [] });
+  assert.deepEqual(empty.search, { value: '', focused: true, items: [], chosen: -1, where: [] }, 'nothing typed: just the field');
   const box = await open(db, [{ wait: 300 }, { key: 'k', meta: true }, { type: '回复报价' }, { wait: 400 }]);
   assert.deepEqual(box.search, { value: '回复报价', focused: true, items: ['周五前给王总回复报价', '王总问起 周五前给王总回复报价'], chosen: 0, where: ['和王总的合作', ''] },
     'the block itself first, though the one that refers to it is newer');
   const none = await open(db, [{ wait: 300 }, { key: 'k', meta: true }, { type: '没有这句' }, { wait: 400 }]);
-  assert.deepEqual(none.search?.items, ['没有找到含这几个字的块']);
+  assert.deepEqual(none.search?.items, ['没有结果']);
   // Enter: to the block, 300 rows up, inside a folded block.
   const went = await open(db, [{ wait: 300 }, { key: 'k', meta: true }, { type: '回复报价' }, { wait: 400 }, { key: 'Enter' }, { wait: 400 }]);
   assert.equal(went.search, null);
@@ -987,7 +988,9 @@ test('typing after the caret\'s row left the page goes back there: the caret whe
 // ----- Step 18c: settings, themes, the time zone, images -----
 
 type Look = { pinned: boolean; themeSource: string; theme: string; bg: string; font: string; headers: string[]; days: string[]; times: string[]; pinPressed: string | null; settingsOpen: boolean; checkedTheme: string | null;
-  pictures: { natural: number[]; shown: number[] }[]; lightbox: boolean; captionHint: number };
+  pictures: { natural: number[]; shown: number[] }[]; lightbox: boolean; captionHint: number; settingsPin: boolean;
+  rail: { hidden: boolean; open: boolean; ticks: string[]; months: string[]; here: string | null; headerTop: number | null; barBottom: number } | null;
+  searchPanel: { centre: number; window: number; top: number; animation: string; transform: string } | null; scrollbars: string };
 type Seen18c = Seen & { looks: Look[]; files: string[]; settingsFile: unknown; zone: string | null };
 
 test('settings: the zone set on first open is the computer\'s; days and times follow the zone set; the menu changes the theme, keeps the window on top, turns it dark; all kept', { skip }, async () => {
@@ -1019,6 +1022,7 @@ test('settings: the zone set on first open is the computer\'s; days and times fo
   assert.notEqual(bear!.bg, '', 'drawn');
   assert.deepEqual([pinned!.pinned, pinned!.pinPressed, pinned!.themeSource], [true, 'true', 'dark']);
   assert.deepEqual([settings!.settingsOpen, settings!.checkedTheme], [true, 'bear'], '⌘, opens the settings, the theme in use checked');
+  assert.equal(settings!.settingsPin, false, 'keeping the window on top is the bar\'s and the menu\'s, not the settings\'');
   assert.equal(closed!.settingsOpen, false, 'Escape closes them');
   assert.deepEqual(seen.settingsFile, { appearance: 'dark', theme: 'bear', pinned: true }, 'this computer\'s settings, in the file next to the database');
   assert.deepEqual(seen.logs.filter((l) => /Content Security Policy|Refused/.test(l)), []);
@@ -1050,4 +1054,40 @@ test('images: a screenshot pasted with ⌘V is a block of its own, kept as a fil
   assert.deepEqual(probed, { good: true, otherHost: false, inFolder: false, notAHash: false, upAndOut: false, database: false },
     'wb-file: answers only for a kept image file, by its name, at img/: no other place, name or path');
   assert.deepEqual(seen.logs.filter((l) => /Content Security Policy|Refused|Failed to load/.test(l) && !/404/.test(l)), []);
+});
+
+test('the day rail: a mark per month, the month being read darker; hovering opens a calendar of the days with blocks; a click goes to the day, loaded or not', { skip }, async () => {
+  const { db, store } = scratch();
+  const days: [number, number][] = [[10, 3], [10, 20], [11, 5], [11, 6], [12, 1], [12, 7]];
+  store.transaction(() => {
+    for (const [m, d] of days) for (let i = 0; i < 30; i++) store.add(text(`${m} 月 ${d} 日第 ${i} 句`), { now: new Date(2026, m - 1, d, 9, i).getTime() });
+  });
+  store.close();
+  const seen = await open(db, [
+    { look: true },
+    { railHover: true }, { look: true },
+    { railPick: '2026-10-03' }, { wait: 300 }, { look: true },
+    { railHover: true }, { railPick: '2026-12-01' }, { wait: 300 }, { look: true },
+    { key: 'k', meta: true }, { wait: 300 }, { look: true },
+  ]) as Seen18c;
+  const [first, hovered, far, near, search] = seen.looks.map((l) => l.rail!);
+  assert.equal(first!.hidden, false);
+  assert.equal(first!.open, false, 'closed until hovered');
+  assert.deepEqual(first!.ticks, ['2026-10', '2026-11', '2026-12*'], 'reading the bottom: December');
+  assert.equal(first!.here, '2026-12-07');
+  assert.equal(hovered!.open, true);
+  assert.deepEqual(hovered!.months, ['2026-10:3,20', '2026-11:5,6', '2026-12:1,7'], 'only the days that have blocks can be clicked');
+  assert.equal(far!.open, false, 'a pick closes the calendar');
+  assert.equal(far!.here, '2026-10-03', 'October 3rd was not on the page: jumped there');
+  assert.equal(far!.headerTop, far!.barBottom + 8, 'its header right under the top bar');
+  assert.deepEqual(far!.ticks, ['2026-10*', '2026-11', '2026-12']);
+  assert.equal(near!.here, '2026-12-01');
+  assert.equal(near!.headerTop, near!.barBottom + 8);
+  const panel = seen.looks[4]!.searchPanel!;
+  assert.ok(Math.abs(panel.centre - panel.window) <= 1, `the search box is centred (${panel.centre} vs ${panel.window})`);
+  assert.equal(panel.top, search!.barBottom + 10, 'it hangs from the top bar');
+  assert.equal(panel.animation, 'drop-in');
+  assert.equal(panel.transform, 'none', 'centred by its margins: a transform would be replaced while it drops in, and the box would slide in sideways');
+  assert.equal(seen.looks[0]!.scrollbars, 'none', 'no scrollbar, even where the system always shows them');
+  assert.deepEqual(seen.logs.filter((l) => /Content Security Policy|Refused|Error/.test(l)), []);
 });
