@@ -421,5 +421,51 @@ test('step 20: a review through wb, read only as the skill runs it: check writes
   ]);
   assert.equal(wb('log').trim().split('\n').length, 2, 'the notes: not a word written');
   const help = ro('help');
-  for (const c of ['items', 'review check', 'review done', 'review back', 'review list']) assert.match(help, new RegExp(`wb ${c}\\b`), c);
+  for (const c of ['items', 'review', 'review check', 'review done', 'review back', 'review list']) assert.match(help, new RegExp(`wb ${c}\\b`), c);
+});
+
+test('step 21: wb review gathers what a review reads: how, the panel, what changed since it last read, and what the user said on the items that touches', async () => {
+  const { writeFileSync } = await import('node:fs');
+  const { Store, text } = await import('@wastebook/core');
+  const db = db0();
+  const wb = on(db);
+  wb('add', '答应老王周五前把报价发过去');
+  wb('add', '周末去爬山？');
+  const [quote] = wb('tail').trim().split('\n').map(parse);
+  wb('add', '--under', quote!.ref, '财务说数要等周四');
+  const ro = on(db, { WASTEBOOK_READONLY: '1' });
+
+  const first = ro('review');
+  assert.match(first, /^Hand it in with "based_on": 0, "seen": 3 /m);
+  assert.match(first, /^HOW TO REVIEW$/m);
+  assert.match(first, /^THE PANEL: empty/m);
+  assert.match(first, /^\+ \d{4}-.*  答应老王周五前把报价发过去$/m, 'the first review reads everything, all new');
+  assert.match(first, /^\+ \d{4}-.*  周末去爬山？$/m);
+
+  const file = join(mkdtempSync(join(tmpdir(), 'wb-')), 'review.json');
+  writeFileSync(file, JSON.stringify({ based_on: 0, seen: 3, items: [{ item: '+q', title: '给老王报价', why: '答应了' }],
+    blocks: [{ item: '+q', block: quote!.ref, role: 'start', why: '答应的那句' }] }));
+  ro('review', 'done', file);
+  const code = /^([0-9a-f]{6})  open  给老王报价$/m.exec(ro('items'))![1]!;
+  const quiet = ro('review');
+  assert.match(quiet, /^Hand it in with "based_on": 1, "seen": 3 /m);
+  assert.match(quiet, /^WHAT CHANGED SINCE #3: nothing\.$/m, 'the next review reads only what came after');
+  assert.match(quiet, new RegExp(`^${code}  open  给老王报价$`, 'm'));
+  assert.doesNotMatch(quiet, /start {4}/, 'an item nothing touched comes without its blocks');
+
+  wb('add', '--under', quote!.ref, '老王嫌贵，要重报');
+  const s = new Store(db);
+  const item = s.panel()!.items[0]!.id;
+  const ib = s.add(text('给老王报价'), { kind: 'item', props: { item, start: s.idsEndingWith(quote!.ref)[0]! } });
+  s.add(text('等他回'), { parent: ib.id, kind: 'response', props: { answer: 'later', day: '2026-12-20' } });
+  s.close();
+  const busy = ro('review');
+  assert.match(busy, /^Hand it in with "based_on": 1, "seen": 6 /m);
+  assert.match(busy, new RegExp(`^  \\d{4}-.*  ${quote!.ref}  r1  答应老王周五前把报价发过去  〔item ${code}: start〕$`, 'm'), 'what it sits in, unmarked, with its item');
+  assert.match(busy, /^\+ \d{4}-.*      老王嫌贵，要重报$/m);
+  assert.match(busy, new RegExp(`^    start    ${quote!.ref}  答应老王周五前把报价发过去$`, 'm'), 'a touched item comes with its blocks');
+  assert.match(busy, /answered: later 2026-12-20/);
+  assert.match(busy, /^WHAT THE USER SAID ON THESE ITEMS/m);
+  assert.match(busy, new RegExp(`^  \\d{4}-.*  \\{item from ${quote!.ref}\\} 给老王报价  〔item ${code}〕$`, 'm'));
+  assert.doesNotMatch(busy, /周末去爬山|财务说数要等周四/, 'what did not change is not read again, not even beside what did');
 });

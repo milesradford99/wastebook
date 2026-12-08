@@ -6,10 +6,10 @@
 // earlier version did, as one more version. The tables and their triggers are
 // migration 12 (store.ts); the triggers keep versions whole and unchanged,
 // and this file keeps them meaningful.
-import { BLOCK_ID } from './content.ts';
+import { BLOCK_ID, refsOf } from './content.ts';
 import { uuidv7 } from './ids.ts';
 import type { Answer } from './kind.ts';
-import { PANEL_BLOCKS_SQL, PANEL_ITEMS_SQL, type Store } from './store.ts';
+import { PANEL_BLOCKS_SQL, PANEL_ITEMS_SQL, type Block, type Store } from './store.ts';
 import { dayOk } from './time.ts';
 
 export const STATES = ['open', 'done', 'dropped', 'gone'] as const;
@@ -142,7 +142,7 @@ export function shown(store: Store, n: number): { items: Map<string, ItemRow>; w
 // What each answer leaves an item as. The AI may change it only by pointing
 // at something the user wrote after answering (decision 7: your words win;
 // decision 8: only your words bring an item back).
-const ANSWER_STATE: Record<Answer, State> = { done: 'done', later: 'open', drop: 'dropped', not_item: 'gone', not_done: 'open' };
+export const ANSWER_STATE: Record<Answer, State> = { done: 'done', later: 'open', drop: 'dropped', not_item: 'gone', not_done: 'open' };
 
 const isText = (v: unknown): v is string => typeof v === 'string';
 const said = (v: unknown): v is string => isText(v) && v.trim() !== '';
@@ -337,4 +337,58 @@ export function versions(store: Store): { n: number; createdAt: number; seen: nu
 /** Every item id the panel has ever had: wb names items by their endings, as it does blocks. */
 export function itemIds(store: Store): string[] {
   return (store.db.prepare('SELECT DISTINCT id FROM items WHERE space_id = ?').all(store.spaceId) as { id: string }[]).map((r) => r.id);
+}
+
+/** How a block changed since a review last read the notes (step 21). */
+export type Changed = 'new' | 'changed' | 'moved' | 'restored' | 'deleted';
+
+/**
+ * What a review has to read (step 21, ADR 0004 decision 9): the blocks that
+ * changed after op `seen` (made, edited, moved, restored, deleted; not
+ * folded: that is how the window shows a block), only those still in sight
+ * or deleted themselves; the older blocks the changed ones refer to; and
+ * the items it touches: an item whose block changed, got something new
+ * under it or was referred to, and an item whose item block (or anything
+ * under one) changed. Blocks made and deleted since are left out.
+ */
+export function sinceSeen(store: Store, seen: number, n: number): { changed: Map<string, Changed>; referred: string[]; touched: Set<string> } {
+  const ops = store.db.prepare(`SELECT entity_id, kind FROM ops WHERE space_id = ? AND lseq > ? AND entity = 'block' AND kind != 'fold' ORDER BY lseq`)
+    .all(store.spaceId, seen) as { entity_id: string; kind: string }[];
+  const kinds = new Map<string, Set<string>>();
+  for (const o of ops) (kinds.get(o.entity_id) ?? kinds.set(o.entity_id, new Set()).get(o.entity_id)!).add(o.kind);
+  const changed = new Map<string, Changed>();
+  const blocks = new Map<string, Block>();
+  for (const [id, k] of kinds) {
+    const b = store.get(id);
+    if (!b) continue;
+    if (b.deletedAt !== null) {
+      if (!k.has('create')) changed.set(id, 'deleted');
+      continue;
+    }
+    const up = store.ancestors(id);
+    if (up.some((a) => a.deletedAt !== null)) continue; // out of sight: something above it is deleted
+    blocks.set(id, b);
+    changed.set(id, k.has('create') ? 'new' : k.has('update') ? 'changed' : k.has('restore') ? 'restored' : 'moved');
+  }
+  const referred = new Set<string>();
+  for (const b of blocks.values()) for (const r of refsOf(b.content)) if (!changed.has(r) && store.get(r)) referred.add(r);
+
+  // Which items these touch: through the blocks the panel counts toward them, and through item blocks.
+  const owners = new Map<string, string[]>(); // block → items it counts toward
+  for (const [k, role] of rowsAt(store, n).blocks) {
+    if (role === null) continue;
+    const [item, block] = k.split(' ') as [string, string];
+    (owners.get(block) ?? owners.set(block, []).get(block)!).push(item);
+  }
+  const touched = new Set<string>();
+  const touch = (b: Block) => {
+    for (const item of owners.get(b.id) ?? []) touched.add(item);
+    if (b.kind === 'item') touched.add(b.props.item!);
+  };
+  for (const id of [...changed.keys(), ...referred]) {
+    const b = store.get(id)!;
+    touch(b);
+    if (changed.get(id) !== 'deleted' && !referred.has(id)) for (const a of store.ancestors(id)) touch(a); // something new under it
+  }
+  return { changed, referred: [...referred], touched };
 }

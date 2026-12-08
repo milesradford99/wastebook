@@ -70,10 +70,10 @@ export function skillFiles(src: SkillSource): { 'SKILL.md': string; wb: string }
   const skill = [
     '---',
     `name: ${SKILL_NAME}`,
-    "description: The user's notes in Wastebook, one endless page written like a journal (流水账). Use to read or search their notes, to-dos and journal, or when they mention Wastebook. Read only.",
+    "description: The user's notes in Wastebook, one endless page written like a journal (流水账), and its panel of the things they have to do or are waiting on. Use to read or search their notes, to-dos and journal, to review the notes into the panel (整理, 更新面板), or when they mention Wastebook. Never writes the notes.",
     '---',
     '',
-    `Run \`${sh(join(dir, 'wb'))} help\` first: it says how to read the notes, and the rules to keep.`,
+    `Run \`${sh(join(dir, 'wb'))} help\` first: it says how to read the notes, how to review them into the panel, and the rules to keep.`,
     '',
   ].join('\n');
   return { 'SKILL.md': skill, wb };

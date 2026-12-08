@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { longRefs, MIN_REF } from './refs.ts';
 import { readHandIn } from './hand-in.ts';
-import { Store, ConflictError, CycleError, NotFoundError, NewerDatabaseError, MigrationError, text, plainText, dayKey, dayOk, clockTime, systemZone, zoneOk, type Block, type Content, type Kind, type Place, type Props, type Answer, KindError, checkReview, handIn, goBack, shown, answers, versions, itemIds, lastLseq, ReviewError, type Review, type ItemRow, type Problem } from '@wastebook/core';
+import { Store, ConflictError, CycleError, NotFoundError, NewerDatabaseError, MigrationError, text, plainText, dayKey, dayOk, clockTime, systemZone, zoneOk, type Block, type Content, type Kind, type Place, type Props, type Answer, KindError, checkReview, handIn, goBack, shown, answers, versions, itemIds, lastLseq, sinceSeen, ReviewError, type Review, type ItemRow, type Problem } from '@wastebook/core';
 
 // `npm run package` builds this file into the app and defines this as true
 // (package.ts). Run from there, wb finds the data where the app keeps it
@@ -110,6 +110,10 @@ THE PANEL
                          state, title, due day, now: where it stands, next: one
                          small step, answered: the user's newest answer on the
                          panel, and its blocks (start, mention, result)
+  wb review              what a review reads, and how to do one: the panel,
+                         what changed in the notes since it last read them,
+                         what the user said on the items that touches. Start
+                         every review here; it gives based_on and seen
   wb review check [file] try a review (JSON, from the file or stdin): every
                          problem, or what the panel would become. Writes nothing
   wb review done [file]  hand it in: written as the next version, whole, or not
@@ -268,6 +272,136 @@ function blockGlance(store: Store, id: string): string {
   if (!b) return `${ref(id)}  (not in these notes)`;
   const w = plainText(b.content).replaceAll('\n', ' ');
   return `${ref(id)}  ${[...w].length > GLANCE ? [...w].slice(0, GLANCE).join('') + '…' : w}${b.deletedAt !== null ? '  (deleted)' : ''}`;
+}
+
+// One item of the panel as wb items prints it (step 20): its line, then
+// where it stands, the user's newest answer and its blocks, indented.
+function printItem(store: Store, p: ReturnType<typeof shown>, said: ReturnType<typeof answers>, id: string, row: ItemRow, withBlocks = true): void {
+  console.log(`${itemRef(id)}  ${row.state}  ${row.title}${row.due ? `  · due ${row.due}` : ''}`);
+  if (row.progress) console.log(`${INDENT}now: ${row.progress}`);
+  if (row.nextStep) console.log(`${INDENT}next: ${row.nextStep}`);
+  const a = said.get(id);
+  if (a) console.log(`${INDENT}answered: ${ANSWER_WORDS[a.answer]}${a.day ? ' ' + a.day : ''}  ${stamp(a.createdAt)}  (${ref(a.blockId)})${p.ruling.has(id) ? `  newer than this item's row (version ${p.written.get(id)}): the state is the answer's` : ''}`);
+  if (!withBlocks) return;
+  for (const [k, role] of p.blocks) {
+    if (role === null || !k.startsWith(id + ' ')) continue;
+    console.log(`${INDENT}${role.padEnd(9)}${blockGlance(store, k.slice(id.length + 1))}`);
+  }
+}
+
+// How to review: what `wb review` puts in front of what it gathered (step
+// 21). It is the task, read exactly when doing it; wb help says how to hand
+// one in. Written for an agent reading it cold.
+const HOW = `HOW TO REVIEW
+  The panel holds items: things the user has to do, or is waiting on someone
+  for. Not ideas, wishes, notes on what they read, or things already done
+  when written. When unsure, leave it out: a short true panel beats a long one.
+  Read what changed below, with the panel, and hand in only what changes:
+  - a new item: a title (a few words, in the notes' language), its start
+    block, progress (where it stands, and whose move it is), due only when
+    the words name a day, next_step (one small thing to start right away)
+  - news on an item: attach the block (mention), update progress, next_step
+  - it is done: state done, attach the block that says so (result), next_step ""
+  - the user let it go: dropped, next_step ""; two items are one: merge
+  - an item the user answered: write progress to match their answer, and
+    keep its state unless they wrote something newer (then attach that)
+  - why: quote or name the words it rests on
+  What is below may not be enough: wb show, wb search and wb day reach the
+  rest of the notes. Never write into the notes.`;
+
+// What a review reads (step 21, ADR 0004 decision 3): the panel's newest
+// version, what changed in the notes after it read them, and everything the
+// user said on the items that touches. The next review starts where this one
+// handed in, so it reads only what came after (decision 9).
+const CLOSED_DAYS = 30;
+function bundle(store: Store): void {
+  const v = versions(store)[0];
+  const n = v?.n ?? 0;
+  const seen = v?.seen ?? 0;
+  const now = lastLseq(store);
+  console.log(`wb review: what to read for the next version of the panel.`);
+  console.log(`Hand it in with "based_on": ${n}, "seen": ${now} (wb review check, then wb review done; wb help, THE PANEL).`);
+  console.log('');
+  console.log(HOW);
+  console.log('');
+  const p = shown(store, n);
+  const said = answers(store);
+  const { changed, referred, touched } = sinceSeen(store, seen, n);
+  const tags = new Map<string, string[]>(); // block → '〔item code: role〕'
+  for (const [k, role] of p.blocks) {
+    if (role === null) continue;
+    const [item, block] = k.split(' ') as [string, string];
+    if (p.items.get(item)?.state === 'gone') continue;
+    (tags.get(block) ?? tags.set(block, []).get(block)!).push(`${itemRef(item)}: ${role}`);
+  }
+  const tag = (b: Block) => {
+    const t = [...(tags.get(b.id) ?? []), ...(b.kind === 'item' ? [`${itemRef(b.props.item!)}`] : [])];
+    return t.length > 0 ? `  〔item ${t.join('; ')}〕` : '';
+  };
+
+  if (!v) console.log('THE PANEL: empty, no review handed in yet.');
+  else {
+    console.log(`THE PANEL: version ${n}, ${stamp(v.createdAt)}${v.agent ? `, by ${v.agent}` : ''}; it read the notes up to #${seen}.`);
+    console.log('Items what changed touches come with their blocks; the rest without (wb items prints them).');
+    const rowAt = new Map(versions(store).map((x) => [x.n, x.createdAt]));
+    const since = Date.now() - CLOSED_DAYS * 86_400_000;
+    const closed: string[] = [];
+    for (const [id, row] of p.items) {
+      if (row.state === 'open' || (row.state !== 'gone' && touched.has(id))) {
+        console.log('');
+        printItem(store, p, said, id, row, touched.has(id));
+      } else if (row.state !== 'gone' && (rowAt.get(p.written.get(id)!) ?? 0) >= since) {
+        closed.push(`${itemRef(id)}  ${row.state}  ${row.title}`);
+      }
+    }
+    if (closed.length > 0) {
+      console.log('');
+      console.log(`Closed in the last ${CLOSED_DAYS} days (wb items all for every one):`);
+      for (const c of closed) console.log(INDENT + c);
+    }
+  }
+  console.log('');
+
+  // What changed, where it sits: marked lines, and the lines they sit in.
+  const shownIds = new Set<string>();
+  for (const [id, how] of changed) {
+    if (how === 'deleted') continue;
+    shownIds.add(id);
+    for (const a of store.ancestors(id)) shownIds.add(a.id);
+  }
+  const live = [...changed.values()].filter((h) => h !== 'deleted').length;
+  console.log(live === 0 ? `WHAT CHANGED SINCE #${seen}: nothing.` : `WHAT CHANGED SINCE #${seen}: + new  ~ changed  > moved  ^ restored; unmarked: what it sits in.`);
+  const MARK: Record<string, string> = { new: '+', changed: '~', moved: '>', restored: '^' };
+  const walk = (level: Block[], depth: number): void => {
+    const kids = store.children(level.map((b) => b.id));
+    for (const b of level) {
+      const how = changed.get(b.id);
+      console.log(`${how ? MARK[how] : ' '} ${line(b, depth)}${tag(b)}`);
+      walk((kids.get(b.id) ?? []).filter((k) => shownIds.has(k.id)), depth + 1);
+    }
+  };
+  walk(store.topTimes().filter((t) => shownIds.has(t.id)).map((t) => store.get(t.id)!), 0);
+  const deleted = [...changed].filter(([, h]) => h === 'deleted').map(([id]) => store.get(id)!);
+  if (deleted.length > 0) {
+    console.log('');
+    console.log('DELETED SINCE THEN (in the trash):');
+    for (const b of deleted) console.log(`- ${line(b)}${tag(b)}${where(store, b)}`);
+  }
+  if (referred.length > 0) {
+    console.log('');
+    console.log('OLDER BLOCKS WHAT CHANGED REFERS TO:');
+    for (const id of referred) { const b = store.get(id)!; console.log(`  ${line(b)}${tag(b)}${where(store, b)}`); }
+  }
+
+  // Everything the user said on the items this touches, not only what is new.
+  const words = [...touched].filter((id) => p.items.has(id) || said.has(id));
+  if (words.length > 0) {
+    console.log('');
+    console.log('WHAT THE USER SAID ON THESE ITEMS (their item blocks and all under them, oldest first):');
+    const ibs = store.db.prepare(`SELECT id FROM blocks WHERE space_id = ? AND kind = 'item' AND deleted_at IS NULL
+      AND json_extract(props, '$.item') IN (SELECT value FROM json_each(?)) ORDER BY created_at, rid`).all(store.spaceId, JSON.stringify(words)) as { id: string }[];
+    for (const { block, depth } of store.outline(ibs.map((r) => store.get(r.id)!), { insideFolded: true })) console.log(`  ${line(block, depth)}${tag(block)}`);
+  }
 }
 
 // A hand-in comes from a file, or from stdin (no file, or '-').
@@ -502,15 +636,7 @@ if (cmd === 'add') {
     for (const [id, row] of p.items) {
       if (row.state === 'gone' || (args[0] !== 'all' && row.state !== 'open')) continue;
       console.log('');
-      console.log(`${itemRef(id)}  ${row.state}  ${row.title}${row.due ? `  · due ${row.due}` : ''}`);
-      if (row.progress) console.log(`${INDENT}now: ${row.progress}`);
-      if (row.nextStep) console.log(`${INDENT}next: ${row.nextStep}`);
-      const a = said.get(id);
-      if (a) console.log(`${INDENT}answered: ${ANSWER_WORDS[a.answer]}${a.day ? ' ' + a.day : ''}  ${stamp(a.createdAt)}  (${ref(a.blockId)})${p.ruling.has(id) ? `  newer than this item's row (version ${p.written.get(id)}): the state is the answer's` : ''}`);
-      for (const [k, role] of p.blocks) {
-        if (role === null || !k.startsWith(id + ' ')) continue;
-        console.log(`${INDENT}${role.padEnd(9)}${blockGlance(store, k.slice(id.length + 1))}`);
-      }
+      printItem(store, p, said, id, row);
     }
     store.close();
   }
@@ -552,8 +678,12 @@ if (cmd === 'add') {
       console.log(`${String(v.n).padStart(4)}  ${stamp(v.createdAt)}  ${what}  read up to #${v.seen}${v.agent ? `  by ${v.agent}` : ''}`);
     }
     store.close();
+  } else if (sub === undefined) {
+    const store = open();
+    bundle(store);
+    store.close();
   } else {
-    fail('wb review: usage: wb review check|done [file] | back [version] | list');
+    fail('wb review: usage: wb review [check|done [file] | back [version] | list]');
   }
 } else if (cmd === 'help' || cmd === undefined) {
   console.log(READ_HELP.replace('<db>', dbPath) + (readOnly ? '' : WRITE_HELP));

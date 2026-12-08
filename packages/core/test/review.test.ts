@@ -6,7 +6,7 @@
 // they wrote after answering.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Store, text, uuidv7, checkReview, handIn, goBack, answers, shown, versions, lastLseq, ReviewError, type HandIn, type Answer } from '../src/index.ts';
+import { Store, text, uuidv7, checkReview, handIn, goBack, answers, shown, sinceSeen, versions, lastLseq, ReviewError, type HandIn, type Answer } from '../src/index.ts';
 
 const T0 = Date.UTC(2026, 11, 7, 2);
 const at = (min: number) => T0 + min * 60_000;
@@ -206,4 +206,50 @@ test('going back: one more version that shows what the earlier one showed, and r
   handIn(s, { basedOn: 4, seen: 0, items: [{ id: item.lease, title: '回房东续租', state: 'open', why: '重新整理' }],
     blocks: [{ item: item.lease, block: lease.id, role: 'start', why: '房东那句' }] });
   assert.equal(s.panel()!.items.length, 1, 'a gone item can come back');
+});
+
+test('what a review reads (step 21): the blocks that changed after it last read, what they refer to, and the items that touches', () => {
+  const { s, quote, wait, lease, sent, hike, item } = first();
+  const tmp = s.add(text('先删后恢复'), { now: at(40) });
+  s.delete(tmp.id, 1, at(41));
+  const seen = lastLseq(s);
+  const quiet = s.add(text('一句无关的话'), { now: at(50) });
+  const under = s.add(text('老王嫌贵，要重报'), { parent: quote.id, now: at(51) }); // new under an item's start block
+  s.edit(hike.id, 1, text('周末去爬山？约了小李'), at(52));
+  s.move(sent.id, 1, { parent: hike.id }, at(53));
+  s.fold(lease.id, true, at(54)); // folding is the window's, not a change
+  const gone = s.add(text('写错了'), { now: at(55) });
+  s.delete(gone.id, 1, at(56)); // made and deleted since: nothing to read
+  s.delete(wait.id, 1, at(57)); // an item's mention, deleted
+  const refers = s.add({ v: 1, runs: [{ t: '回头看 ' }, { t: '房东问续租', r: lease.id }] }, { now: at(58) });
+  s.restore(tmp.id, 2, at(60));
+  const ib = s.add(text('回房东续租'), { kind: 'item', props: { item: item.lease, start: lease.id }, now: at(61) });
+
+  const r = sinceSeen(s, seen, 1);
+  assert.deepEqual(Object.fromEntries([...r.changed].map(([id, h]) => [s.get(id)!.content.runs.map((x) => x.t).join(''), h])), {
+    '一句无关的话': 'new', '老王嫌贵，要重报': 'new', '周末去爬山？约了小李': 'changed', '报价发给老王了': 'moved',
+    '财务说数要等周四': 'deleted', '回头看 房东问续租': 'new', '先删后恢复': 'restored', '回房东续租': 'new',
+  });
+  assert.ok(!r.changed.has(gone.id) && !r.changed.has(lease.id), 'made-and-deleted, and folded, are left out');
+  assert.deepEqual(r.referred, [lease.id], 'the older block a new one refers to');
+  assert.deepEqual([...r.touched].sort(), [item.lease, item.quote].sort(), 'quote: a block under its start, and its deleted mention; lease: referred to, and an item block');
+  void quiet; void under; void refers; void ib;
+
+  // Nothing since: nothing to read, nothing touched.
+  const none = sinceSeen(s, lastLseq(s), 1);
+  assert.deepEqual([none.changed.size, none.referred.length, none.touched.size], [0, 0, 0]);
+  // Each way of touching an item, alone.
+  const alone = (write: () => void) => { const m = lastLseq(s); write(); return [...sinceSeen(s, m, 1).touched]; };
+  assert.deepEqual(alone(() => s.add(text('财务又说了一句'), { parent: quote.id })), [item.quote], 'something new under its block');
+  assert.deepEqual(alone(() => s.add(text('回房东续租'), { kind: 'item', props: { item: item.lease, start: lease.id } })), [item.lease], 'an item block for it');
+  assert.deepEqual(alone(() => s.add({ v: 1, runs: [{ t: '答应老王', r: quote.id }] })), [item.quote], 'its block referred to');
+  assert.deepEqual(alone(() => s.edit(quote.id, 1, text('答应老王周五前把报价发过去（改过）'))), [item.quote], 'its block changed');
+  assert.deepEqual(alone(() => s.add(text('无关'))), [], 'nothing of it');
+
+  // Out of sight: under a block deleted since, nothing is read but the deleted block.
+  const parent = s.add(text('一整段'), { now: at(70) });
+  const mark = lastLseq(s);
+  s.add(text('段里新写的'), { parent: parent.id, now: at(71) });
+  s.delete(parent.id, 1, at(72));
+  assert.deepEqual([...sinceSeen(s, mark, 1).changed.values()], ['deleted']);
 });
