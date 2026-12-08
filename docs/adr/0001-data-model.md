@@ -71,7 +71,7 @@ blocks (
 )
 
 -- 解读层（ADR 0004 起：threads、memberships 换成事项和相关的块，全是 AI 写的，
---   你的回应和评论在 blocks 里；facts、schedule 先不做；summaries 留到第 25 步）
+--   你的回应和评论在 blocks 里；facts、schedule 先不做；summaries 留到第 32 步）
 threads (
   id, space_id, title,
   state,                     -- doing|in_flight|idea|later|done|dropped|note
