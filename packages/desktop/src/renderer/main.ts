@@ -62,6 +62,8 @@ async function start(): Promise<void> {
     // The settings first (step 18c): the theme, and the zone the day headers and times are in.
     const settings = await api.settings();
     applySettings(settings);
+    // Step 22: the panel, before the page, so the page starts below it from the first frame.
+    const panel = startPanel(api, await api.panel(), settings, (id) => refs.jump?.(id) ?? false);
     const chunk = await api.before(null);
     const editor = createEditor(page, rowsToDoc(chunk.rows, chunk.context), [Unsaved]);
     const autosave = startAutosave(editor, chunk, window.wastebook, notice);
@@ -81,9 +83,8 @@ async function start(): Promise<void> {
     const search = startSearch(editor, api, (id) => refs.jump!(id)); // ⌘K
     // Step 18c: the top bar and the settings (⌘, from the menu), images in and out.
     const rail = startRail(editor, api, (id) => refs.jump!(id)); // the day rail on the right
-    const panel = startPanel(api, (id) => refs.jump!(id)); // step 22: the panel, from the top bar
-    const chrome = startChrome(api, settings, { onZone: () => { redrawTimes(editor); rail.refresh(); panel.redraw(); }, openSearch: () => search.open(), refocus: () => editor.commands.focus() });
-    api.onSettings((s) => chrome.update(s));
+    const chrome = startChrome(api, settings, { onZone: () => { redrawTimes(editor); rail.refresh(); panel.redraw(); }, openSearch: () => search.open(), refocus: () => editor.commands.focus(), lead: panel.button });
+    api.onSettings((s) => { chrome.update(s); panel.update(s); });
     api.onCommand((c) => { if (c === 'settings') chrome.open(); });
     images.put = (bytes) => api.putImage(bytes);
     images.warn = (msg) => { notice.textContent = msg; setTimeout(() => { if (notice.textContent === msg) notice.textContent = ''; }, 6000); };

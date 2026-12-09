@@ -27,7 +27,7 @@ Move or change nodes in place (`ReplaceAroundStep`, attribute steps, `replaceSel
 ## Geometry everything measures from
 
 - A line is 24px; the column 680px; headings 34 / 30 / 26px. `--lh` is a block's first-line height: bullet, time, fold toggle and to-do box sit in its middle. Each level is 1.5em further in (a nested block moves left by half its `--pad`). drag.ts, path.ts and the window tests place the pointer from line rects: never change a line's own box for looks (the caret's background is `.line.editing::before`). Every theme keeps this geometry.
-- The window has no title bar: `.topbar` (`--bar-h`) is the drag region. Anything that measured from the window's top measures from the bar's bottom; a new fixed element at the top must too.
+- The window has no title bar: `.topbar > .bar` (`--bar-h`) is the drag region. Under it, inside `.topbar`, the panel (step 22); `--top-h` is both. Anything that measured from the window's top measures from `.topbar`'s bottom; a new fixed element at the top must too.
 - Centre a floating panel with `left: 0; right: 0; margin: 0 auto`, never `transform: translateX(-50%)` (an entrance animation replaces it).
 - No scrollbars anywhere; the day rail is how you find your place.
 - Icons (top bar, format bar, / menu) come from `icons.ts`: one 16px line set, one stroke width. Never text or a font as an icon.

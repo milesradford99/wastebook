@@ -59,7 +59,7 @@ export function applySettings(s: Settings): void {
  * Start the top bar and the settings box. `onZone` runs when the time zone
  * changed (the page draws its days and times again); `openSearch` is ⌘K's box.
  */
-export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () => void; openSearch: () => void; refocus: () => void }): { open(): void; update(s: Settings): void } {
+export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () => void; openSearch: () => void; refocus: () => void; lead?: HTMLElement }): { open(): void; update(s: Settings): void } {
   let s = first;
   const bar = document.querySelector<HTMLElement>('.topbar')!;
   const tools = document.createElement('div');
@@ -67,12 +67,13 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
   const pin = button('pin', '窗口置顶（⌘⇧P）', ICONS.pin(), () => void set({ pinned: !s.pinned }));
   const mode = button('mode', '', ICONS.sun(), () => void set({ appearance: isDark(s.appearance) ? 'light' : 'dark' }));
   tools.append(
+    ...(opts.lead ? [opts.lead] : []), // the panel's button (step 22), right before the rest
     button('find', '搜索（⌘K）', ICONS.search(), () => opts.openSearch()),
     pin,
     mode,
     button('gear', '设置（⌘,）', ICONS.gear(), () => open()),
   );
-  bar.append(tools);
+  bar.querySelector('.bar')!.append(tools); // the bar's row; the panel grows under it (step 22)
   // Room for the window's buttons only where the system draws them in the bar (macOS).
   if (!/Mac/.test(navigator.userAgent)) bar.classList.add('no-lights');
   const scrolled = (): void => { bar.classList.toggle('scrolled', window.scrollY > 0); };

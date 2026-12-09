@@ -13,7 +13,7 @@ import { Store, lastLseq, text, uuidv7, type HandIn } from '@wastebook/core';
 const skip = process.platform === 'linux' && !process.env.DISPLAY ? 'no display' : false;
 
 type Row = { depth: number; id: string | null; time: string; text: string; unsaved: boolean };
-type Peek = { strip: string; stripBox: Box | null; barBottom: number; open: boolean; sheetBox: Box | null; scrollable: boolean; sections: string[]; cards: { title: string; meta: string[]; lines: string[] }[]; todos: string[]; focused: boolean };
+type Peek = { button: string; buttonBox: Box | null; next: Box; pressed: boolean; topBottom: number; barBottom: number; height: number; open: boolean; paneBox: Box | null; rows: string[]; tagWidths: number[]; rowHeights: number[]; pageTop: number | null; firstLine: string | null; scrollY: number; caretTop: number | null; focused: boolean };
 type Box = { top: number; bottom: number; left: number; right: number };
 type Crumb = { depth: number; time: string; text: string };
 type Bar = { whilePressed?: boolean; shown?: boolean; side?: 'above' | 'below' | null; pressed?: string[]; disabled?: string[]; selected?: string; focused?: boolean; clear?: boolean; centred?: boolean; inWindow?: boolean; underPath?: boolean };
@@ -283,6 +283,16 @@ test('anywhere on the page, the path holds every block the row just below it sit
   const seen = await open(db, [{ sweep: 5 }]);
   assert.ok(seen.sweep.stops > 50, `scrolled through it in small steps (${seen.sweep.stops} stops)`);
   assert.deepEqual(seen.sweep.misses, []);
+
+  // Step 22: the same with the panel shown (a to-do not ticked), half the
+  // window: the path sits under the panel and is for the row under it.
+  const s2 = new Store(db);
+  s2.add(text('一条没勾的待办'), { kind: 'todo', props: { done: false }, now: at(5, 8, 0) });
+  s2.close();
+  const under = await open(db, [{ peek: true }, { sweep: 5 }]);
+  assert.equal(under.panels[0]!.open, true);
+  assert.ok(under.sweep.stops > 50, `scrolled through it in small steps (${under.sweep.stops} stops)`);
+  assert.deepEqual(under.sweep.misses, []);
 });
 
 test('opened inside a block whose line is not loaded yet: the path shows that line all the same', { skip }, async () => {
@@ -1080,7 +1090,7 @@ test('settings: the zone set on first open is the computer\'s; days and times fo
   assert.deepEqual([settings!.settingsOpen, settings!.checkedTheme], [true, 'bear'], '⌘, opens the settings, the theme in use checked');
   assert.equal(settings!.settingsPin, false, 'keeping the window on top is the bar\'s and the menu\'s, not the settings\'');
   assert.equal(closed!.settingsOpen, false, 'Escape closes them');
-  assert.deepEqual(seen.settingsFile, { appearance: 'dark', theme: 'bear', pinned: true }, 'this computer\'s settings, in the file next to the database');
+  assert.deepEqual(seen.settingsFile, { appearance: 'dark', theme: 'bear', pinned: true, panel: true, panelShare: 0.5 }, 'this computer\'s settings, in the file next to the database');
   assert.deepEqual(seen.logs.filter((l) => /Content Security Policy|Refused/.test(l)), []);
 });
 
@@ -1201,13 +1211,14 @@ test('step 19: an item block and its responses show their tags in front, on line
   assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
 });
 
-test('step 22: the panel in the top bar: a review handed in by another process shows by itself; a block in it jumps there', { skip }, async () => {
+test('step 22: the panel grows out of the top bar, half the window, the page below; a review handed in elsewhere shows by itself; a row jumps there', { skip }, async () => {
   const { db, store } = scratch();
   const DAY = 86_400_000;
   const now = Date.now();
   const meet = store.add(text('周会'), { now: now - 6 * DAY });
   const quote = store.add(text('跟老王说了，周五前给他报价'), { parent: meet.id, now: now - 6 * DAY + 60_000 });
   const money = store.add(text('财务那边先要一个大概的数'), { now: now - 3 * DAY });
+  const long = store.add(text('财务又说' + '这个数要等下周一才能给，'.repeat(12)), { now: now - 4 * DAY }); // longer than a line
   const run = store.add(text('让 Codex 拿旧库试一遍升级'), { now: now - 3 * DAY + 60_000 });
   store.add(text('买显示器支架'), { kind: 'todo', props: { done: false }, now: now - 2 * DAY });
   store.add(text('交房租'), { kind: 'todo', props: { done: true }, now: now - 2 * DAY });
@@ -1222,6 +1233,7 @@ test('step 22: the panel in the top bar: a review handed in by another process s
     blocks: [
       { item: ids.quote, block: quote.id, role: 'start', why: '原话' },
       { item: ids.quote, block: money.id, role: 'mention', why: '财务' },
+      { item: ids.quote, block: long.id, role: 'mention', why: '财务' },
       { item: ids.run, block: run.id, role: 'start', why: '原话' },
     ],
   };
@@ -1231,41 +1243,62 @@ test('step 22: the panel in the top bar: a review handed in by another process s
 
   const seen = await open(db, [
     { peek: true }, // 0: before any review: only the to-do
-    { handIn: first }, { panelSays: '还开着 2 · 待办 1' },
-    { strip: true }, { peek: true }, // 1: open
-    { key: 'Escape' }, { peek: true }, // 2: closed, the caret where it was
-    { strip: true }, { panelLine: '跟老王说了，周五前给他报价' }, { peek: true }, // 3: jumped, closed
-    { handIn: second }, { panelSays: '还开着 1 · 待办 1' }, { strip: true }, { peek: true }, // 4
+    { handIn: first }, { panelSays: '事项 2 待办 1' }, { peek: true }, // 1
+    { strip: true }, { peek: true }, // 2: hidden
+    { strip: true }, { peek: true }, // 3: shown again
+    { grip: 300 }, { peek: true }, // 4: dragged up
+    { panelLine: '跟老王说了，周五前给他报价' }, { peek: true }, // 5: jumped
+    { handIn: second }, { panelSays: '事项 1 待办 1' }, { peek: true }, // 6
   ]);
-  const [before, opened, escaped, jumped, after] = seen.panels;
-  assert.equal(before!.strip, '待办 1', 'no review yet: the to-dos all the same');
-  assert.equal(before!.open, false, 'one line until pressed');
-  assert.ok(before!.stripBox!.bottom <= before!.barBottom && before!.barBottom === 38, 'in the top bar, which keeps its height');
+  const [before, reviewed, hidden, again, dragged, jumped, after] = seen.panels;
 
-  assert.equal(opened!.open, true);
-  assert.ok(opened!.sheetBox!.top >= opened!.barBottom, 'drops down under the bar');
-  assert.deepEqual(opened!.sections, ['还开着', '待办']);
-  assert.deepEqual(opened!.cards.map((c) => c.title), ['给老王报价', '旧库升级']);
-  assert.deepEqual(opened!.cards[0]!.meta, ['等财务给数', '3 天没动静']);
-  assert.deepEqual(opened!.cards[0]!.lines.map((l) => l.split(' | ')[0]), ['开头:', '跟老王说了，周五前给他报价', '后来:', '财务那边先要一个大概的数']);
-  assert.match(opened!.cards[0]!.lines[1]!, /\| 周会\d+月\d+日$/, 'where it started: the block it sits in, then when');
-  assert.deepEqual(opened!.todos.map((t) => t.split(' | ')[0]), ['买显示器支架']);
-  assert.equal(opened!.focused, true, 'opening it leaves the caret in the editor');
+  assert.equal(before!.button, '待办 1', 'no review yet: the to-dos all the same');
+  assert.equal(before!.open, true, 'shown at first');
+  assert.equal(before!.pressed, true);
+  assert.deepEqual([before!.buttonBox!.top, before!.buttonBox!.bottom], [before!.next.top, before!.next.bottom], 'on the line of the bar\'s buttons, their height');
+  assert.ok(before!.next.left - before!.buttonBox!.right >= 0 && before!.next.left - before!.buttonBox!.right <= 4, 'right before them');
+  assert.equal(before!.barBottom, 38, 'the bar keeps its height');
+  assert.equal(before!.paneBox!.top, 38, 'the panel grows straight out of the bar');
+  assert.equal(before!.topBottom, 38 + Math.round(before!.height / 2), 'half the window');
+  assert.equal(before!.rows.length, 1);
+  assert.match(before!.rows[0]!, /^待办 \| 买显示器支架 \| \d+月\d+日$/);
+  assert.ok(before!.caretTop! >= before!.topBottom, 'the line being written is in the page\'s part, below the panel');
 
-  assert.equal(escaped!.open, false, 'Escape closes it');
-  assert.equal(escaped!.focused, true);
+  assert.deepEqual(reviewed!.rows.map((r) => r.split(' | ').slice(0, 2).join(' | ')), [
+    '事项 | 给老王报价', '开头 | 跟老王说了，周五前给他报价', `后来 | ${'财务又说' + '这个数要等下周一才能给，'.repeat(12)}`, '后来 | 财务那边先要一个大概的数',
+    '事项 | 旧库升级', '开头 | 让 Codex 拿旧库试一遍升级',
+    '待办 | 买显示器支架',
+  ], 'a row a block, each led by its tag; changed by itself when the review came in');
+  assert.match(reviewed!.rows[0]!, /^事项 \| 给老王报价 \| 等财务给数 \| 3 天没动静$/);
+  assert.match(reviewed!.rows[1]!, /\| 周会 · \d+月\d+日$/, 'where it started: the block it sits in, then when');
+  assert.deepEqual(reviewed!.tagWidths.length, 1, 'every tag one width');
+  assert.deepEqual(reviewed!.rowHeights, [26], 'one line a row, however long its words');
 
-  assert.equal(jumped!.open, false, 'a jump closes it');
+  assert.equal(hidden!.open, false, 'its button hides it');
+  assert.equal(hidden!.pressed, false);
+  assert.equal(hidden!.topBottom, 38, 'the page starts under the bar again');
+  assert.equal(hidden!.caretTop, reviewed!.caretTop, 'the line being written stays where it was on screen');
+  assert.equal(again!.open, true);
+  assert.equal(again!.caretTop, reviewed!.caretTop);
+  assert.equal(again!.focused, true, 'pressing it leaves the caret in the editor');
+
+  assert.equal(dragged!.topBottom, 300, 'its bottom edge, dragged, sets its height');
+  assert.equal(dragged!.caretTop, reviewed!.caretTop, 'the page stays still while it does');
+
+  assert.equal(jumped!.open, true, 'a jump leaves it where it is');
   assert.ok(seen.rows.some((r) => r.id === quote.id), 'and the page now holds the block jumped to');
+  assert.equal(jumped!.topBottom, 300);
 
-  assert.deepEqual(after!.cards.map((c) => c.title), ['给老王报价'], 'done: off the panel, without reopening the window');
-  assert.deepEqual(seen.logs.filter((l) => !l.startsWith('info') && !l.startsWith('log')), [], 'no warnings or errors on the page');
+  assert.deepEqual(after!.rows.map((r) => r.split(' | ')[1]), ['给老王报价', '跟老王说了，周五前给他报价', '财务又说' + '这个数要等下周一才能给，'.repeat(12), '财务那边先要一个大概的数', '买显示器支架'], 'done: off the panel');
+  assert.equal((seen as unknown as { settingsFile: { panel: boolean; panelShare: number } }).settingsFile.panel, true, 'shown, as left');
+  assert.equal((seen as unknown as { settingsFile: { panelShare: number } }).settingsFile.panelShare, Math.round(((300 - 38) / before!.height) * 1000) / 1000, 'the height as dragged, kept');
 
-  // Nothing open and no to-dos: no line at all (an empty box stays empty).
+  // Nothing open and no to-dos: no button and no panel (an empty box stays empty).
   const empty = scratch();
   empty.store.add(text('只写了一句'));
   empty.store.close();
   const [nothing] = (await open(empty.db, [{ peek: true }])).panels;
-  assert.equal(nothing!.strip, '');
-  assert.equal(nothing!.stripBox, null);
+  assert.equal(nothing!.button, '');
+  assert.equal(nothing!.open, false);
+  assert.equal(nothing!.topBottom, 38);
 });

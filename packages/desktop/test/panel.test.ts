@@ -146,3 +146,17 @@ test('while ops keep coming in (typing), the panel is not read again; it is once
     w.stop();
   }
 });
+
+test('the button\'s words, and the panel\'s height: its share of the window, leaving the page its room', async () => {
+  const { buttonWords, paneHeight, PAGE_MIN, PANE_MIN } = await import('../src/renderer/panel.ts');
+  const item = { id: 'i', title: 't', progress: '', due: null, start: null, after: [], quiet: 0 };
+  const todo = { id: 'b', text: 'x', createdAt: 0 };
+  assert.deepEqual(buttonWords({ version: 1, open: [item, item], later: [item], todos: [todo] }), ['事项 2', '待办 1'], 'what is put off is not counted');
+  assert.deepEqual(buttonWords({ version: 1, open: [], later: [], todos: [todo] }), ['待办 1']);
+  assert.deepEqual(buttonWords({ version: 1, open: [], later: [item], todos: [] }), ['晚点 1'], 'only what is put off: said so');
+  assert.deepEqual(buttonWords({ version: 0, open: [], later: [], todos: [] }), [], 'nothing: no button');
+  assert.equal(paneHeight(0.5, 900, 38), 450);
+  assert.equal(paneHeight(0.85, 900, 38), 900 - 38 - PAGE_MIN, 'the page keeps its room');
+  assert.equal(paneHeight(0.15, 300, 38), Math.min(PANE_MIN, 300 - 38 - PAGE_MIN), 'never under its least, unless the window is too short for both');
+  assert.equal(paneHeight(0.5, 180, 38), 0, 'a window too short: no panel at all');
+});

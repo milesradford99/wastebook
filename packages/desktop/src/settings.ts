@@ -1,17 +1,18 @@
 // This computer's settings (step 18c): light or dark, the theme, whether the
-// window stays on top. A small JSON file next to the database (settings.json),
+// window stays on top; and (step 22) whether the panel shows, and how tall. A small JSON file next to the database (settings.json),
 // never in Chromium's folder (~/Library/Caches/Wastebook, which cleaners may
 // empty). The time zone is not here: it belongs to the space, in the
 // database, so every device counts days the same way (Store.setTimeZone).
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { APPEARANCES, DEFAULT_THEME, THEMES, type Appearance, type ThemeId } from './rows.ts';
+import { APPEARANCES, DEFAULT_THEME, PANEL_SHARE, THEMES, type Appearance, type ThemeId } from './rows.ts';
 
-export type LocalSettings = { appearance: Appearance; theme: ThemeId; pinned: boolean };
+export type LocalSettings = { appearance: Appearance; theme: ThemeId; pinned: boolean; panel: boolean; panelShare: number };
 
-export const DEFAULTS: LocalSettings = { appearance: 'system', theme: DEFAULT_THEME, pinned: false };
+export const DEFAULTS: LocalSettings = { appearance: 'system', theme: DEFAULT_THEME, pinned: false, panel: true, panelShare: PANEL_SHARE.initial };
 
 const isAppearance = (v: unknown): v is Appearance => (APPEARANCES as readonly unknown[]).includes(v);
 const isTheme = (v: unknown): v is ThemeId => THEMES.some((t) => t.id === v);
+const isShare = (v: unknown): v is number => typeof v === 'number' && v >= PANEL_SHARE.min && v <= PANEL_SHARE.max;
 
 /**
  * The settings in a file, each checked on its own: one that is missing or
@@ -24,6 +25,8 @@ export function parseLocal(v: unknown): LocalSettings {
     appearance: isAppearance(o.appearance) ? o.appearance : DEFAULTS.appearance,
     theme: isTheme(o.theme) ? o.theme : DEFAULTS.theme,
     pinned: typeof o.pinned === 'boolean' ? o.pinned : DEFAULTS.pinned,
+    panel: typeof o.panel === 'boolean' ? o.panel : DEFAULTS.panel,
+    panelShare: isShare(o.panelShare) ? o.panelShare : DEFAULTS.panelShare,
   };
 }
 
@@ -39,6 +42,8 @@ export function parsePatch(v: unknown): Partial<LocalSettings> & { timeZone?: st
     if (k === 'appearance' && isAppearance(x)) out.appearance = x;
     else if (k === 'theme' && isTheme(x)) out.theme = x;
     else if (k === 'pinned' && typeof x === 'boolean') out.pinned = x;
+    else if (k === 'panel' && typeof x === 'boolean') out.panel = x;
+    else if (k === 'panelShare' && isShare(x)) out.panelShare = x;
     else if (k === 'timeZone' && typeof x === 'string' && x.length <= 64) out.timeZone = x;
     else throw new Error(`settings: ${k} cannot be set to ${JSON.stringify(x)}`);
   }

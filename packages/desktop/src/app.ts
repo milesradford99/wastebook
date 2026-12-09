@@ -88,6 +88,7 @@ const menu = (s: LocalSettings, act: MenuActions): Menu => {
         { label: '外观', submenu: APPEARANCES.map((a) => ({ label: APPEARANCE_NAMES[a], type: 'radio' as const, checked: s.appearance === a, click: () => act.set({ appearance: a }) })) },
         { label: '主题', submenu: THEMES.map((t) => ({ label: t.name, type: 'radio' as const, checked: s.theme === t.id, click: () => act.set({ theme: t.id }) })) },
         { label: '窗口置顶', type: 'checkbox', accelerator: 'CommandOrControl+Shift+P', checked: s.pinned, click: () => act.set({ pinned: !s.pinned }) },
+        { label: '面板', type: 'checkbox', checked: s.panel, click: () => act.set({ panel: !s.panel }) }, // step 22
         { type: 'separator' },
         { role: 'reload' }, { role: 'forceReload' }, { role: 'toggleDevTools' }, { type: 'separator' },
         { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' },

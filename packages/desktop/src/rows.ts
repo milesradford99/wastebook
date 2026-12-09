@@ -60,7 +60,14 @@ export const DEFAULT_THEME: ThemeId = 'notion';
  * the database and goes wherever the data goes. `systemZone` is this
  * computer's zone, for the settings to show; it is not a setting.
  */
-export type Settings = { appearance: Appearance; theme: ThemeId; pinned: boolean; timeZone: string; systemZone: string };
+export type Settings = { appearance: Appearance; theme: ThemeId; pinned: boolean; panel: boolean; panelShare: number; timeZone: string; systemZone: string };
+
+/**
+ * How much of the window's height the panel takes when shown (step 22,
+ * decided at its review: half, until dragged): a share, so it keeps its
+ * proportion when the window is resized; within these bounds.
+ */
+export const PANEL_SHARE = { min: 0.15, max: 0.85, initial: 0.5 } as const;
 
 /** What the page may change: any of the settings, not `systemZone`. */
 export type SettingsPatch = Partial<Omit<Settings, 'systemZone'>>;

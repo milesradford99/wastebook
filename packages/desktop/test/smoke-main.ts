@@ -77,12 +77,14 @@ type Action =
   // a day in its calendar (scrolled into the calendar's view first).
   | { railHover: true }
   | { railPick: string }
-  // Step 22: the panel. A real click on its line in the top bar; a real
-  // click on the block in it with these words; a review handed in by
-  // another connection, as wb does from another process; wait until the
-  // line says this ('' : hidden); note what the panel shows (in `panels`).
+  // Step 22: the panel. A real click on its button in the top bar; a real
+  // click on the row in it with these words; drag its bottom edge to this
+  // many pixels from the window's top; a review handed in by another
+  // connection, as wb does from another process; wait until the button
+  // says this ('' : hidden); note what the panel shows (in `panels`).
   | { strip: true }
   | { panelLine: string }
+  | { grip: number }
   | { handIn: HandIn }
   | { panelSays: string }
   | { peek: true };
@@ -231,14 +233,23 @@ app.whenReady().then(async () => {
     }
     if ('strip' in a || 'panelLine' in a) {
       const at = await js('strip' in a
-        ? `(() => { const r = document.querySelector('.topbar .strip:not([hidden])').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`
-        : `(() => { const l = [...document.querySelectorAll('.panel-sheet:not([hidden]) .block-line')].find((x) => x.querySelector('.words').textContent === ${JSON.stringify(a.panelLine)});
-            if (!l) throw new Error('no line in the panel says ${a.panelLine.replaceAll("'", '')}');
-            l.scrollIntoView({ block: 'nearest' }); const r = l.getBoundingClientRect(); return { x: Math.round(r.left + 20), y: Math.round(r.top + r.height / 2) }; })()`);
+        ? `(() => { const r = document.querySelector('.topbar .tool.count:not([hidden])').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`
+        : `(() => { const l = [...document.querySelectorAll('.pane:not([hidden]) .row')].find((x) => (x.querySelector('.words, .title')?.textContent) === ${JSON.stringify(a.panelLine)});
+            if (!l) throw new Error('no row in the panel says ${a.panelLine.replaceAll("'", '')}');
+            l.scrollIntoView({ block: 'nearest' }); const r = l.getBoundingClientRect(); return { x: Math.round(r.left + 60), y: Math.round(r.top + r.height / 2) }; })()`);
       wc.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
       wc.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
       await sleep(80);
       await settled();
+      continue;
+    }
+    if ('grip' in a) {
+      const at = await js(`(() => { const r = document.querySelector('.pane .grip').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 3), y: Math.round(r.top + r.height / 2) }; })()`);
+      wc.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
+      wc.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      for (let i = 1; i <= 8; i++) { wc.sendInputEvent({ type: 'mouseMove', x: at.x, y: Math.round(at.y + ((a.grip - at.y) * i) / 8), button: 'left' } as Electron.MouseInputEvent); await sleep(16); }
+      wc.sendInputEvent({ type: 'mouseUp', x: at.x, y: a.grip, button: 'left', clickCount: 1 });
+      await sleep(150);
       continue;
     }
     if ('handIn' in a) {
@@ -248,32 +259,37 @@ app.whenReady().then(async () => {
     }
     if ('panelSays' in a) {
       const t = Date.now();
-      const says = () => js(`(() => { const s = document.querySelector('.topbar .strip'); return !s || s.hidden ? '' : s.textContent; })()`);
+      const says = () => js(`(() => { const s = document.querySelector('.topbar .tool.count'); return !s || s.hidden ? '' : [...s.children].map((x) => x.textContent).join(' '); })()`);
       while ((await says()) !== a.panelSays) {
-        if (Date.now() - t > 3000) throw new Error(`the panel's line says "${await says()}", not "${a.panelSays}"`);
+        if (Date.now() - t > 3000) throw new Error(`the panel's button says "${await says()}", not "${a.panelSays}"`);
         await sleep(25);
       }
       continue;
     }
     if ('peek' in a) {
       panels.push(await js(`(() => {
-        const strip = document.querySelector('.topbar .strip');
-        const sheet = document.querySelector('.panel-sheet');
+        const button = document.querySelector('.topbar .tool.count');
+        const pane = document.querySelector('.topbar > .pane');
         const box = (e) => { const r = e.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right) }; };
+        const line = (r) => [...r.children].map((x) => x.classList.contains('side') ? [...x.children].map((y) => y.textContent).join(' · ') : x.textContent).filter(Boolean).join(' | ');
+        const first = [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => l.getBoundingClientRect().bottom > document.querySelector('.topbar').getBoundingClientRect().bottom);
         return {
-          strip: strip.hidden ? '' : strip.textContent,
-          stripBox: strip.hidden ? null : box(strip),
-          barBottom: Math.round(document.querySelector('.topbar').getBoundingClientRect().bottom),
-          open: !sheet.hidden,
-          sheetBox: sheet.hidden ? null : box(sheet),
-          scrollable: sheet.scrollHeight > sheet.clientHeight,
-          sections: [...sheet.querySelectorAll('.section')].map((x) => x.textContent),
-          cards: [...sheet.querySelectorAll('.card')].map((c) => ({
-            title: c.querySelector('.title').textContent,
-            meta: [...c.querySelectorAll(':scope > .meta > span')].map((x) => x.textContent),
-            lines: [...c.querySelectorAll('.label, .block-line')].map((x) => x.classList.contains('label') ? x.textContent + ':' : (x.classList.contains('gone') ? '~~' : '') + x.querySelector('.words').textContent + ' | ' + x.querySelector('.meta').textContent),
-          })),
-          todos: [...sheet.querySelectorAll(':scope > .block-line')].map((x) => x.querySelector('.words').textContent + ' | ' + x.querySelector('.meta').textContent),
+          button: !button || button.hidden ? '' : [...button.children].map((x) => x.textContent).join(' '),
+          buttonBox: !button || button.hidden ? null : box(button),
+          next: box(document.querySelector('.topbar .tool.find')),
+          pressed: button?.getAttribute('aria-pressed') === 'true',
+          topBottom: Math.round(document.querySelector('.topbar').getBoundingClientRect().bottom),
+          barBottom: Math.round(document.querySelector('.topbar > .bar').getBoundingClientRect().bottom),
+          height: window.innerHeight,
+          open: !pane.hidden,
+          paneBox: pane.hidden ? null : box(pane),
+          rows: [...pane.querySelectorAll('.row')].map((r) => (r.classList.contains('gone') ? '~~' : '') + line(r)),
+          tagWidths: [...new Set([...pane.querySelectorAll('.tag')].map((t) => Math.round(t.getBoundingClientRect().width)))],
+          rowHeights: [...new Set([...pane.querySelectorAll('.row')].map((t) => Math.round(t.getBoundingClientRect().height)))],
+          pageTop: first ? Math.round(first.getBoundingClientRect().top) : null,
+          firstLine: first?.textContent ?? null,
+          scrollY: Math.round(window.scrollY),
+          caretTop: (() => { const n = getSelection()?.anchorNode; const l = (n?.nodeType === 1 ? n : n?.parentElement)?.closest('.line'); return l ? Math.round(l.getBoundingClientRect().top) : null; })(),
           focused: document.activeElement?.classList.contains('ProseMirror') ?? false,
         };
       })()`));

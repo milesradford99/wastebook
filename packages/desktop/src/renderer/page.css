@@ -54,6 +54,7 @@
   --time-opacity: 0.45;
   --radius: 4px;
   --bar-h: 38px;              /* the window's top bar */
+  --top-h: var(--bar-h);      /* the bar and the panel under it, when shown (step 22, panel.ts sets it): the page starts below */
   /* The path (and the top bar while the path shows): solid, so nothing on
      the page shows through it, and a shade off the page, just enough to tell
      it from the lines scrolling under it. From each theme's own colours. */
@@ -241,7 +242,7 @@ body {
 }
 .notice {
   position: sticky;
-  top: var(--bar-h);
+  top: var(--top-h);
   z-index: 1;
   margin: 0;
   padding: 6px 24px;
@@ -254,11 +255,11 @@ body {
 main {
   max-width: 680px;
   margin: 0 auto;
-  padding: calc(var(--bar-h) + 8px) 24px 40vh;
+  padding: calc(var(--top-h) + 8px) 24px calc((100vh - var(--top-h)) * 0.4); /* room under the last line: 40% of the page's part of the window */
   background: var(--page-bg);
 }
 /* Craft draws the column as a card on a grey ground. */
-[data-theme="craft"] main { margin-top: calc(var(--bar-h) + 6px); padding-top: 12px; border-radius: var(--page-radius) var(--page-radius) 0 0; box-shadow: var(--page-shadow); }
+[data-theme="craft"] main { margin-top: calc(var(--top-h) + 6px); padding-top: 12px; border-radius: var(--page-radius) var(--page-radius) 0 0; box-shadow: var(--page-shadow); }
 /* Loading rows above keeps the screen still by measuring and scrolling itself (load.ts): only one thing moves the screen. */
 html { overflow-anchor: none; }
 /* No scrollbars anywhere (step 18c, asked for at its review): the day rail
@@ -817,6 +818,10 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
  * bar is gone: the window's three buttons sit at its left (78px kept for
  * them), and the bar is what you drag to move the window. Its buttons take
  * presses (no-drag). A hairline under it once the page is scrolled.
+ * Step 22: the header holds the bar's row (.bar) and, under it, the panel
+ * (.pane, panel.ts), which grows down out of it; `--top-h` is both. Whatever
+ * measures the top bar's bottom (the path, dragging, the day rail, the
+ * format bar) measures below the panel without knowing it is there.
  */
 .topbar {
   position: fixed;
@@ -824,6 +829,13 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   left: 0;
   right: 0;
   z-index: 3;
+  height: var(--top-h);
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+}
+.topbar > .bar {
+  flex: none;
   height: var(--bar-h);
   box-sizing: border-box;
   display: flex;
@@ -836,12 +848,13 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   border-bottom: 1px solid transparent;
   transition: border-color 0.15s, background-color 0.15s;
   -webkit-app-region: drag;
-  user-select: none;
 }
-.topbar.scrolled { border-bottom-color: var(--rule); }
-.topbar.no-lights { padding-left: 10px; }
+.topbar.scrolled > .bar { border-bottom-color: var(--rule); }
+.topbar.no-lights > .bar { padding-left: 10px; }
 /* While the path shows, the bar is solid and the path's colour: one band at the top. */
-.topbar:has(~ .path:not(:empty)) { background: var(--path-bg); border-bottom-color: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.topbar:has(~ .path:not(:empty)) > .bar { background: var(--path-bg); border-bottom-color: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* With the panel under it, the bar and the panel are one region: the page never passes under them. */
+.topbar.with-pane > .bar, .topbar.with-pane:has(~ .path:not(:empty)) > .bar { background: var(--bg); border-bottom-color: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .topbar .tools { display: flex; gap: 2px; -webkit-app-region: no-drag; }
 .tool {
   width: 28px;
@@ -1000,7 +1013,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .day-rail {
   position: fixed;
   right: 0;
-  top: 50%;
+  top: calc(var(--top-h) + (100vh - var(--top-h)) / 2); /* the middle of the page's part of the window */
   z-index: 2;
   transform: translateY(-50%);
   padding: 16px 10px 16px 14px;
@@ -1090,72 +1103,70 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .day-rail .date.here { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); font-weight: 600; }
 .day-rail .date.today::after { content: ''; position: absolute; left: 50%; bottom: 3px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--accent); }
 
+
 /*
- * The panel (step 22, renderer/panel.ts), read only. Its line sits at the
- * left of the top bar, right of the window's buttons: the bar keeps its
- * height, so nothing that measures from the bar's bottom moves. Pressed, the
- * panel drops down over the page like the search box, with no dimming: it is
- * glanced at, then a block is jumped to or it is closed.
+ * The panel (step 22, panel.ts), decided at its review: a region of its own
+ * under the bar's row, part of the top bar, the page below it. Its rows sit
+ * in the page's column. Each row is one line, led by a tag of one width;
+ * the blocks of an item one step in under it. Its bottom edge is a grip.
  */
-.topbar .strip {
-  margin-right: auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  padding: 4px 9px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--muted);
-  font: 12.5px/1.3 var(--font);
-  font-variant-numeric: tabular-nums;
-  cursor: default;
+.topbar > .pane {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border-bottom: 1px solid var(--rule);
   -webkit-app-region: no-drag;
-  transition: background-color 0.12s, color 0.12s;
 }
-.topbar .strip[hidden] { display: none; }
-.topbar .strip:hover { background: var(--hover); color: var(--ink); }
-.topbar .strip[aria-expanded="true"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); }
-.panel-sheet {
-  position: fixed;
-  top: calc(var(--bar-h) + 6px);
-  left: 0;
-  right: 0;
-  z-index: 4;
-  margin: 0 auto;
-  width: min(620px, calc(100vw - 32px));
-  max-height: calc(100vh - var(--bar-h) - 40px);
-  box-sizing: border-box;
-  overflow-y: auto;
-  padding: 2px 8px 8px;
-  border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent);
-  border-radius: 14px;
-  background: var(--bar-bg);
-  box-shadow: 0 2px 4px rgb(0 0 0 / 0.06), 0 24px 60px -12px rgb(0 0 0 / 0.35);
+.topbar > .pane[hidden] { display: none; }
+.pane .list { flex: 1; min-height: 0; overflow-y: auto; }
+.pane .rows { max-width: 680px; margin: 0 auto; padding: 2px 24px 10px; font-size: 13.5px; }
+.pane .group { padding-top: 6px; }
+.pane .row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  margin: 0 -6px;
+  padding: 0 6px;
+  border-radius: 6px;
+  white-space: nowrap;
   color: var(--ink);
-  font-size: 14px;
-  animation: drop-in 0.18s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
-.panel-sheet[hidden] { display: none; }
-.panel-sheet .section { margin: 12px 8px 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
-.panel-sheet .card { padding: 8px; }
-.panel-sheet .card + .card { border-top: 1px solid var(--rule); }
-.panel-sheet .title { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.4; }
-.panel-sheet .card > .meta { margin-top: 2px; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
-.panel-sheet .card > .meta > span + span::before { content: '·'; margin: 0 6px; color: var(--muted); }
-.panel-sheet .quiet { color: var(--warn); }
-.panel-sheet .label { margin: 8px 0 1px; color: var(--muted); font-size: 11.5px; }
-.panel-sheet .block-line { margin: 0 -8px; padding: 5px 8px; border-radius: 8px; cursor: pointer; }
-.panel-sheet .block-line:hover { background: var(--hover); }
-.panel-sheet .block-line.gone { cursor: default; }
-.panel-sheet .block-line.gone:hover { background: none; }
-.panel-sheet .block-line.gone .words { color: var(--muted); text-decoration: line-through; }
-.panel-sheet .words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; line-height: 1.45; overflow-wrap: anywhere; }
-.panel-sheet .words.empty { color: var(--muted); font-style: italic; }
-.panel-sheet .block-line .meta { display: flex; gap: 8px; margin-top: 1px; color: var(--muted); font-size: 11.5px; min-width: 0; }
-.panel-sheet .block-line .where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.panel-sheet .block-line .when { flex: none; }
-.panel-sheet .block-line .where + .when::before { content: '·'; margin-right: 8px; }
-.panel-sheet > .section + .block-line { margin-top: 2px; }
-.panel-sheet > .block-line { margin: 0; }
+.pane .row[data-id] { cursor: pointer; }
+.pane .row[data-id]:hover { background: var(--hover); }
+.pane .row.start, .pane .row.after { padding-left: calc(6px + 1.25em); } /* an item's blocks, one step in */
+.pane .tag {
+  flex: none;
+  width: 2.6em;
+  box-sizing: border-box;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+.pane .tag.item { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.pane .tag.later { background: color-mix(in srgb, var(--warn) 13%, transparent); color: var(--warn); }
+.pane .title { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.pane .now, .pane .words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pane .now { color: var(--muted); }
+.pane .words.empty { color: var(--muted); font-style: italic; }
+.pane .row.gone .words { color: var(--muted); text-decoration: line-through; }
+.pane .side { flex: 0 1 auto; display: flex; min-width: 0; max-width: 45%; color: var(--muted); font-size: 11.5px; }
+.pane .side:empty { display: none; }
+.pane .side > .where { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pane .side > .when { flex: none; }
+.pane .side > .where + .when::before { content: '·'; margin: 0 6px; }
+.pane .row.item .side { color: var(--warn); }
+.pane .grip { position: absolute; left: 0; right: 0; bottom: -5px; height: 9px; z-index: 1; cursor: row-resize; }
+.pane .grip::after { content: ''; position: absolute; left: 0; right: 0; top: 3px; height: 3px; background: var(--accent); opacity: 0; transition: opacity 0.12s; }
+.pane .grip:hover::after, body[data-resizing] .pane .grip::after { opacity: 0.55; }
+body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user-select: none; }
+
+/* Its button, first of the bar's buttons, their height and on their line: what it holds, in words. */
+.tool.count { width: auto; display: flex; align-items: center; gap: 8px; padding: 0 9px; font: 12.5px/1 var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tool.count[hidden] { display: none; }

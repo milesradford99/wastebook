@@ -1,23 +1,36 @@
-// The panel (step 22, ADR 0004), read only. A line at the left of the top
-// bar says how many items are still open and how many to-dos are not ticked
-// (decided at step 22: fixed at the top, one line until opened); a press
-// drops the panel down over the page, under the bar. Each item: its title,
-// where it stands, when it is due, how many days nothing was written about
-// it, where it started and what came later; then the items put off to a day
-// still ahead; then the to-dos. A press on a block jumps there (the jump of
-// step 17) and closes the panel; so do Escape and a press outside. It
-// changes by itself when the main process sends a new panel (a review
-// handed in by Claude Code, a to-do ticked). Everything is text, never HTML.
-import type { Found, Panel, PanelItem } from '../rows.ts';
+// The panel (step 22, ADR 0004), read only. Decided at its review: a region
+// of its own that grows down out of the top bar, half the window's height
+// until dragged (its bottom edge), the page below it; not a box over the
+// page. Its button ('事项 10  待办 2') sits in the bar, right before the
+// bar's other buttons, and shows or hides it. Compact, a line a row, each
+// row led by a tag of one width: 事项 (or 晚点, put off to a day still
+// ahead) with the title, where it stands, when it is due and how many days
+// nothing was written about it; under it 开头, the block it started from,
+// and 后来, the blocks attached later, each with where it sits and when;
+// then 待办, the to-dos not ticked. A press on a row jumps there (the jump of
+// step 17). It changes by itself when the main process sends a new panel (a
+// review handed in by Claude Code, a to-do ticked). Everything is text,
+// never HTML.
+import { PANEL_SHARE, type Found, type Panel, type PanelItem, type Settings, type SettingsPatch } from '../rows.ts';
 import { dayOf, whenOf } from './clock.ts';
 
-export type PanelApi = { panel(): Promise<Panel>; onPanel(fn: (p: Panel) => void): void };
+export type PanelApi = { panel(): Promise<Panel>; onPanel(fn: (p: Panel) => void): void; setSettings(patch: SettingsPatch): Promise<Settings> };
 
-/** What the line in the top bar says: '还开着 3 · 待办 2'; '' when there is nothing. */
-export function stripWords(p: Panel): string {
-  const parts = [p.open.length ? `还开着 ${p.open.length}` : '', p.todos.length ? `待办 ${p.todos.length}` : ''].filter(Boolean);
+/** What the button says: ['事项 10', '待办 2']; ['晚点 1'] when only those; [] when there is nothing. */
+export function buttonWords(p: Panel): string[] {
+  const parts = [p.open.length ? `事项 ${p.open.length}` : '', p.todos.length ? `待办 ${p.todos.length}` : ''].filter(Boolean);
   if (parts.length === 0 && p.later.length) parts.push(`晚点 ${p.later.length}`);
-  return parts.join(' · ');
+  return parts;
+}
+
+/** The fewest pixels of the window the page keeps under the panel, and the panel itself, when it shows. */
+export const PAGE_MIN = 160;
+export const PANE_MIN = 72;
+
+/** The panel's height for a share of a window `height` tall under a bar `bar` tall: the share, kept within what leaves the page its room. */
+export function paneHeight(share: number, height: number, bar: number): number {
+  const most = height - bar - PAGE_MIN;
+  return Math.max(0, Math.min(Math.max(Math.round(share * height), PANE_MIN), most));
 }
 
 /** A day as the panel says it: 12-11, with the year when it is not this year's. */
@@ -29,100 +42,134 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, words?: 
   if (words !== undefined) e.textContent = words;
   return e;
 };
+const flat = (t: string) => t.replaceAll('\n', ' ');
 
-// A block: its words, then where it sits and when it was written, as the search box shows one.
-function blockLine(f: Found & { gone?: true }): HTMLElement {
-  const line = el('div', f.gone ? 'block-line gone' : 'block-line');
-  if (!f.gone) line.dataset.id = f.id;
-  const flat = f.text.replaceAll('\n', ' ');
-  const words = el('div', flat === '' ? 'words empty' : 'words', flat === '' ? '空白的块' : flat);
-  const meta = el('div', 'meta');
-  if (f.path?.length) meta.append(el('span', 'where', f.path.map((p) => p || '空白的块').join(' › ')));
-  meta.append(el('span', 'when', whenOf(f.createdAt)));
-  line.append(words, meta);
-  return line;
+// One row: its tag, then its words, then (muted, at the right) where it
+// sits, cut short first, and when, never cut.
+function row(cls: string, tag: string, words: HTMLElement[], side: [where: string, when: string], id: string | null): HTMLElement {
+  const r = el('div', `row ${cls}`);
+  if (id !== null) r.dataset.id = id;
+  const s = el('span', 'side');
+  if (side[0]) s.append(el('span', 'where', side[0]));
+  if (side[1]) s.append(el('span', 'when', side[1]));
+  r.append(el('span', `tag ${cls}`, tag), ...words, s);
+  return r;
 }
 
-function card(item: PanelItem): HTMLElement {
-  const c = el('div', 'card');
-  c.dataset.item = item.id;
-  c.append(el('h3', 'title', item.title));
-  const meta = el('div', 'meta');
-  const bits: HTMLElement[] = [];
-  if (item.progress) bits.push(el('span', 'progress', item.progress));
-  if (item.due) bits.push(el('span', 'due', `${shortDay(item.due)} 要`));
-  if (item.back) bits.push(el('span', 'back', `${shortDay(item.back)} 回来`));
-  if (item.quiet > 0) bits.push(el('span', 'quiet', `${item.quiet} 天没动静`));
-  meta.append(...bits);
-  if (bits.length) c.append(meta);
-  if (item.start) c.append(el('div', 'label', '开头'), blockLine(item.start));
-  if (item.after.length) c.append(el('div', 'label', '后来'), ...item.after.map(blockLine));
-  return c;
+function blockRow(tag: string, cls: string, f: Found & { gone?: true }): HTMLElement {
+  const words = flat(f.text);
+  return row(`${cls}${f.gone ? ' gone' : ''}`, tag, [el('span', words === '' ? 'words empty' : 'words', words === '' ? '空白的块' : words)],
+    [f.path?.length ? f.path.map((p) => p || '空白的块').join(' › ') : '', whenOf(f.createdAt)], f.gone ? null : f.id);
 }
 
-export function startPanel(api: PanelApi, go: (id: string) => boolean): { redraw(): void } {
-  const bar = document.querySelector<HTMLElement>('.topbar')!;
-  const strip = el('button', 'strip');
-  strip.type = 'button';
-  strip.hidden = true;
-  strip.setAttribute('aria-expanded', 'false');
-  strip.addEventListener('mousedown', (e) => e.preventDefault()); // never takes the caret from the editor
-  bar.prepend(strip);
+function itemRows(item: PanelItem): HTMLElement[] {
+  const head = row(item.back ? 'item later' : 'item', item.back ? '晚点' : '事项', [
+    el('span', 'title', item.title),
+    el('span', 'now', [item.progress, item.due ? `${shortDay(item.due)} 要` : '', item.back ? `${shortDay(item.back)} 回来` : ''].filter(Boolean).join(' · ')),
+  ], ['', item.quiet > 0 ? `${item.quiet} 天没动静` : ''], item.start && !item.start.gone ? item.start.id : null);
+  head.dataset.item = item.id;
+  const g = el('div', 'group');
+  g.append(head, ...(item.start ? [blockRow('开头', 'start', item.start)] : []), ...item.after.map((f) => blockRow('后来', 'after', f)));
+  return [g];
+}
 
-  const sheet = el('div', 'panel-sheet');
-  sheet.setAttribute('role', 'dialog');
-  sheet.setAttribute('aria-label', '面板');
-  sheet.hidden = true;
-  document.body.append(sheet);
+export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: (id: string) => boolean): { button: HTMLButtonElement; redraw(): void; update(s: Settings): void } {
+  const top = document.querySelector<HTMLElement>('.topbar')!;
+  const bar = top.querySelector<HTMLElement>('.bar')!;
+  const root = document.documentElement;
 
-  let shown: Panel = { version: 0, open: [], later: [], todos: [] };
-  const section = (name: string, rows: HTMLElement[]): HTMLElement[] => (rows.length ? [el('h4', 'section', name), ...rows] : []);
+  const button = el('button', 'tool count');
+  button.type = 'button';
+  button.title = '面板';
+  button.setAttribute('aria-label', '面板');
+  button.addEventListener('mousedown', (e) => e.preventDefault()); // never takes the caret from the editor
+
+  const pane = el('section', 'pane');
+  pane.setAttribute('aria-label', '面板');
+  const list = el('div', 'list');
+  const rows = el('div', 'rows');
+  list.append(rows);
+  const grip = el('div', 'grip');
+  pane.append(list, grip);
+  top.append(pane);
+
+  let shown = first;
+  let s = settings;
+  let at = bar.offsetHeight; // what --top-h is now, in px
+  let placed = false; // the first placing comes before the page has anything to keep still
+
+  // Show or hide it, at its height, and keep the page still on screen: the
+  // page's top moves down by what the panel grew, so scroll by as much.
+  const place = () => {
+    const words = buttonWords(shown);
+    const show = s.panel && words.length > 0;
+    pane.hidden = !show;
+    top.classList.toggle('with-pane', show);
+    button.hidden = words.length === 0;
+    button.setAttribute('aria-pressed', String(show));
+    const next = bar.offsetHeight + (show ? paneHeight(s.panelShare, window.innerHeight, bar.offsetHeight) : 0);
+    if (next === at && placed) return;
+    // Where to scroll, worked out first: the new height changes how far the
+    // page can scroll, and the browser clamps to that before a scrollBy.
+    const want = window.scrollY + (next - at);
+    root.style.setProperty('--top-h', `${next}px`); // CSSOM, which the CSP allows
+    if (placed) window.scrollTo(0, want);
+    at = next;
+    placed = true;
+  };
   const draw = () => {
-    const words = stripWords(shown);
-    strip.textContent = words;
-    strip.hidden = words === '';
-    if (strip.hidden) close();
-    const top = sheet.scrollTop;
-    sheet.replaceChildren(
-      ...section('还开着', shown.open.map(card)),
-      ...section('晚点的', shown.later.map(card)),
-      ...section('待办', shown.todos.map(blockLine)),
+    button.replaceChildren(...buttonWords(shown).map((w) => el('span', '', w)));
+    const y = list.scrollTop;
+    rows.replaceChildren(
+      ...shown.open.flatMap(itemRows),
+      ...shown.later.flatMap(itemRows),
+      ...(shown.todos.length ? [el('div', 'group todos')] : []),
     );
-    sheet.scrollTop = top;
+    rows.querySelector('.todos')?.append(...shown.todos.map((f) => blockRow('待办', 'todo', f)));
+    list.scrollTop = y;
+    place();
   };
-  const open = () => {
-    if (strip.hidden) return;
-    sheet.hidden = false;
-    sheet.scrollTop = 0;
-    strip.setAttribute('aria-expanded', 'true');
-    document.body.dataset.panel = '1';
-  };
-  function close(): void {
-    if (sheet.hidden) return;
-    sheet.hidden = true;
-    strip.setAttribute('aria-expanded', 'false');
-    delete document.body.dataset.panel;
-  }
-  strip.addEventListener('click', () => (sheet.hidden ? open() : close()));
-  sheet.addEventListener('mousedown', (e) => {
-    e.preventDefault(); // the caret stays where it was until the jump moves it
-    const line = (e.target as HTMLElement).closest<HTMLElement>('.block-line[data-id]');
-    if (!line) return;
-    close();
-    go(line.dataset.id!);
+
+  button.addEventListener('click', () => {
+    s = { ...s, panel: !s.panel };
+    place();
+    void api.setSettings({ panel: s.panel });
   });
-  // A press anywhere else closes it (the strip toggles it itself).
-  window.addEventListener('mousedown', (e) => {
-    if (!sheet.hidden && !sheet.contains(e.target as Node) && !strip.contains(e.target as Node)) close();
-  }, { capture: true });
-  window.addEventListener('keydown', (e) => {
-    if (sheet.hidden || e.key !== 'Escape' || e.isComposing) return;
+  rows.addEventListener('mousedown', (e) => {
+    e.preventDefault(); // the caret stays where it was until the jump moves it
+    const r = (e.target as HTMLElement).closest<HTMLElement>('.row[data-id]');
+    if (r) go(r.dataset.id!);
+  });
+
+  // Its bottom edge, dragged, sets its height; kept when let go.
+  grip.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
     e.preventDefault();
-    e.stopPropagation();
-    close();
-  }, { capture: true });
+    document.body.dataset.resizing = '1';
+    const move = (m: MouseEvent) => {
+      s = { ...s, panelShare: Math.min(PANEL_SHARE.max, Math.max(PANEL_SHARE.min, (m.clientY - bar.offsetHeight) / window.innerHeight)) };
+      place();
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', move, true);
+      window.removeEventListener('mouseup', up, true);
+      delete document.body.dataset.resizing;
+      void api.setSettings({ panelShare: Math.round(s.panelShare * 1000) / 1000 });
+    };
+    window.addEventListener('mousemove', move, true);
+    window.addEventListener('mouseup', up, true);
+  });
+  window.addEventListener('resize', () => place());
 
   api.onPanel((p) => { shown = p; draw(); });
-  void api.panel().then((p) => { shown = p; draw(); });
-  return { redraw: draw };
+  draw();
+  return {
+    button,
+    redraw: draw,
+    update: (next) => {
+      if (document.body.dataset.resizing) return; // the drag's own value wins until it is let go
+      s = next;
+      place();
+    },
+  };
 }
