@@ -37,6 +37,10 @@ const ref = (id: string) => long.get(id) ?? id.slice(-MIN_REF);
 let longItems = new Map<string, string>();
 let allItems: string[] = [];
 const itemRef = (id: string) => longItems.get(id) ?? id.slice(-MIN_REF);
+// Step 24: the items each block is on, as the panel shows them now, ready to
+// print at the end of its line ('〔item e1: start〕'): the same mark on the
+// item's blocks and on its item blocks, so one rg finds both ends.
+let onItems = new Map<string, string[]>();
 
 function fail(msg: string): never {
   console.error(msg);
@@ -88,14 +92,19 @@ READ
          name two blocks): what wb show takes
   rev    how many times the block has changed
   text   shown as Markdown: **bold** *italic* ~~struck~~ \`code\` [words](address),
-         ((words)) a reference to another block
+         ((words))(ref) a reference to block <ref>, with the words it had
   starts '# ' '## ' '### ' heading, '[ ] ' to-do, '[x] ' to-do done, '> ' quote,
          '![w×h](file) ' picture (the text is its caption), '▸ ' folded in the
          window (what is inside still prints)
-         '{item from <ref>} ' an item block: the user pressed something on the
-         panel about the item that started at block <ref>; its text is that
-         item's title. What sits under it is the user's answers and comments
-         on that item:
+         '{item <code> from <ref>} ' an item block: the user pressed something
+         on the panel about item <code> (as wb items names it), which started
+         at block <ref>; its text is that item's title (empty: the user
+         started the item themselves, New item, and no review has titled it).
+         What sits under it is the user's answers and comments on that item.
+         Two shapes of block under it are buttons, not words:
+         '((words))(ref)' alone: they put block <ref> on the item (Add to item)
+         '((words))(ref) 跟这事无关': block <ref> is not part of it
+         The rest are answers, or comments in their own words:
          '{done} ' '{later YYYY-MM-DD} ' '{dropped} ' '{not an item} '
          '{not done} ' a response: done; bring it back that day; real, but
          not doing it; never was something to do (the AI was wrong); still
@@ -103,6 +112,9 @@ READ
          why, in their words. ', withdrawn' after it ('{done, withdrawn} '):
          they took that answer back; it no longer counts, the one before it
          does.
+  ends   '  〔item e1: mention〕' after a block an item on the panel holds (its
+         code and the block's role; several, separated by ';'), and
+         '  〔item e1〕' after that item's item blocks: rg e1 finds both ends.
   Output is plain lines: pipe it into rg, grep, head as you like.
 
 THE PANEL
@@ -151,6 +163,12 @@ THE PANEL
   the state the answer gives (done; later and not done: open; dropped; not an
   item: gone), in every review after, unless a block they wrote after
   answering is attached to it, as mention or result (now or before).
+  The buttons on blocks win too, for as long as their blocks are there: a
+  block they put on an item cannot be taken off it, nor one they said is not
+  part of it put back; an item they started keeps that start, needs a title
+  from the first review that touches it, and is not gone unless they answer
+  not an item (merging it is fine). The panel shows these at once, so a
+  review sees them as if a version had written them.
 
 RULES
   - These are the user's own words. Read them; do not write them, not even
@@ -181,7 +199,7 @@ function marker(kind: Kind, props: Props): string {
   // Step 19: an item block (its words: the item's title, copied) and a
   // response (its words, if any: what the user added). The item is named by
   // the block it started from, the one thing here a ref can find.
-  if (kind === 'item') return `{item from ${ref(props.start!)}} `;
+  if (kind === 'item') return `{item ${itemRef(props.item!)} from ${ref(props.start!)}} `;
   if (kind === 'response') return `{${ANSWER_WORDS[props.answer!]}${props.day ? ' ' + props.day : ''}${props.withdrawn ? ', withdrawn' : ''}} `;
   return '';
 }
@@ -191,12 +209,13 @@ const ANSWER_WORDS: Record<Answer, string> = { done: 'done', later: 'later', dro
 
 // A block's text with its marks (step 16d), written the way Markdown would:
 // **bold**, *italic*, ~~struck~~, `code`; a link (step 17) as [words](address),
-// a reference to another block as ((its words when the reference was made)).
-// Only for showing.
+// a reference to another block as ((its words when the reference was made))
+// and that block's code (step 24: so it can be found), as a link carries its
+// address: ((words))(a5af66). Only for showing.
 const WRAP: Record<string, string> = { b: '**', i: '*', s: '~~', code: '`' };
 function markdown(c: Content): string {
   return c.runs.map((r) => {
-    if (r.r !== undefined) return `((${r.t}))`;
+    if (r.r !== undefined) return `((${r.t}))(${ref(r.r)})`;
     const marks = r.m ?? [];
     const open = marks.map((m) => WRAP[m]).join('');
     const close = [...marks].reverse().map((m) => WRAP[m]).join('');
@@ -220,7 +239,14 @@ function line(b: Block, depth = 0): string {
   const head = `${stamp(b.createdAt)}  ${ref(b.id)}  r${b.rev}  ${INDENT.repeat(depth)}${b.collapsed ? '▸ ' : ''}${marker(b.kind, b.props)}`;
   // A block's own line breaks (Shift+Enter, step 16a): its later lines start
   // under its text, so the columns on the left stay readable.
-  return head + markdown(b.content).replaceAll('\n', '\n' + ' '.repeat(head.length));
+  return head + markdown(b.content).replaceAll('\n', '\n' + ' '.repeat(head.length)) + itemTag(b);
+}
+
+// Step 24: '〔item e1: mention; f2: start〕' after a block an item on the
+// panel holds, and '〔item e1〕' after an item block: what it is part of.
+function itemTag(b: Block): string {
+  const t = [...(onItems.get(b.id) ?? []), ...(b.kind === 'item' ? [itemRef(b.props.item!)] : [])];
+  return t.length > 0 ? `  〔item ${t.join('; ')}〕` : '';
 }
 
 
@@ -253,8 +279,18 @@ function open(): Store {
   }
   zone = store.timeZone() ?? systemZone();
   long = longRefs(store.ids());
-  allItems = itemIds(store);
+  // Step 25: an item the user started (New item) has a code before any review names it.
+  const started = (store.db.prepare(`SELECT DISTINCT json_extract(props, '$.item') AS item FROM blocks WHERE space_id = ? AND kind = 'item'`).all(store.spaceId) as { item: string }[]).map((r) => r.item);
+  allItems = [...new Set([...itemIds(store), ...started])];
   longItems = longRefs(allItems);
+  onItems = new Map();
+  const p = shown(store, versions(store)[0]?.n ?? 0);
+  for (const [k, role] of p.blocks) {
+    if (role === null) continue;
+    const [item, block] = k.split(' ') as [string, string];
+    if (p.items.get(item)?.state === 'gone') continue;
+    (onItems.get(block) ?? onItems.set(block, []).get(block)!).push(`${itemRef(item)}: ${role}`);
+  }
   return store;
 }
 
@@ -281,7 +317,8 @@ function blockGlance(store: Store, id: string): string {
 // One item of the panel as wb items prints it (step 20): its line, then
 // where it stands, the user's newest answer and its blocks, indented.
 function printItem(store: Store, p: ReturnType<typeof shown>, said: ReturnType<typeof answers>, id: string, row: ItemRow, withBlocks = true): void {
-  console.log(`${itemRef(id)}  ${row.state}  ${row.title}${row.due ? `  · due ${row.due}` : ''}`);
+  // Step 25: an item the user started has no title until a review gives it one.
+  console.log(`${itemRef(id)}  ${row.state}  ${row.title || '(no title yet: the user started it with New item)'}${row.due ? `  · due ${row.due}` : ''}`);
   if (row.progress) console.log(`${INDENT}now: ${row.progress}`);
   if (row.nextStep) console.log(`${INDENT}next: ${row.nextStep}`);
   const a = said.get(id);
@@ -309,6 +346,8 @@ const HOW = `HOW TO REVIEW
   - the user let it go: dropped, next_step ""; two items are one: merge
   - an item the user answered: write progress to match their answer, and
     keep its state unless they wrote something newer (then attach that)
+  - an item the user started (no title yet): give it a title and progress
+  - what they wrote under an item block is about that item: read it all
   - why: quote or name the words it rests on
   What is below may not be enough: wb show, wb search and wb day reach the
   rest of the notes. Never write into the notes.`;
@@ -331,21 +370,9 @@ function bundle(store: Store): void {
   const p = shown(store, n);
   const said = answers(store);
   const { changed, referred, touched } = sinceSeen(store, seen, n);
-  const tags = new Map<string, string[]>(); // block → '〔item code: role〕'
-  for (const [k, role] of p.blocks) {
-    if (role === null) continue;
-    const [item, block] = k.split(' ') as [string, string];
-    if (p.items.get(item)?.state === 'gone') continue;
-    (tags.get(block) ?? tags.set(block, []).get(block)!).push(`${itemRef(item)}: ${role}`);
-  }
-  const tag = (b: Block) => {
-    const t = [...(tags.get(b.id) ?? []), ...(b.kind === 'item' ? [`${itemRef(b.props.item!)}`] : [])];
-    return t.length > 0 ? `  〔item ${t.join('; ')}〕` : '';
-  };
-
-  if (!v) console.log('THE PANEL: empty, no review handed in yet.');
+  if (p.items.size === 0) console.log('THE PANEL: empty, no review handed in yet.');
   else {
-    console.log(`THE PANEL: version ${n}, ${stamp(v.createdAt)}${v.agent ? `, by ${v.agent}` : ''}; it read the notes up to #${seen}.`);
+    console.log(v ? `THE PANEL: version ${n}, ${stamp(v.createdAt)}${v.agent ? `, by ${v.agent}` : ''}; it read the notes up to #${seen}.` : 'THE PANEL: no review handed in yet; only the items the user started.');
     console.log('Items what changed touches come with their blocks; the rest without (wb items prints them).');
     const rowAt = new Map(versions(store).map((x) => [x.n, x.createdAt]));
     const since = Date.now() - CLOSED_DAYS * 86_400_000;
@@ -380,7 +407,7 @@ function bundle(store: Store): void {
     const kids = store.children(level.map((b) => b.id));
     for (const b of level) {
       const how = changed.get(b.id);
-      console.log(`${how ? MARK[how] : ' '} ${line(b, depth)}${tag(b)}`);
+      console.log(`${how ? MARK[how] : ' '} ${line(b, depth)}`);
       walk((kids.get(b.id) ?? []).filter((k) => shownIds.has(k.id)), depth + 1);
     }
   };
@@ -389,12 +416,12 @@ function bundle(store: Store): void {
   if (deleted.length > 0) {
     console.log('');
     console.log('DELETED SINCE THEN (in the trash):');
-    for (const b of deleted) console.log(`- ${line(b)}${tag(b)}${where(store, b)}`);
+    for (const b of deleted) console.log(`- ${line(b)}${where(store, b)}`);
   }
   if (referred.length > 0) {
     console.log('');
     console.log('OLDER BLOCKS WHAT CHANGED REFERS TO:');
-    for (const id of referred) { const b = store.get(id)!; console.log(`  ${line(b)}${tag(b)}${where(store, b)}`); }
+    for (const id of referred) { const b = store.get(id)!; console.log(`  ${line(b)}${where(store, b)}`); }
   }
 
   // Everything the user said on the items this touches, not only what is new.
@@ -404,7 +431,7 @@ function bundle(store: Store): void {
     console.log('WHAT THE USER SAID ON THESE ITEMS (their item blocks and all under them, oldest first):');
     const ibs = store.db.prepare(`SELECT id FROM blocks WHERE space_id = ? AND kind = 'item' AND deleted_at IS NULL
       AND json_extract(props, '$.item') IN (SELECT value FROM json_each(?)) ORDER BY created_at, rid`).all(store.spaceId, JSON.stringify(words)) as { id: string }[];
-    for (const { block, depth } of store.outline(ibs.map((r) => store.get(r.id)!), { insideFolded: true })) console.log(`  ${line(block, depth)}${tag(block)}`);
+    for (const { block, depth } of store.outline(ibs.map((r) => store.get(r.id)!), { insideFolded: true })) console.log(`  ${line(block, depth)}`);
   }
 }
 
@@ -629,14 +656,15 @@ if (cmd === 'add') {
   const store = open();
   const v = versions(store)[0];
   const now = lastLseq(store);
-  if (!v) {
+  const p = shown(store, v?.n ?? 0);
+  if (p.items.size === 0) {
     console.error(`wb items: the panel is empty: no review handed in yet (based_on 0). The notes are at #${now}.`);
     store.close();
   } else {
-    console.log(`version ${v.n}  ${stamp(v.createdAt)}${v.agent ? `  by ${v.agent}` : ''}  read the notes up to #${v.seen}; they are at #${now}`);
-    const opening = store.panel()!.version.opening;
+    if (v) console.log(`version ${v.n}  ${stamp(v.createdAt)}${v.agent ? `  by ${v.agent}` : ''}  read the notes up to #${v.seen}; they are at #${now}`);
+    else console.log(`no version yet (based_on 0): only the items the user started; the notes are at #${now}`);
+    const opening = v ? store.panel()!.version.opening : null;
     if (opening) console.log(`opening: ${opening.replaceAll('\n', '\n         ')}`);
-    const p = shown(store, v.n);
     const said = answers(store);
     for (const [id, row] of p.items) {
       if (row.state === 'gone' || (args[0] !== 'all' && row.state !== 'open')) continue;

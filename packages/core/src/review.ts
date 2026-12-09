@@ -11,6 +11,8 @@ import { uuidv7 } from './ids.ts';
 import { ANSWERS, type Answer } from './kind.ts';
 import { PANEL_BLOCKS_SQL, PANEL_ITEMS_SQL, type Block, type Store } from './store.ts';
 import { dayKey, dayOk } from './time.ts';
+import { NOT_PART, ties, type Ties } from './ties.ts';
+import { inSight, shownWords } from './words.ts';
 
 export const STATES = ['open', 'done', 'dropped', 'gone'] as const;
 export type State = (typeof STATES)[number];
@@ -125,8 +127,19 @@ export function answers(store: Store): Map<string, Answered> {
  * those answers: a review that changes such an item keeps the answer's state
  * unless it shows something newer.
  */
-export function shown(store: Store, n: number): { items: Map<string, ItemRow>; written: Map<string, number>; blocks: Map<string, Role | null>; ruling: Map<string, Answered> } {
+export function shown(store: Store, n: number): { items: Map<string, ItemRow>; written: Map<string, number>; blocks: Map<string, Role | null>; ruling: Map<string, Answered>; ties: Ties } {
   const rows = rowsAt(store, n);
+  // Step 25: what the user said with the buttons on blocks, laid over too,
+  // for as long as the notes say it (ties.ts): an item they started, which
+  // the panel shows before a review titles it; the block it starts from;
+  // blocks they put on an item, and blocks they took off one.
+  const t = ties(store);
+  for (const [id, start] of t.started) {
+    if (!rows.items.has(id)) rows.items.set(id, { title: '', progress: '', due: null, state: 'open', nextStep: '', mergedInto: null });
+    rows.blocks.set(key(id, start), 'start');
+  }
+  for (const [id, bs] of t.added) for (const b of bs) if ((rows.blocks.get(key(id, b)) ?? null) === null) rows.blocks.set(key(id, b), 'mention');
+  for (const [id, bs] of t.notPart) for (const b of bs) if (rows.blocks.has(key(id, b))) rows.blocks.set(key(id, b), null);
   const seenAt = new Map((store.db.prepare('SELECT n, seen_lseq FROM versions WHERE space_id = ?').all(store.spaceId) as { n: number; seen_lseq: number }[]).map((v) => [v.n, v.seen_lseq]));
   const ruling = new Map<string, Answered>();
   const items = new Map<string, ItemRow>();
@@ -138,7 +151,7 @@ export function shown(store: Store, n: number): { items: Map<string, ItemRow>; w
       items.set(id, { ...row, state: ANSWER_STATE[a.answer] });
     } else items.set(id, row);
   }
-  return { items, written: rows.written, blocks: rows.blocks, ruling };
+  return { items, written: rows.written, blocks: rows.blocks, ruling, ties: t };
 }
 
 // What each answer leaves an item as. The AI may change it only by pointing
@@ -235,6 +248,10 @@ export function checkReview(store: Store, h: HandIn, naming: Naming = {}): Revie
     seenBlocks.add(k);
     const before = base.blocks.get(k) ?? null;
     if (before === c.role) return problem(at, c.role === null ? `${nameBlock(c.block)} is not on ${nameItem(c.item)}` : `changes nothing; leave it out`);
+    // Step 25: what the user said with a button stays (ties.ts).
+    if (base.ties.started.get(c.item) === c.block) return problem(at, `the user started ${nameItem(c.item)} from ${nameBlock(c.block)} (New item): it stays its start`);
+    if (c.role === null && base.ties.added.get(c.item)?.has(c.block)) return problem(at, `the user put ${nameBlock(c.block)} on ${nameItem(c.item)} (Add to item): it stays on it`);
+    if (c.role !== null && base.ties.notPart.get(c.item)?.has(c.block)) return problem(at, `the user said ${nameBlock(c.block)} is not part of ${nameItem(c.item)}: it stays off it`);
     resultBlocks.set(k, c.role);
     review.blocks.push({ item: c.item, block: c.block, before, after: c.role, why: c.why });
   });
@@ -245,6 +262,7 @@ export function checkReview(store: Store, h: HandIn, naming: Naming = {}): Revie
   for (const id of touched) {
     const row = result.get(id)!;
     if (row.state === 'gone') continue;
+    if (row.title === '') problem(where(id), 'title: the user started this item (New item) and it has none yet; give it one line');
     let starts = 0;
     let results = 0;
     for (const [k, role] of resultBlocks) {
@@ -262,13 +280,18 @@ export function checkReview(store: Store, h: HandIn, naming: Naming = {}): Revie
     }
   }
 
-  // The user's answers win (decision 7). Going against one takes something
-  // they wrote after it: attach it to the item, role mention or result.
   // The user's answers win (decision 7), for as long as they are the newest
   // word: a version that has read one may not go against it either. Going
   // against one takes something they wrote after it, attached to the item
   // as mention or result (in this review or an earlier one; decision 8).
   const said_ = answers(store);
+  // Step 25: an item the user started is one: never taken off as a mistake
+  // (merged, it goes on in the other), unless they answered 非事项 since.
+  for (const d of review.items) {
+    if (base.ties.started.has(d.id) && d.after.state === 'gone' && d.after.mergedInto === null && said_.get(d.id)?.answer !== 'not_item') {
+      problem(where(d.id), 'state: the user started this item (New item); it is not gone unless they answer not an item. Merge it if it is another item');
+    }
+  }
   for (const d of review.items) {
     const a = said_.get(d.id);
     if (!a || d.after.state === d.before?.state) continue;
@@ -414,10 +437,13 @@ export function sinceSeen(store: Store, seen: number, n: number): { changed: Map
  * An answer that cannot be written; nothing was. `reason`: `gone`, the item
  * is not on the panel; `changed`, it cannot take this answer now (it is
  * closed, or not done); `day`, a later answer's day is missing or not after
- * today; `start`, the block it started from was deleted; `answer`, no such answer.
+ * today; `start`, the block it started from was deleted; `answer`, no such answer;
+ * (steps 24, 25) `words`, a comment with no words; `block`, a block a
+ * button cannot be pressed on (deleted, an item block or a response, not
+ * on the item for 不属于这件, or its start).
  */
 export class RespondError extends Error {
-  readonly reason: 'gone' | 'changed' | 'day' | 'start' | 'answer';
+  readonly reason: 'gone' | 'changed' | 'day' | 'start' | 'answer' | 'words' | 'block';
   constructor(reason: RespondError['reason'], message: string) { super(message); this.reason = reason; }
 }
 
@@ -436,10 +462,7 @@ export class RespondError extends Error {
 export function respond(store: Store, r: { item: string; answer: Answer; day?: string; words?: string }, now: number = Date.now()): { itemBlock: Block; response: Block; made: boolean } {
   if (!(ANSWERS as readonly string[]).includes(r.answer)) throw new RespondError('answer', `no such answer: ${r.answer}`);
   return store.transaction(() => {
-    const n = versions(store)[0]?.n ?? 0;
-    const p = shown(store, n);
-    const row = p.items.get(r.item);
-    if (!row || row.state === 'gone') throw new RespondError('gone', 'this item is not on the panel');
+    const { p, row } = onPanel(store, r.item);
     if (r.answer === 'not_done' ? row.state !== 'done' && row.state !== 'dropped' : row.state !== 'open') {
       throw new RespondError('changed', r.answer === 'not_done' ? 'only an item done or dropped can be answered not done' : `this item is already ${row.state}`);
     }
@@ -447,15 +470,104 @@ export function respond(store: Store, r: { item: string; answer: Answer; day?: s
       if (r.day === undefined || !dayOk(r.day)) throw new RespondError('day', 'later needs its day, YYYY-MM-DD');
       if (r.day <= dayKey(now, store.timeZone() ?? 'UTC')) throw new RespondError('day', 'later needs a day after today');
     }
-    let start: string | null = null;
-    for (const [k, role] of p.blocks) if (role === 'start' && k.startsWith(`${r.item} `)) start = k.slice(r.item.length + 1);
-    const from = start === null ? undefined : store.get(start);
-    if (!from || from.deletedAt !== null || store.ancestors(from.id).some((b) => b.deletedAt !== null)) throw new RespondError('start', 'the block this item started from was deleted');
-    const bottom = store.tail(1)[0];
-    const same = bottom?.kind === 'item' && bottom.props.item === r.item;
-    const itemBlock = same ? bottom : store.add(text(row.title), { kind: 'item', props: { item: r.item, start: from.id }, now });
+    const { itemBlock, made } = bottomItemBlock(store, p, r.item, now);
     const response = store.add(text((r.words ?? '').trim()), { parent: itemBlock.id, kind: 'response', props: r.answer === 'later' ? { answer: 'later', day: r.day! } : { answer: r.answer }, now });
-    return { itemBlock, response, made: !same };
+    return { itemBlock, response, made };
+  });
+}
+
+// An item on the panel as the user sees it now (not gone), or RespondError('gone').
+function onPanel(store: Store, item: string): { p: ReturnType<typeof shown>; row: ItemRow } {
+  const p = shown(store, versions(store)[0]?.n ?? 0);
+  const row = p.items.get(item);
+  if (!row || row.state === 'gone') throw new RespondError('gone', 'this item is not on the panel');
+  return { p, row };
+}
+
+// The item block at the bottom of the page if it is this item's (`made`:
+// false), else a new one there, its words the item's title, holding the item
+// and the block it started from, which must be in sight (step 23).
+function bottomItemBlock(store: Store, p: ReturnType<typeof shown>, item: string, now: number): { itemBlock: Block; made: boolean } {
+  let start: string | null = null;
+  for (const [k, role] of p.blocks) if (role === 'start' && k.startsWith(`${item} `)) start = k.slice(item.length + 1);
+  const from = start === null ? undefined : store.get(start);
+  if (!inSight(store, from)) throw new RespondError('start', 'the block this item started from was deleted');
+  const bottom = store.tail(1)[0];
+  if (bottom?.kind === 'item' && bottom.props.item === item) return { itemBlock: bottom, made: false };
+  return { itemBlock: store.add(text(p.items.get(item)!.title), { kind: 'item', props: { item, start: from.id }, now }), made: true };
+}
+
+// A block a button on a block can be pressed on: in sight, and not an item block or a response (those are already the item's).
+function pressable(store: Store, id: string): Block {
+  const b = store.get(id);
+  if (!inSight(store, b) || b.spaceId !== store.spaceId || b.kind === 'item' || b.kind === 'response') throw new RespondError('block', 'not a block this can be done to');
+  return b;
+}
+
+// A reference to `b`, as the page makes one: its words as a reference shows them (words.ts), and its id.
+const refTo = (store: Store, b: Block) => ({ t: shownWords(store, b), r: b.id });
+
+/**
+ * The user writes on an item from the panel (step 24, ADR 0004 decision 4:
+ * 写一句): `words`, trimmed, never empty, as a block under the item's item
+ * block at the bottom of the page (or a new one, as `respond` makes). Their
+ * words, which the AI reads; nothing checks what they say.
+ */
+export function comment(store: Store, r: { item: string; words: string }, now: number = Date.now()): { itemBlock: Block; block: Block; made: boolean } {
+  const words = r.words.trim();
+  if (words === '') throw new RespondError('words', 'a comment needs words');
+  return store.transaction(() => {
+    const { p } = onPanel(store, r.item);
+    const { itemBlock, made } = bottomItemBlock(store, p, r.item, now);
+    return { itemBlock, block: store.add(text(words), { parent: itemBlock.id, now }), made };
+  });
+}
+
+/**
+ * 算进… (step 25, ADR 0004 decision 6): `block` belongs to `item`. Under the
+ * item's item block at the bottom of the page, a block that is a reference
+ * to it and nothing else (ties.ts): the panel shows it on the item at once,
+ * and no review may take it off while that block says so. Refused
+ * (`changed`) when the panel already has it on the item.
+ */
+export function addToItem(store: Store, r: { item: string; block: string }, now: number = Date.now()): { itemBlock: Block; block: Block; made: boolean } {
+  return store.transaction(() => {
+    const { p } = onPanel(store, r.item);
+    const b = pressable(store, r.block);
+    if ((p.blocks.get(key(r.item, b.id)) ?? null) !== null) throw new RespondError('changed', 'this block is already on the item');
+    const { itemBlock, made } = bottomItemBlock(store, p, r.item, now);
+    return { itemBlock, block: store.add({ v: 1, runs: [refTo(store, b)] }, { parent: itemBlock.id, now }), made };
+  });
+}
+
+/**
+ * 不属于这件 (step 25, ADR 0004 decision 6): `block`, on `item` now, is not
+ * part of it. Under the item block, as the user would write it: a reference
+ * to it, then NOT_PART (ties.ts). The panel takes it off at once; no review
+ * may put it back while that block says so. Not the block the item started
+ * from (that is 非事项, an answer).
+ */
+export function notPart(store: Store, r: { item: string; block: string }, now: number = Date.now()): { itemBlock: Block; block: Block; made: boolean } {
+  return store.transaction(() => {
+    const { p } = onPanel(store, r.item);
+    const b = pressable(store, r.block);
+    const role = p.blocks.get(key(r.item, b.id)) ?? null;
+    if (role === null || role === 'start') throw new RespondError('block', role === null ? 'this block is not on the item' : 'the block this item started from');
+    const { itemBlock, made } = bottomItemBlock(store, p, r.item, now);
+    return { itemBlock, block: store.add({ v: 1, runs: [refTo(store, b), { t: ` ${NOT_PART}` }] }, { parent: itemBlock.id, now }), made };
+  });
+}
+
+/**
+ * 另起事项 (step 25, ADR 0004 decision 6): a new item, starting at `block`.
+ * An item block at the bottom of the page for an item the panel does not
+ * have yet (a new id), its words empty until a review gives it a title
+ * (the page then copies it, step 23). The panel shows it at once (ties.ts).
+ */
+export function newItem(store: Store, r: { block: string }, now: number = Date.now()): { itemBlock: Block } {
+  return store.transaction(() => {
+    const b = pressable(store, r.block);
+    return { itemBlock: store.add(text(''), { kind: 'item', props: { item: uuidv7(now), start: b.id }, now }) };
   });
 }
 

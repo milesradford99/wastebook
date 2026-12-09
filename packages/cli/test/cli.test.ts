@@ -106,7 +106,7 @@ test('move refuses to take a response out of its item block (step 23): to take a
   const run = (...args: string[]) => execFileSync(process.execPath, [main, ...args], { env: { ...process.env, WASTEBOOK_DB: db }, encoding: 'utf8' });
   assert.throws(() => run('move', r.id.slice(-6), '--top'), (e: { stderr: string; status: number }) => e.status === 2 && /stays under its item block.*Nothing was written/.test(e.stderr));
   run('move', ib.id.slice(-6), '--under', start.id.slice(-6)); // its item block moves, the response with it
-  assert.match(run('tail'), /\{item from [0-9a-f]{6}\} 给老王报价\n.*\{done\}/);
+  assert.match(run('tail'), /\{item [0-9a-f]{6} from [0-9a-f]{6}\} 给老王报价  〔item [0-9a-f]{6}〕\n.*\{done\}/);
 });
 
 test('search prints matching lines, newest first', () => {
@@ -181,7 +181,7 @@ test('tail and log show bold, italic, struck and code text the way Markdown writ
   assert.equal(parse(wb('tail').trim()).text, '没有格式了');
 });
 
-test('tail shows a link as [words](address), a bare address as itself, and a reference as ((its words))', async () => {
+test('tail shows a link as [words](address), a bare address as itself, and a reference as ((its words))(its code)', async () => {
   const { Store, text } = await import('@wastebook/core');
   const db = join(mkdtempSync(join(tmpdir(), 'wb-')), 'cli.db');
   const s = new Store(db);
@@ -189,7 +189,8 @@ test('tail shows a link as [words](address), a bare address as itself, and a ref
   s.add({ v: 1, runs: [{ t: '看 ' }, { t: '这篇', m: ['b'], h: 'https://example.com/a' }, { t: ' 和 ' }, { t: 'https://example.com/b', h: 'https://example.com/b' }, { t: '，还有 ' }, { t: '周五前回复报价', r: old.id }] });
   s.close();
   const wb = (...args: string[]) => execFileSync(process.execPath, [main, ...args], { env: { ...process.env, WASTEBOOK_DB: db }, encoding: 'utf8' });
-  assert.equal(parse(wb('tail').trim().split('\n')[1]!).text, '看 [**这篇**](https://example.com/a) 和 https://example.com/b，还有 ((周五前回复报价))');
+  // Step 24: with the code of the block it refers to, so an agent can follow it (wb show).
+  assert.equal(parse(wb('tail').trim().split('\n')[1]!).text, `看 [**这篇**](https://example.com/a) 和 https://example.com/b，还有 ((周五前回复报价))(${old.id.slice(-6)})`);
 });
 
 // ----- step 18d: wb as how an agent reads the notes -----
@@ -358,7 +359,8 @@ test('step 19: an item block prints which block its item started from; responses
   const db = join(mkdtempSync(join(tmpdir(), 'wb-')), 'cli.db');
   const s = new Store(db);
   const start = s.add(text('答应老王周五前报价'));
-  const ib = s.add(text('给老王报价'), { kind: 'item', props: { item: uuidv7(), start: start.id } });
+  const item = uuidv7();
+  const ib = s.add(text('给老王报价'), { kind: 'item', props: { item, start: start.id } });
   s.add(text(''), { parent: ib.id, kind: 'response', props: { answer: 'later', day: '2026-12-20' } });
   s.add(text('他说不急'), { parent: ib.id, kind: 'response', props: { answer: 'not_item' } });
   s.add(text('财务还没给数'), { parent: ib.id });
@@ -367,14 +369,16 @@ test('step 19: an item block prints which block its item started from; responses
   const lines = wb('tail').trim().split('\n').map(parse);
   const startRef = lines[0]!.ref;
   assert.deepEqual(lines.map((l) => l.text), [
+    // Step 25: an item block no panel has: the user started that item (New item), and answered 非事项 since,
+    // so its start carries no mark; step 24: the item block shows its code.
     '答应老王周五前报价',
-    `{item from ${startRef}} 给老王报价`,
+    `{item ${item.slice(-6)} from ${startRef}} 给老王报价  〔item ${item.slice(-6)}〕`,
     '    {later 2026-12-20} ',
     '    {not an item} 他说不急',
     '    财务还没给数',
   ]);
   assert.match(wb('show', lines[1]!.ref), new RegExp(`^item [0-9a-f-]{36}, started from ${startRef}$`, 'm'));
-  assert.match(wb('help'), /\{item from <ref>\}/);
+  assert.match(wb('help'), /\{item <code> from <ref>\}/);
   assert.throws(() => wb('kind', lines[2]!.ref, 'todo'), (e: { stderr: string; status: number }) => e.status === 2 && /stays as it was made/.test(e.stderr));
   assert.throws(() => wb('kind', lines[1]!.ref, 'h1'), (e: { stderr: string }) => /stays as it was made/.test(e.stderr));
   assert.equal(wb('tail').trim().split('\n').map(parse)[2]!.text, '    {later 2026-12-20} ', 'nothing was written');
@@ -484,6 +488,37 @@ test('step 21: wb review gathers what a review reads: how, the panel, what chang
   assert.match(busy, new RegExp(`^    start    ${quote!.ref}  答应老王周五前把报价发过去$`, 'm'), 'a touched item comes with its blocks');
   assert.match(busy, /answered: later 2026-12-20/);
   assert.match(busy, /^WHAT THE USER SAID ON THESE ITEMS/m);
-  assert.match(busy, new RegExp(`^  \\d{4}-.*  \\{item from ${quote!.ref}\\} 给老王报价  〔item ${code}〕$`, 'm'));
+  assert.match(busy, new RegExp(`^  \\d{4}-.*  \\{item ${code} from ${quote!.ref}\\} 给老王报价  〔item ${code}〕$`, 'm'));
   assert.doesNotMatch(busy, /周末去爬山|财务说数要等周四/, 'what did not change is not read again, not even beside what did');
+});
+
+test('steps 24 and 25: both ends carry the item\'s code; what the user did with the buttons shows, and a review that goes against it is refused', async () => {
+  const { writeFileSync } = await import('node:fs');
+  const { Store, text, handIn, lastLseq, uuidv7, addToItem, newItem, comment } = await import('@wastebook/core');
+  const db = db0();
+  const s = new Store(db);
+  const quote = s.add(text('答应老王周五前把报价发过去'));
+  const money = s.add(text('财务说周三给数'));
+  const item = uuidv7();
+  handIn(s, { basedOn: 0, seen: lastLseq(s), items: [{ id: item, title: '给老王报价', why: '答应了' }], blocks: [{ item, block: quote.id, role: 'start', why: '原话' }] });
+  addToItem(s, { item, block: money.id });
+  comment(s, { item, words: '老王说下周也行' });
+  const started = newItem(s, { block: money.id }).itemBlock.props.item!;
+  s.close();
+  const ro = on(db, { WASTEBOOK_READONLY: '1' });
+  const code = item.slice(-6);
+  const tail = ro('tail').trim().split('\n').map((l) => parse(l).text);
+  assert.deepEqual(tail, [
+    `答应老王周五前把报价发过去  〔item ${code}: start〕`,
+    `财务说周三给数  〔item ${started.slice(-6)}: start; ${code}: mention〕`,
+    `{item ${code} from ${quote.id.slice(-6)}} 给老王报价  〔item ${code}〕`,
+    `    ((财务说周三给数))(${money.id.slice(-6)})`,
+    '    老王说下周也行',
+    `{item ${started.slice(-6)} from ${money.id.slice(-6)}}   〔item ${started.slice(-6)}〕`,
+  ]);
+  assert.match(ro('items'), new RegExp(`^${started.slice(-6)}  open  \\(no title yet: the user started it with New item\\)$`, 'm'));
+  const file = join(mkdtempSync(join(tmpdir(), 'wb-')), 'review.json');
+  writeFileSync(file, JSON.stringify({ based_on: 1, seen: 99, blocks: [{ item: code, block: money.id.slice(-6), role: null, why: '无关' }] }));
+  assert.throws(() => ro('review', 'check', file), (e: { stderr: string; status: number }) => e.status === 2 && /Add to item/.test(e.stderr) && /title: the user started/.test(e.stderr) === false);
+  assert.match(ro('review'), /an item the user started \(no title yet\)/);
 });
