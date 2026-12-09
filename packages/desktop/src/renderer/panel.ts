@@ -196,7 +196,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
 
   let shown = first;
   let s = settings;
-  let at = bar.offsetHeight; // what --top-h is now, in px (between two heights while it slides)
+  let at = bar.offsetHeight; // where its edge is seen, in px (between two heights while it slides; --top-h is already the end's then)
   let placed = false; // the first placing comes before the page has anything to move
   let sliding: { goal: number; stop(): void } | null = null;
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -224,22 +224,51 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     pane.hidden = !show;
     top.classList.toggle('with-pane', show);
     pane.classList.remove('sliding');
+    lift(null);
   };
-  // From where it is to `goal` on the spring, a frame at a time; the rows
-  // ride on the edge (they slide out of the bar, and back into it).
+  // What a slide moves, as seen (CSSOM transforms, which the CSP allows):
+  // the panel's edge and rows, the page under it, the path hanging from the
+  // edge. null: nothing lifted, the layout as it is.
+  const page = document.querySelector<HTMLElement>('main')!;
+  const lift = (to: { pane: number; page: number; path: number } | null) => {
+    const path = document.querySelector<HTMLElement>('.path');
+    pane.style.transform = to ? `translateY(${to.pane}px)` : '';
+    page.style.transform = to && to.page ? `translateY(${to.page}px)` : '';
+    page.style.willChange = to ? 'transform' : '';
+    if (path) path.style.transform = to && to.path ? `translateY(${to.path}px)` : '';
+    if (!to) pane.style.height = '';
+  };
+  // From where it is to `goal` on the spring (step 23's fourth round: it
+  // dropped frames). The layout jumps to the end at once, the one layout of
+  // the slide; then each frame only moves what is seen with transforms, so a
+  // frame is drawn without laying out or painting the page again. The page
+  // moves with the edge until it has moved as far as the end puts it (never
+  // further: the caret's line stays in sight; at the page's end it stays).
   const slide = (goal: number, show: boolean) => {
-    const from = at, bar0 = bar.offsetHeight, full = Math.max(from, goal) - bar0;
-    pane.style.setProperty('--pane-full', `${full}px`);
+    const content = (page.firstElementChild as HTMLElement | null) ?? page;
+    const bar0 = bar.offsetHeight, h0 = at;
+    const seen = content.getBoundingClientRect().top; // where the page is seen now, lifted or not
+    const c = goal > h0 ? acts.caretBottom() : null;
+    const room = c === null || c < h0 || c > window.innerHeight ? Infinity : Math.max(0, window.innerHeight - CARET_ROOM - c);
+    const over = Math.max(0, goal - h0 - room);
+    lift(null);
+    const want = window.scrollY + over; // worked out first: the new height changes how far the page can scroll
+    setTop(goal);
+    if (over > 0) window.scrollTo(0, want);
+    const moved = content.getBoundingClientRect().top - seen; // how far the end puts the page from where it is seen
+    const full = Math.max(h0, goal) - bar0;
+    pane.style.height = `${full}px`;
     pane.classList.add('sliding');
     const t0 = performance.now();
     let stopped = false;
     const step = () => {
       if (stopped) return;
       const u = Math.min(1, (performance.now() - t0) / SLIDE_MS);
-      const h = Math.max(bar0, from + (goal - from) * spring(u));
-      moveTo(u >= 1 ? goal : h);
-      pane.style.setProperty('--pane-off', `${at - bar0 - full}px`);
+      const h = u >= 1 ? goal : Math.max(bar0, h0 + (goal - h0) * spring(u));
+      const so = Math.min(Math.max(h - h0, Math.min(0, moved)), Math.max(0, moved));
+      at = h;
       if (u >= 1) { sliding = null; settle(show); return; }
+      lift({ pane: h - bar0 - full, page: so - moved, path: h - goal });
       // A frame, or, where frames do not come (a window not on screen), a moment.
       let ran = false;
       const go = () => { if (!ran) { ran = true; step(); } };
@@ -271,13 +300,17 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
   // An answer (decided at step 23's third round, B of three drawn): a press
   // grows, under the item's row, the block it will write, as the page will
   // show it: a dot, the answer's tag, the caret where its words go (why, if
-  // anything), when. Enter (not while an input method is choosing) or the
-  // field losing the focus writes it, and it drops away; Escape lets it go;
-  // the same button again writes it too. 晚点办 asks its day in the block
-  // first: until one is taken nothing is written. 撤回 shows the block it
-  // takes back, struck through (in its place, when the panel shows it): Enter or 撤回 again takes it back, anything
-  // else lets it go. The window losing the focus is neither: it waits.
+  // anything; an empty field shows 理由), when. Enter (not while an input
+  // method is choosing) writes it, and it drops away; the field losing the
+  // focus writes it only with words in it (decided at step 23's fourth round:
+  // an empty one let go, so a stray press writes nothing); Escape lets it go.
+  // 晚点办 asks its day in the block first: until one is taken nothing is
+  // written. The window losing the focus is neither: it waits. 撤回 asks
+  // nothing (fourth round: a second press was not a thing anyone would
+  // guess): the block it takes back is struck through where the panel shows
+  // it, and taken back.
   type Draft = { id: string; answer: Answer | 'withdraw'; response?: string; day?: string; refocus: boolean; row: HTMLElement; inPlace?: true; why: HTMLInputElement | null; button: HTMLElement; sent?: true };
+  const filled = (d: Draft) => (d.why?.value.trim() ?? '') !== '';
   let draft: Draft | null = null;
   let stale = false; // a panel came while drafting: drawn once it ends, so the field is never pulled from under the caret
   let quiet = false; // the field's focus moving to the date picker: not an answer
@@ -311,52 +344,34 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     d.row.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateY(10px)', opacity: 0 }], { duration: 160, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' }).finished.then(send, send);
     setTimeout(send, 200); // where frames do not come (a window not on screen), all the same
   };
-  const itemOf = (id: string) => [...shown.open, ...shown.later, ...shown.closed].find((i) => i.id === id);
-  // What 撤回 takes back, as the page shows it now: its tag and its words.
-  const takenBack = (item: PanelItem | undefined, response: string): { tag: string; words: string } => {
-    const words = item?.after.find((f) => f.id === response)?.text ?? '';
-    if (item?.back) return { tag: `${ANSWER_WORDS.later} · ${monthDay(item.back)}`, words };
-    const st = item?.closed?.state;
-    return { tag: st === 'dropped' ? ANSWER_WORDS.drop : st === 'gone' ? ANSWER_WORDS.not_item : ANSWER_WORDS.done, words };
-  };
   const openDraft = (id: string, answer: Answer | 'withdraw', button: HTMLElement, response?: string) => {
     const head = button.closest<HTMLElement>('.row')!;
     const refocus = draft ? draft.refocus : acts.editorHasFocus();
     const words = draft && draft.id === id ? draft.why?.value ?? '' : '';
-    // Another answer on the same item: it takes the words typed so far. Another item's: the one before is written (it lost the focus).
-    if (draft) { const d = draft; if (d.id === id || d.answer === 'withdraw') closeDraft(false); else write(d, false, true); }
+    // Another answer on the same item: it takes the words typed so far. Another item's: the one before is written, as when it loses the focus.
+    if (draft) { const d = draft; if (d.id !== id && filled(d)) write(d, false, true); else closeDraft(false); }
     if (draft) closeDraft(false); // a 晚点办 with no day: nothing to write
-    // 撤回 of a block the panel shows (its words, under the item): struck through where it is.
-    const there = answer === 'withdraw' ? head.parentElement?.querySelector<HTMLElement>(`.row:not([data-item])[data-id="${CSS.escape(response!)}"]`) : null;
-    if (there) {
-      there.classList.add('draft', 'struck');
-      there.tabIndex = -1;
-      head.classList.add('choosing');
-      button.classList.add('asking');
-      listen({ id, answer, response: response!, refocus, row: there, inPlace: true, why: null, button });
+    // 撤回: at once. The block it takes back, if the panel shows it (its words, under the item), is struck through and drops away.
+    if (answer === 'withdraw') {
+      const there = head.parentElement?.querySelector<HTMLElement>(`.row:not([data-item])[data-id="${CSS.escape(response!)}"]`);
+      there?.classList.add('draft', 'struck');
+      draft = { id, answer, response: response!, refocus, row: there ?? head, inPlace: true, why: null, button };
+      write(draft, true, !there);
       return;
     }
     const r = el('div', 'row after draft');
     const text = el('div', 'text');
     const tag = el('span', 'atag');
-    let why: HTMLInputElement | null = null;
-    if (answer === 'withdraw') {
-      const was = takenBack(itemOf(id), response!);
-      tag.textContent = was.tag;
-      text.append(tag, el('span', 'words', flat(was.words)));
-      r.classList.add('struck');
-      r.tabIndex = -1;
-    } else {
-      tag.textContent = ANSWER_WORDS[answer];
-      why = el('input', 'why');
-      why.type = 'text';
-      why.maxLength = WORDS_MAX;
-      why.value = words;
-      why.setAttribute('aria-label', '理由');
-      text.append(tag);
-      if (answer === 'later') text.append(...dayChips(r, tag));
-      text.append(why);
-    }
+    let why: HTMLInputElement;
+    tag.textContent = ANSWER_WORDS[answer];
+    why = el('input', 'why');
+    why.type = 'text';
+    why.maxLength = WORDS_MAX;
+    why.value = words;
+    why.placeholder = '理由'; // what goes there, asked for at step 23's fourth round (an empty field otherwise reads as nothing to fill)
+    text.append(tag);
+    if (answer === 'later') text.append(...dayChips(r, tag));
+    text.append(why);
     const dot = el('span', 'dot after');
     r.append(dot, text, el('span', 'side', whenOf(Date.now())));
     head.after(r);
@@ -376,8 +391,8 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     r.addEventListener('focusout', (e) => {
       if (quiet || draft !== d || r.contains(e.relatedTarget as Node | null)) return;
       if (!document.hasFocus()) return; // the window went to the back: the field has it again when it comes back
-      if (d.answer === 'withdraw') closeDraft(false);
-      else write(d, false);
+      if (filled(d)) write(d, false);
+      else closeDraft(false); // nothing typed: a stray press, not an answer
     });
     (why ?? r).focus({ preventScroll: true });
     if (why) why.setSelectionRange(why.value.length, why.value.length);
@@ -453,7 +468,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     const b = (e.target as HTMLElement).closest<HTMLElement>('.act');
     const id = b?.closest<HTMLElement>('.row')?.dataset.item;
     if (!b || !id) return;
-    if (draft && draft.button === b) { write(draft, true); return; } // pressed again: written
+    if (draft && draft.button === b) { (draft.why ?? draft.row).focus({ preventScroll: true }); return; } // pressed again: nothing new, the caret stays in its words
     openDraft(id, b.dataset.answer as Answer | 'withdraw', b, b.dataset.response);
   });
 

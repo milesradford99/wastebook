@@ -1311,7 +1311,7 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.equal(hidden!.topBottom, 38, 'the page starts under the bar again');
   // It pushes the page (decided at step 23's third round): the page's part moves with its edge, as far as the page lets it.
   const pane = reviewed!.topBottom - 38, lowest = reviewed!.height - 24 - 24; // the lowest the caret's line goes: 24px of room under it (CARET_ROOM, measured to the caret's glyphs, a few px inside the line)
-  type Frame = { topBottom: number; caretTop: number | null; rowsTop: number | null };
+  type Frame = { topBottom: number; topH: string; caretTop: number | null; rowsTop: number | null };
   const [goes, comes] = (seen as unknown as { slides: Frame[][] }).slides;
   const spread = (xs: number[]) => Math.max(...xs) - Math.min(...xs);
   // Hidden with the page at its end: it comes up as far as the room under its last line lets it (that room grows as the page's part does).
@@ -1323,8 +1323,10 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   const free = comes!.filter((f) => f.caretTop! < again!.caretTop! - 1);
   assert.ok(free.length >= 2 && spread(free.map((f) => f.caretTop! - f.topBottom)) <= 1, `shown: the line being written moves with its edge, frame by frame, until it reaches the bottom (${free.map((f) => Math.round(f.caretTop! - f.topBottom))})`);
   assert.ok(comes!.every((f) => f.caretTop === null || f.caretTop + 24 <= reviewed!.height), `and never out of sight while the edge goes on (${comes!.map((f) => Math.round(f.caretTop ?? -1))})`);
-  for (const [frames, name] of [[goes!, 'hiding'], [comes!, 'showing']] as const) {
+  for (const [frames, name, end] of [[goes!, 'hiding', hidden!.topBottom], [comes!, 'showing', again!.topBottom]] as const) {
     assert.ok(frames.length >= 3, `${name}: it slides, over frames (${frames.length})`);
+    // Step 23's fourth round (it dropped frames): the page is laid out once, at the end's height, before the first frame; frames only move what is seen.
+    assert.deepEqual([...new Set(frames.map((f) => f.topH))], [`${end}px`], `${name}: laid out once, at the end, not every frame`);
     assert.ok(frames.some((f) => f.topBottom > 38 + 2 && f.topBottom < 38 + pane - 2), `${name}: seen between its two heights`);
     assert.ok(spread(frames.filter((f) => f.rowsTop !== null).map((f) => f.rowsTop! - f.topBottom)) <= 1.5, `${name}: its rows ride on its edge, out of the bar and back in`);
   }
@@ -1395,7 +1397,7 @@ test('step 23: pointing at an item shows its answers; one pressed grows the bloc
     { answer: { title: '给老王报价', act: 'later', day: null } }, // 晚点办 asks its day in the block; Enter with none: nothing written
     { answer: { title: '给老王报价', act: 'later', day: 0, words: '等财务' } }, { peek: true }, // 0: put off to tomorrow, with why
     { answer: { title: '给老王报价', act: 'done', words: '财务给了数', by: 'blur' } }, // again, while its item block is the bottom of the page: under it; written by a press on the page
-    { answer: { title: '旧库升级', act: 'not_done', by: 'again' } }, { peek: true }, // 1: no why; written by its button again
+    { answer: { title: '旧库升级', act: 'not_done', by: 'again' } }, { peek: true }, // 1: no why; its button again: nothing new; Enter writes it
     { key: 'z', meta: true }, // undo: your typing, never an answer
     { caret: -1, at: 'end' }, { key: 'Enter' }, { key: 'Tab', shift: true }, { type: '再跑一次' }, // a line after that item block, not saved yet
     { answer: { title: '旧库升级', act: 'later', day: 1 } }, // saved first: the bottom is that line now, so a new item block
@@ -1404,13 +1406,15 @@ test('step 23: pointing at an item shows its answers; one pressed grows the bloc
     { caret: 6, at: 0 }, { key: 'Up', alt: true, shift: true }, // within it: moves
     { answer: { title: '给老王报价', act: 'withdraw' } }, { peek: true }, // 2: done taken back: struck through; put off again
     { answer: { title: '旧库升级', act: 'done', cancel: true } }, // asked, then Escape: nothing written
+    { answer: { title: '旧库升级', act: 'done', by: 'blur' } }, // nothing typed, then a press on the page: nothing written (step 23's fourth round)
+    { answer: { title: '旧库升级', act: 'done', hold: true } }, { answer: { title: '给老王报价', act: 'done', cancel: true } }, // nothing typed, then another item's answer: the first let go
     { wait: 800 },
     { handIn: rename }, { wait: 500 }, { peek: true }, // 3: renamed by a review (seen: now): the item block's words follow
     { wait: 800 },
   ]);
-  type Draft = { tag: string | null; inPlace: boolean; struck: boolean; words: string | null; days: string[]; title: string; focus: string | null; onGrid: boolean; side: string | null };
-  type Answered = { acts: string[]; side: boolean; moved: boolean; wordsRight: number; pageTimeRight: number; draft: Draft | null; dayTaken?: { tag: string; days: string[]; focus: string | null }; draftOpen: boolean; notice: string; focused: boolean; caretLine: string | null };
-  const [first, second, third, closedByReview, reopened, mine, cancelled] = seen.answered as Answered[];
+  type Draft = { tag: string | null; placeholder: string | null; inPlace: boolean; struck: boolean; words: string | null; days: string[]; title: string; focus: string | null; onGrid: boolean; side: string | null };
+  type Answered = { acts: string[]; side: boolean; moved: boolean; wordsRight: number; pageTimeRight: number; draft: Draft | null; dayTaken?: { tag: string; days: string[]; focus: string | null }; draftOpen: boolean; again?: { open: boolean; focus: string | null }; notice: string; focused: boolean; caretLine: string | null };
+  const [first, second, third, closedByReview, reopened, mine, cancelled, blurredEmpty, held, other] = seen.answered as Answered[];
   const four = ['办完了', '晚点办', '不办了', '非事项'];
   assert.deepEqual(first!.acts, four, 'pointed at: its answers, three characters each');
   assert.equal(first!.side, false, 'in place of how long it has been quiet');
@@ -1420,10 +1424,11 @@ test('step 23: pointing at an item shows its answers; one pressed grows the bloc
   const d1 = first!.draft!;
   assert.deepEqual([d1.title, d1.tag, d1.struck, d1.focus, d1.onGrid], ['给老王报价', '晚点办', false, 'why', true], 'pressed: under its row, the block it will write: its tag, the caret where its words go, on the panel\'s grid');
   assert.ok(d1.side, 'and when, as a block\'s time');
+  assert.equal(d1.placeholder, '理由', 'an empty field says what goes there (asked for at step 23\'s fourth round)');
   assert.equal(d1.days[0], '明天');
   assert.equal(d1.days.at(-1), '选一天', '晚点办: its days in the block first');
   assert.deepEqual([first!.draftOpen, first!.notice], [false, ''], 'Enter with no day: let go, nothing sent (main would refuse it, and say so)');
-  assert.ok(seen.answered.every((a) => (a as Answered).notice === ''), 'nothing refused');
+  assert.ok(seen.answered.every((a) => !(a as Answered).notice), 'nothing refused ' + JSON.stringify(seen.answered.map((a) => (a as Answered).notice))); // a held block records none
   assert.deepEqual(second!.dayTaken, { tag: `晚点办 · ${md}`, days: [], focus: 'why' }, 'a day taken: in its tag, the days gone, the caret still where its words go');
   assert.equal(second!.draftOpen, false, 'Enter writes it');
   assert.equal(second!.focused, true, 'the caret is given back to the page');
@@ -1433,15 +1438,18 @@ test('step 23: pointing at an item shows its answers; one pressed grows the bloc
   assert.equal(third!.draftOpen, false, 'the field losing the focus writes it too');
   assert.deepEqual(closedByReview!.acts, ['还没完'], 'done by a review: only still open');
   assert.equal(closedByReview!.draft!.tag, '还没完');
-  assert.equal(closedByReview!.draftOpen, false, 'its button again writes it');
+  assert.deepEqual(closedByReview!.again, { open: true, focus: 'why' }, 'its button again: nothing new, the caret still in its words (a second press writing it was not a thing anyone would guess)');
+  assert.equal(closedByReview!.draftOpen, false, 'Enter writes it, with no words');
   assert.deepEqual(reopened!.acts, [...four, '撤回'], 'said still open: answerable, and that can be taken back');
   assert.deepEqual(mine!.acts, ['撤回'], 'closed by your own done: only 撤回');
   const d6 = mine!.draft!;
-  assert.deepEqual([d6.inPlace, d6.words, d6.struck, d6.focus], [true, '财务给了数', true, 'block'], '撤回: the block it takes back, struck through where the panel shows it; no field');
-  assert.equal(mine!.draftOpen, false, 'Enter takes it back');
+  assert.deepEqual([d6.inPlace, d6.words, d6.struck], [true, '财务给了数', true], '撤回: the block it takes back, struck through where the panel shows it');
+  assert.equal(mine!.draftOpen, false, 'and taken back at once: nothing to confirm (step 23\'s fourth round)');
   assert.equal(cancelled!.draft!.tag, '办完了');
   assert.equal(cancelled!.draftOpen, false, 'Escape lets it go');
   assert.equal(cancelled!.focused, true);
+  assert.deepEqual([held!.draft!.title, other!.draft!.title, other!.draftOpen], ['旧库升级', '给老王报价', false], 'another item\'s answer pressed: the empty one before let go (nothing for it below), the new one grown');
+  assert.deepEqual([blurredEmpty!.draft!.tag, blurredEmpty!.draftOpen], ['办完了', false], 'nothing typed, the focus gone: let go, nothing written (the database below has no answer for it)');
 
   const [later, after, back, renamed] = seen.panels;
   const heads = (p: typeof later) => p!.rows.filter((r) => !/^[○●]/.test(r)).map((r) => r.split(' | ').slice(0, 2).join(' | '));

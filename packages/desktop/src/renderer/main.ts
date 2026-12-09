@@ -97,7 +97,12 @@ async function start(): Promise<void> {
       caretBottom: () => {
         const v = editorView;
         if (!v?.hasFocus()) return null;
-        try { return v.coordsAtPos(v.state.selection.head).bottom; } catch { return null; }
+        try {
+          // The caret's line, its whole box (a glyph's bottom is a few px above it).
+          const { node } = v.domAtPos(v.state.selection.head);
+          const line = (node.nodeType === 1 ? node as Element : node.parentElement)?.closest('.line');
+          return line ? line.getBoundingClientRect().bottom : v.coordsAtPos(v.state.selection.head).bottom;
+        } catch { return null; }
       },
     });
     const chunk = await api.before(null);

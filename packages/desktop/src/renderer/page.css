@@ -860,6 +860,8 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   border-bottom: 1px solid transparent;
   transition: border-color 0.15s, background-color 0.15s;
   -webkit-app-region: drag;
+  position: relative;
+  z-index: 1; /* over the panel while it slides up under it */
 }
 .topbar.scrolled > .bar { border-bottom-color: var(--rule); }
 .topbar.no-lights > .bar { padding-left: 10px; }
@@ -1142,9 +1144,8 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   -webkit-app-region: no-drag;
 }
 .topbar > .pane[hidden] { display: none; }
-/* While its edge slides (panel.ts), the rows ride on it: the list keeps its full height and moves with the edge. */
-.topbar > .pane.sliding { overflow: hidden; }
-.topbar > .pane.sliding > .list { flex: none; height: var(--pane-full); transform: translateY(var(--pane-off)); }
+/* While its edge slides (panel.ts), the panel keeps one height out of the flow and is moved, rows and all, under the bar: transforms only, no layout (step 23's fourth round). */
+.topbar > .pane.sliding { position: absolute; top: var(--bar-h); left: 0; right: 0; flex: none; will-change: transform; }
 .pane .list {
   flex: 1;
   min-height: 0;
@@ -1259,6 +1260,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   flex: 1; min-width: 0; height: 24px; padding: 0; border: 0; outline: none; background: none;
   color: var(--ink); font: inherit; caret-color: var(--accent);
 }
+.pane .draft .why::placeholder { color: color-mix(in srgb, var(--muted) 70%, transparent); } /* 理由: lighter than the page's grey words */
 .pane .draft:focus { outline: none; }
 /* 撤回: the block it takes back, as it will be (the page's struck response). */
 .pane .draft.struck .atag, .pane .draft.struck .words, .pane .draft.struck .above {

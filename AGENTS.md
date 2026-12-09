@@ -25,7 +25,7 @@ Wastebook: one endless page to write everything on. `packages/core` (SQLite stor
 
 ## Words on screen
 
-Every string the user can see says what a thing is or what happened, in as few words as that takes. No welcome, praise or reassurance; no words about the interface or how to use it (an empty box stays empty; a tooltip is the action and its key). Reasons go in code comments, never on screen. Read every new or changed visible string against this before each commit.
+Every string the user can see says what a thing is or what happened, in as few words as that takes. No welcome, praise or reassurance; no words about the interface or how to use it (an empty box stays empty, except the panel's answer field, which shows 理由: asked for at step 23; a tooltip is the action and its key). Reasons go in code comments, never on screen. Read every new or changed visible string against this before each commit.
 
 ## Working here
 

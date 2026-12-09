@@ -158,7 +158,7 @@ app.whenReady().then(async () => {
   const settled = async () => { // no loading now, nor 100ms later; the panel not sliding
     for (let quiet = 0; quiet < 2; quiet++) { await sleep(50); if (await js(`document.body.dataset.loading === '1' || !!document.querySelector('.pane.sliding')`)) quiet = -1; }
   };
-  const slides: { topBottom: number; caretTop: number | null; rowsTop: number | null }[][] = []; // step 23's third round: per strip action with frames
+  const slides: { topBottom: number; topH: string; caretTop: number | null; rowsTop: number | null }[][] = []; // step 23's third round: per strip action with frames
   // Step 18c: what the page shows of the settings, as of a `look` action.
   const looks: unknown[] = [];
   const panels: unknown[] = []; // step 22: per peek action
@@ -250,15 +250,15 @@ app.whenReady().then(async () => {
       wc.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
       wc.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
       if ('strip' in a && a.frames) {
-        const frames: { topBottom: number; caretTop: number | null; rowsTop: number | null }[] = [];
+        const frames: { topBottom: number; topH: string; caretTop: number | null; rowsTop: number | null }[] = [];
         const t = Date.now();
         while (Date.now() - t < 2000) {
           const f = await js(`(() => { const n = getSelection()?.anchorNode; const l = (n?.nodeType === 1 ? n : n?.parentElement)?.closest('.line'); const r = l ? l.getBoundingClientRect() : null;
             const rows = document.querySelector('.pane .rows');
-            return { sliding: !!document.querySelector('.pane.sliding'), topBottom: document.querySelector('.topbar').getBoundingClientRect().bottom,
-              caretTop: r && r.height ? r.top : null, rowsTop: rows && !document.querySelector('.pane').hidden ? rows.getBoundingClientRect().top : null }; })()`);
+            return { sliding: !!document.querySelector('.pane.sliding'), topBottom: Math.max(document.querySelector('.topbar > .bar').getBoundingClientRect().bottom, document.querySelector('.pane.sliding')?.getBoundingClientRect().bottom ?? document.querySelector('.topbar').getBoundingClientRect().bottom), // the edge as seen (while it slides the panel is moved, not resized)
+              topH: getComputedStyle(document.documentElement).getPropertyValue('--top-h'), caretTop: r && r.height ? r.top : null, rowsTop: rows && !document.querySelector('.pane').hidden ? rows.getBoundingClientRect().top : null }; })()`);
           if (!f.sliding && frames.length) break;
-          if (f.sliding) frames.push({ topBottom: f.topBottom, caretTop: f.caretTop, rowsTop: f.rowsTop });
+          if (f.sliding) frames.push({ topBottom: f.topBottom, topH: f.topH, caretTop: f.caretTop, rowsTop: f.rowsTop });
           await sleep(8);
         }
         slides.push(frames);
@@ -329,23 +329,28 @@ app.whenReady().then(async () => {
       // The block being written, under the item's row: its tag, its days (晚点办), whether struck (撤回), which has the focus, where its text starts.
       const draftNow = () => js(`(() => { const d = document.querySelector('.pane .draft'); if (!d) return null;
         const head = d.closest('.group').querySelector('.row[data-item]'); const t = d.querySelector('.text').getBoundingClientRect();
-        return { tag: d.querySelector('.atag')?.textContent ?? null, inPlace: !!d.dataset.id, struck: d.classList.contains('struck'), words: d.querySelector('.words')?.textContent ?? null,
+        return { tag: d.querySelector('.atag')?.textContent ?? null, placeholder: d.querySelector('.why')?.placeholder ?? null, inPlace: !!d.dataset.id, struck: d.classList.contains('struck'), words: d.querySelector('.words')?.textContent ?? null,
           days: [...d.querySelectorAll('.day')].map((x) => x.textContent), side: d.querySelector('.side')?.textContent ?? null,
           under: head?.dataset.item ?? null, title: head?.querySelector('.title')?.textContent ?? null, focus: d.contains(document.activeElement) ? (document.activeElement === d ? 'block' : document.activeElement.className) : null,
           textLeft: Math.round(t.left), rowLeft: Math.round(document.querySelector('.pane .row:not(.draft) > .text').getBoundingClientRect().left),
           dayAt: [...d.querySelectorAll('.day')].map((x) => { const r = x.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; }) }; })()`);
       let draft = await draftNow();
-      rec.draft = draft && { tag: draft.tag, inPlace: draft.inPlace, struck: draft.struck, words: draft.words, days: draft.days, title: draft.title, focus: draft.focus, onGrid: draft.textLeft === draft.rowLeft, side: draft.side };
+      rec.draft = draft && { tag: draft.tag, placeholder: draft.placeholder, inPlace: draft.inPlace, struck: draft.struck, words: draft.words, days: draft.days, title: draft.title, focus: draft.focus, onGrid: draft.textLeft === draft.rowLeft, side: draft.side };
       if (draft && day !== undefined) {
         if (day !== null) { await press(draft.dayAt[day]!); draft = await draftNow(); rec.dayTaken = draft && { tag: draft.tag, days: draft.days, focus: draft.focus }; }
       }
       if (draft && hold) { if (words) await wc.insertText(words); continue; }
-      if (draft) {
+      if (act === 'withdraw') await sleep(250); // at once: nothing to commit
+      else if (draft) {
         if (cancel) await key('Escape');
         else {
           if (words) await wc.insertText(words);
-          if (by === 'again') await press(hover.at);
-          else if (by === 'blur') {
+          if (by === 'again') { // the same button again: nothing new, then Enter
+            await press(hover.at);
+            await sleep(250); // past the time a written block takes to drop away
+            rec.again = await js(`(() => { const d = document.querySelector('.pane .draft'); return { open: !!d, focus: d?.contains(document.activeElement) ? document.activeElement.className : null }; })()`);
+          }
+          if (by === 'blur') {
             // A press on the page's last line in sight, below the panel.
             const p = await js(`(() => { const top = document.querySelector('.topbar').getBoundingClientRect().bottom;
               const r = [...document.querySelectorAll('.block:not(.stub) > .line')].map((l) => l.getBoundingClientRect()).filter((b) => b.top > top && b.bottom < innerHeight).at(-1);
