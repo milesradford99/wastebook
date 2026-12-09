@@ -88,6 +88,8 @@ const Block = Node.create({
           ...(t.kind === 'todo' && t.done ? { 'data-done': '' } : {}),
           // An image (step 18c): what copying it within the page needs to make it again.
           ...(t.kind === 'image' ? { 'data-file': t.file, 'data-w': String(t.w), 'data-h': String(t.h) } : {}),
+          // A response taken back (step 23): struck through, tag and words (page.css).
+          ...(t.kind === 'response' && t.withdrawn ? { 'data-withdrawn': '' } : {}),
         };
       },
     },

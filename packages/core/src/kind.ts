@@ -19,7 +19,7 @@ export type Kind = (typeof KINDS)[number];
  * has an outcome, nothing more to keep in mind. later: bring it back on a
  * day. drop: it is real, and you have decided not to do it. not_item: the
  * AI was wrong, this was never something to do or wait for. not_done: the
- * AI said it was done, and it is not. Kept apart (drop vs not_item) so how
+ * AI closed it (done or dropped), and it is still open (step 23: dropped too). Kept apart (drop vs not_item) so how
  * often the AI is wrong can be counted.
  */
 export const ANSWERS = ['done', 'later', 'drop', 'not_item', 'not_done'] as const;
@@ -30,8 +30,10 @@ export type Answer = (typeof ANSWERS)[number];
  * response are made as one, and never become another kind, nor another kind
  * one of them, nor change what their props say. An item block keeps which
  * item and which first block it is about; a response keeps what it said.
- * To take one back, delete the block (ADR 0004 decision 7). Triggers hold
- * this too (migration 12).
+ * One change only (step 23, migration 13): a response is taken back by
+ * marking it `withdrawn` (`Store.withdraw`), once; it stays on the page,
+ * struck through. Deleting the block takes it back too (ADR 0004 decision
+ * 7). Triggers hold this too (migrations 12 and 13).
  */
 export const FIXED_KINDS: readonly Kind[] = ['item', 'response'];
 
@@ -54,6 +56,8 @@ export type Props = {
   answer?: Answer;
   /** A "later" response: the day to bring the item back, YYYY-MM-DD. Only for later, and always for later. */
   day?: string;
+  /** A response taken back (step 23): it stays, struck through, and no longer counts. Never on one just made. */
+  withdrawn?: true;
 };
 
 /**
@@ -116,14 +120,16 @@ export function checkKind(kind: unknown, props: unknown = {}): { kind: Kind; pro
       return { kind: 'item', props: { item: p.item, start: p.start } };
     }
     case 'response': {
-      only('answer', 'day');
+      only('answer', 'day', 'withdrawn');
       if (!(ANSWERS as readonly unknown[]).includes(p.answer)) throw new KindError(`a response is one of ${ANSWERS.join(', ')}`);
+      if (p.withdrawn !== undefined && p.withdrawn !== true) throw new KindError('withdrawn is true, or left out');
+      const off = p.withdrawn === true ? { withdrawn: true as const } : {};
       if (p.answer === 'later') {
         if (!dayOk(p.day)) throw new KindError('a later response needs its day, YYYY-MM-DD');
-        return { kind: 'response', props: { answer: 'later', day: p.day } };
+        return { kind: 'response', props: { answer: 'later', day: p.day, ...off } };
       }
       if (p.day !== undefined) throw new KindError('only a later response has a day');
-      return { kind: 'response', props: { answer: p.answer as Answer } };
+      return { kind: 'response', props: { answer: p.answer as Answer, ...off } };
     }
     default:
       only();

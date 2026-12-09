@@ -52,19 +52,21 @@ export const isFixed = (t: BlockType | null | undefined): boolean =>
   t?.kind === 'image' || t?.kind === 'item' || t?.kind === 'response';
 
 /**
- * What the tag in front of an item block or a response says (step 19). The
- * page only shows them for now: the panel makes them (step 23).
+ * What the tag in front of an item block or a response says (step 19); the
+ * panel makes them (step 23). An answer's words are the panel's buttons'
+ * (decided at step 23's review: three characters each), later with its day.
  */
 export function tagOf(t: BlockType | null | undefined): string | null {
   if (t?.kind === 'item') return '事项';
   if (t?.kind !== 'response') return null;
   if (t.answer === 'later') {
     const [, m, d] = (t.day ?? '').split('-').map(Number);
-    return `晚点再说 · ${m}月${d}日`;
+    return `${ANSWER_TAGS.later} · ${m}月${d}日`;
   }
   return ANSWER_TAGS[t.answer];
 }
-const ANSWER_TAGS: Record<Exclude<Answer, 'later'>, string> = { done: '办完了', drop: '放下', not_item: '不是事项', not_done: '没办完' };
+/** An answer in words: the panel's buttons and the page's tags (renderer/panel.ts uses these). */
+export const ANSWER_TAGS: Record<Answer, string> = { done: '办完了', later: '晚点办', drop: '不办了', not_item: '非事项', not_done: '还没完' };
 
 /** The type of the block at `pos` (null: plain text, or not a block). */
 export const typeAt = (doc: PMNode, pos: number): BlockType | null =>
@@ -148,9 +150,14 @@ export const keepFixed = new Plugin({
     if (!(step instanceof AttrStep) || step.attr !== 'blockType') return false;
     const before = (tr.docs[i]!.nodeAt(step.pos)?.attrs.blockType as BlockType | null | undefined) ?? null;
     const after = step.value as BlockType | null;
+    // Step 23: an answer taken back on the panel (main wrote it first): the one change a response takes.
+    if (tr.getMeta(WITHDRAWN) && before?.kind === 'response' && !before.withdrawn && sameType({ ...before, withdrawn: true }, after)) return false;
     return (isFixed(before) || isFixed(after)) && !sameType(before, after);
   }),
 });
+
+/** Transaction meta: a response taken back on the panel, shown so on the page (step 23, main.ts). */
+export const WITHDRAWN = 'wastebook-withdrawn';
 
 /** Transaction meta: this change copies items' titles into their item blocks (step 23, titles.ts), the one edit of their words. */
 export const TITLE_COPY = 'wastebook-title-copy';

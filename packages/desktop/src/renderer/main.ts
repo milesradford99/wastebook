@@ -3,7 +3,8 @@
 // (loading near an edge, unloading far from it), and
 // shows the blocks the top row sits in at the top of the window, and floats
 // the format bar over selected words.
-import type { AnswerRequest, AnswerResult, Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus } from '../rows.ts';
+import type { EditorView } from '@tiptap/pm/view';
+import type { AnswerRequest, AnswerResult, Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus, WithdrawRequest, WithdrawResult } from '../rows.ts';
 import { SAVED, startAutosave, Unsaved } from './autosave.ts';
 import { rowsToDoc } from './doc.ts';
 import { createEditor, redrawTimes } from './editor.ts';
@@ -19,6 +20,7 @@ import { startSearch } from './search.ts';
 import { startRail } from './rail.ts';
 import { startPanel } from './panel.ts';
 import { startTitles } from './titles.ts';
+import { setType, WITHDRAWN } from './kinds.ts';
 
 declare global {
   interface Window {
@@ -51,6 +53,7 @@ declare global {
       // Step 23: answer an item (synchronous).
       answer(req: AnswerRequest): AnswerResult;
       titles(ids: string[]): Promise<[string, string][]>;
+      withdraw(req: WithdrawRequest): WithdrawResult;
     };
   }
 }
@@ -69,6 +72,8 @@ const NOT_ANSWERED: Record<Extract<AnswerResult, { ok: false }>['reason'], strin
   start: '这件事项开头那块已删掉',
   answer: '没写成',
 };
+// An answer not taken back: it is no longer the item's newest (a newer one, or a review, meanwhile).
+const NOT_WITHDRAWN = '这条回应已不是最新的';
 
 async function start(): Promise<void> {
   try {
@@ -81,9 +86,17 @@ async function start(): Promise<void> {
     // Step 22: the panel, before the page, so the page starts below it from the first frame.
     // Step 23: an answer is written once the page is up (`answering`, below).
     let answering: ((req: AnswerRequest) => void) | null = null;
-    const panel = startPanel(api, await api.panel(), settings, (id) => refs.jump?.(id) ?? false, (req) => answering?.(req));
+    let withdrawing: ((req: WithdrawRequest) => void) | null = null;
+    let editorView: EditorView | null = null;
+    const panel = startPanel(api, await api.panel(), settings, (id) => refs.jump?.(id) ?? false, {
+      answer: (req) => answering?.(req),
+      withdraw: (req) => withdrawing?.(req),
+      editorHasFocus: () => editorView?.hasFocus() ?? false,
+      refocus: () => editorView?.focus(),
+    });
     const chunk = await api.before(null);
     const editor = createEditor(page, rowsToDoc(chunk.rows, chunk.context), [Unsaved]);
+    editorView = editor.view;
     const autosave = startAutosave(editor, chunk, window.wastebook, notice);
     const path = document.querySelector<HTMLElement>('.path')!;
     startPath(editor, path, notice);
@@ -119,6 +132,25 @@ async function start(): Promise<void> {
       if (!r.ok) { warn(NOT_ANSWERED[r.reason]); void api.panel().then((p) => panel.show(p)); return; } // what changed meanwhile, shown
       panel.show(r.panel);
       win.takeIn(r.parent, r.rows);
+    };
+    // Step 23 (decided at its review): an answer taken back. Saved first, as
+    // for an answer; main marks it withdrawn; on the page it is struck
+    // through where it is (if loaded), outside undo, and autosave knows it as saved.
+    withdrawing = (req) => {
+      if (editor.view.composing) { editor.view.dom.addEventListener('compositionend', () => setTimeout(() => withdrawing!(req)), { once: true }); return; }
+      autosave.flush();
+      const r = api.withdraw(req);
+      if (!r.ok) { warn(NOT_WITHDRAWN); void api.panel().then((p) => panel.show(p)); return; }
+      panel.show(r.panel);
+      autosave.changed(r.row.id, r.row.type ?? null, r.row.rev);
+      const { state } = editor.view;
+      let at = -1;
+      state.doc.descendants((n, pos) => {
+        if (at >= 0 || n.type.name === 'line') return false;
+        if (n.type.name === 'block' && n.attrs.blockId === r.row.id) { at = pos; return false; }
+        return true;
+      });
+      if (at >= 0) editor.view.dispatch(setType(state.tr, at, r.row.type ?? null).setMeta(WITHDRAWN, true).setMeta(SAVED, true).setMeta('addToHistory', false));
     };
     // Step 23: item blocks' words follow their items' titles: now, after loads, and when the panel changes.
     const titles = startTitles(editor, api);

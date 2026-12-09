@@ -12,11 +12,11 @@ import { kindOf, pageBefore, typeOf } from '../src/page.ts';
 import { applySave, parseBatch } from '../src/save.ts';
 import { extensions } from '../src/renderer/editor.ts';
 import { parseType, readRows, rowsToDoc, sameType } from '../src/renderer/doc.ts';
-import { clearTypeAtStart, clearTypeWhenEmpty, isFixed, keepAnswers, keepFixed, keepItemWords, setType, tagOf, toggleTodo, TITLE_COPY } from '../src/renderer/kinds.ts';
+import { clearTypeAtStart, clearTypeWhenEmpty, isFixed, keepAnswers, keepFixed, keepItemWords, setType, tagOf, toggleTodo, TITLE_COPY, WITHDRAWN } from '../src/renderer/kinds.ts';
 import { indent, moveDown, moveUp, outdent } from '../src/renderer/outline.ts';
 import { splitBlock, joinBackward } from '@tiptap/pm/commands';
 import { slashAt } from '../src/renderer/slash.ts';
-import { afterSave, planSave, savedFrom } from '../src/renderer/save-plan.ts';
+import { afterSave, planSave, savedFrom, withChanged } from '../src/renderer/save-plan.ts';
 import type { BlockType } from '../src/rows.ts';
 
 const schema = getSchema(extensions);
@@ -41,7 +41,7 @@ function page() {
 
 test('the page shows an item block and the responses under it, each with its tag, and they go back to the store the same', () => {
   const { store, state, item, start } = page();
-  assert.deepEqual(lines(state), ['答应老王周五前报价', '事项 给老王报价', '  晚点再说 · 12月20日 ', '  放下 他自己说不急', '  财务还没给数']);
+  assert.deepEqual(lines(state), ['答应老王周五前报价', '事项 给老王报价', '  晚点办 · 12月20日 ', '  不办了 他自己说不急', '  财务还没给数']);
   const [, ib, later] = readRows(state.doc);
   assert.deepEqual(ib!.type, { kind: 'item', item, start: start.id });
   assert.deepEqual(later!.type, { kind: 'response', answer: 'later', day: '2026-12-20' });
@@ -49,7 +49,7 @@ test('the page shows an item block and the responses under it, each with its tag
     const b = store.get(r.blockId!)!;
     assert.deepEqual(kindOf(typeOf(b)), { kind: b.kind, props: b.props }, 'store → page → store is the same');
   }
-  assert.deepEqual(['done', 'drop', 'not_item', 'not_done'].map((answer) => tagOf({ kind: 'response', answer } as BlockType)), ['办完了', '放下', '不是事项', '没办完']);
+  assert.deepEqual(['done', 'drop', 'not_item', 'not_done'].map((answer) => tagOf({ kind: 'response', answer } as BlockType)), ['办完了', '不办了', '非事项', '还没完']);
 });
 
 test('parseType takes an item block and a response only in their one form; sameType compares what they hold', () => {
@@ -124,7 +124,7 @@ test('words (an item block\'s as its title\'s copy), moves and deletes of item b
   assert.deepEqual(result.ok && result.failed, []);
   saved = afterSave(saved, plan, result).saved;
   assert.deepEqual(pageBefore(store, null, 100).rows.map((r) => `${tag(r.type)}${r.text}`),
-    ['答应老王周五前报价', '事项 给老王报价（等财务）', '晚点再说 · 12月20日 ', '放下 他自己说不急，下周再问', '财务还没给数']);
+    ['答应老王周五前报价', '事项 给老王报价（等财务）', '晚点办 · 12月20日 ', '不办了 他自己说不急，下周再问', '财务还没给数']);
   assert.deepEqual(planSave(saved, readRows(state.doc)).batch.ops, [], 'nothing left to save');
   const id = uuidv7();
   assert.throws(() => parseBatch({ ops: [{ kind: 'add', key: 'new:0', text: 'x', place: { parent: null }, type: { kind: 'item', item: id, start: id } }] }), /not made on the page/);
@@ -177,7 +177,7 @@ test('step 23: a response stays under its item block: no outdent, indent, move o
   assert.equal(run(at('他自己说不急'), indent), null, 'indent: under the response above it');
   const down = run(at('他自己说不急'), moveDown);
   assert.ok(down, 'down, past the comment under the same item block: still under it');
-  assert.deepEqual(lines(down!).slice(1), ['事项 给老王报价', '  晚点再说 · 12月20日 ', '  财务还没给数', '  放下 他自己说不急']);
+  assert.deepEqual(lines(down!).slice(1), ['事项 给老王报价', '  晚点办 · 12月20日 ', '  财务还没给数', '  不办了 他自己说不急']);
   assert.equal(run(caretIn(down!, '他自己说不急', 0), moveDown), null, 'down out of the item block');
   const empty = readRows(state.doc).find((r) => r.type?.kind === 'response' && r.text === '')!;
   const upper = state.apply(state.tr.setSelection(TextSelection.create(state.doc, empty.pos + 2)));
@@ -217,4 +217,32 @@ test('step 23: an item block\'s words follow its item\'s title: the page rewrite
   handIn(store, { basedOn: 1, seen: lastLseq(store), items: [{ id: other, state: 'gone', why: '并到别的了' }] });
   titles = new Map(itemTitles(store, [item, other]));
   assert.deepEqual([titles.get(item), titles.get(other)], ['给老王报价，下周一前', '别的']);
+});
+
+test('step 23 (decided at its review): an answer taken back shows struck through; only the panel takes one back; autosave then finds nothing to save', () => {
+  const { store, state } = page();
+  const r = readRows(state.doc).find((x) => x.text === '他自己说不急')!;
+  const off: BlockType = { kind: 'response', answer: 'drop', withdrawn: true };
+  // The one form on the page and the wire, and back to the store the same.
+  assert.deepEqual(parseType({ kind: 'response', answer: 'drop', withdrawn: true }), off);
+  assert.deepEqual(parseType({ kind: 'response', answer: 'later', day: '2026-12-20', withdrawn: true }), { kind: 'response', answer: 'later', day: '2026-12-20', withdrawn: true });
+  for (const bad of [{ kind: 'response', answer: 'drop', withdrawn: false }, { kind: 'response', answer: 'drop', withdrawn: 1 }]) assert.equal(parseType(bad), null, JSON.stringify(bad));
+  assert.equal(sameType(off, { kind: 'response', answer: 'drop' }), false);
+  assert.deepEqual(kindOf(off), { kind: 'response', props: { answer: 'drop', withdrawn: true } });
+  // The page alone never takes one back, nor brings one back.
+  assert.equal(state.applyTransaction(setType(state.tr, r.pos, off)).state, state, 'no meta: refused');
+  const w = store.withdraw(r.blockId!, store.get(r.blockId!)!.rev);
+  const struck = state.applyTransaction(setType(state.tr, r.pos, off).setMeta(WITHDRAWN, true)).state;
+  assert.notEqual(struck, state);
+  assert.deepEqual(readRows(struck.doc).find((x) => x.text === '他自己说不急')!.type, off);
+  assert.equal(struck.applyTransaction(setType(struck.tr, r.pos, { kind: 'response', answer: 'drop' }).setMeta(WITHDRAWN, true)).state, struck, 'not back');
+  assert.equal(state.applyTransaction(setType(state.tr, r.pos, { kind: 'response', answer: 'done', withdrawn: true }).setMeta(WITHDRAWN, true)).state, state, 'nothing else with it');
+  // Known saved as main left it: nothing to save; its words still the user's.
+  const saved = withChanged(savedFrom(pageBefore(store, null, 100).rows.map((x) => (x.id === w.id ? { ...x, type: { kind: 'response' as const, answer: 'drop' as const }, rev: 1 } : x))), w.id, off, w.rev);
+  assert.deepEqual(planSave(saved, readRows(struck.doc)).batch.ops, []);
+  const typed = struck.apply(struck.tr.insertText('，算了', r.pos + 2 + '他自己说不急'.length));
+  const plan = planSave(saved, readRows(typed.doc));
+  assert.deepEqual(plan.batch.ops.map((o) => [o.kind, 'text' in o ? o.text : null, 'type' in o, 'rev' in o ? o.rev : null]), [['edit', '他自己说不急，算了', false, w.rev]], 'only its words, at its rev now');
+  applySave(store, parseBatch(plan.batch));
+  assert.deepEqual(store.get(w.id)!.props, { answer: 'drop', withdrawn: true });
 });

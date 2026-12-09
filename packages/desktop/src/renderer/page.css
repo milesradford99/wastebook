@@ -405,6 +405,13 @@ h2 .near {
 }
 .item-tag { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 600; }
 .answer { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); }
+/* A response taken back (step 23): struck through, its tag and its words, a step lighter. The tag is
+   an inline box, which a line's own line-through does not reach. */
+.block[data-withdrawn] > .line, .block[data-withdrawn] > .line .tag {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--muted) 70%, transparent);
+}
 
 /* The block being edited (the caret's line, editor.ts): a soft background
    behind its own lines, bullet and time included, never the blocks under it. */
@@ -1224,9 +1231,11 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   font: 12.5px/22px var(--font);
   cursor: pointer;
 }
-.pane .act:hover, .pane .row.choosing .act[data-answer="later"] { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
+.pane .act:hover, .pane .act.asking { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
 /* 晚点's days: a small list under its button, over what is below it. */
-.pane .days {
+/* The box an answer asks in (step 23, decided at its review): 晚点办's days, then what will be written,
+   a field for why, and the button that writes it. */
+.pane .ask {
   position: absolute;
   z-index: 3;
   min-width: 132px;
@@ -1237,7 +1246,25 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   box-shadow: 0 6px 20px color-mix(in srgb, var(--ink) 12%, transparent);
   font-size: 13px;
 }
-.pane .days[hidden] { display: none; }
+.pane .ask[hidden] { display: none; }
+.pane .ask[role="dialog"] { width: 280px; padding: 10px 12px; box-sizing: border-box; }
+.pane .ask-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; line-height: 20px; }
+.pane .ask-what { flex: none; font-weight: 600; color: var(--ink); }
+.pane .ask-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.pane .ask-why { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--muted); font-size: 12px; }
+.pane .ask-why .word { flex: none; }
+.pane .ask .why {
+  flex: 1; min-width: 0; height: 26px; box-sizing: border-box; padding: 0 7px;
+  border: 1px solid var(--rule); border-radius: 5px; background: var(--bg); color: var(--ink); font: 13px var(--font);
+  outline: none;
+}
+.pane .ask .why:focus { border-color: color-mix(in srgb, var(--accent) 60%, var(--rule)); }
+.pane .ask-foot { display: flex; justify-content: flex-end; margin-top: 8px; }
+.pane .ask-ok {
+  height: 24px; padding: 0 10px; border: 0; border-radius: 5px; cursor: pointer;
+  background: var(--accent); color: var(--bg); font: 600 12.5px var(--font);
+}
+.pane .ask-ok:hover { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); }
 .pane .day {
   position: relative;
   display: flex;

@@ -111,8 +111,13 @@ export function parseType(v: unknown): BlockType | null {
   if (o.kind === 'image' && keys === 'file,h,kind,w' && typeof o.file === 'string' && IMAGE_FILE.test(o.file) && side(o.w) && side(o.h)) return { kind: 'image', file: o.file, w: o.w as number, h: o.h as number };
   // An item block and a response (step 19), by core's rules (kind.ts).
   if (o.kind === 'item' && keys === 'item,kind,start' && typeof o.item === 'string' && BLOCK_ID.test(o.item) && typeof o.start === 'string' && BLOCK_ID.test(o.start)) return { kind: 'item', item: o.item, start: o.start };
-  if (o.kind === 'response' && keys === 'answer,kind' && typeof o.answer === 'string' && ['done', 'drop', 'not_item', 'not_done'].includes(o.answer)) return { kind: 'response', answer: o.answer as Answer };
-  if (o.kind === 'response' && keys === 'answer,day,kind' && o.answer === 'later' && dayOk(o.day)) return { kind: 'response', answer: 'later', day: o.day };
+  // Step 23: a response taken back says so (withdrawn: true), nothing else.
+  const off = o.withdrawn === true ? { withdrawn: true as const } : {};
+  const k = keys.replace(',withdrawn', '');
+  if (o.kind === 'response' && (o.withdrawn === undefined || o.withdrawn === true)) {
+    if (k === 'answer,kind' && typeof o.answer === 'string' && ['done', 'drop', 'not_item', 'not_done'].includes(o.answer)) return { kind: 'response', answer: o.answer as Answer, ...off };
+    if (k === 'answer,day,kind' && o.answer === 'later' && dayOk(o.day)) return { kind: 'response', answer: 'later', day: o.day, ...off };
+  }
   return null;
 }
 
@@ -135,7 +140,7 @@ export function sameType(a: BlockType | null, b: BlockType | null): boolean {
   if (a.kind === 'todo' && b.kind === 'todo') return a.done === b.done;
   if (a.kind === 'image' && b.kind === 'image') return a.file === b.file && a.w === b.w && a.h === b.h;
   if (a.kind === 'item' && b.kind === 'item') return a.item === b.item && a.start === b.start;
-  if (a.kind === 'response' && b.kind === 'response') return a.answer === b.answer && a.day === b.day;
+  if (a.kind === 'response' && b.kind === 'response') return a.answer === b.answer && a.day === b.day && a.withdrawn === b.withdrawn;
   return a.kind === b.kind;
 }
 

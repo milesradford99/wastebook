@@ -80,6 +80,19 @@ export function withBelow(saved: Saved, chunk: PageBelow, chain: string[]): Save
  * the next save leaves them alone. Without this, a save would take them for
  * blocks you deleted.
  */
+/**
+ * A block main changed on its own (step 23: a response taken back on the
+ * panel): its type and rev as they are now; its words and place as saved. A
+ * block the page has not loaded is left alone.
+ */
+export function withChanged(saved: Saved, id: string, type: BlockType | null, rev: number): Saved {
+  const b = saved.blocks.get(id);
+  if (!b) return saved;
+  const blocks = new Map(saved.blocks);
+  blocks.set(id, { ...b, type, rev });
+  return { blocks, kids: saved.kids };
+}
+
 export function forget(saved: Saved, gone: Set<string>): Saved {
   const blocks = new Map([...saved.blocks].filter(([id]) => !gone.has(id)));
   const kids = new Map<string | null, string[]>();

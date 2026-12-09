@@ -5,10 +5,10 @@
 import { Extension, type Editor } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
-import type { PageBelow, PageChunk, SaveBatch, SaveResult } from '../rows.ts';
+import type { BlockType, PageBelow, PageChunk, SaveBatch, SaveResult } from '../rows.ts';
 import { readRows } from './doc.ts';
 import { LOADING } from './load.ts';
-import { afterSave, forget, planSave, savedFrom, withBelow, withChunk, type Saved } from './save-plan.ts';
+import { afterSave, forget, planSave, savedFrom, withBelow, withChanged, withChunk, type Saved } from './save-plan.ts';
 
 export const SAVE_DELAY_MS = 500;
 const unsavedKey = new PluginKey<DecorationSet>('unsaved');
@@ -40,6 +40,8 @@ export type Autosave = {
   tookBelow(chunk: PageBelow, edge: string[]): void;
   /** These blocks left the page by unloading: not deleted, just no longer the page's business. */
   forget(ids: Set<string>): void;
+  /** Main changed this block's type (step 23: a response taken back): known saved as it is now. */
+  changed(id: string, type: BlockType | null, rev: number): void;
   /** The page now holds only this (a jump, step 17): what is saved is what it says. */
   reset(chunk: PageChunk): void;
   /** Nothing on the page differs from the database (after a save: nothing was refused, nothing is waiting). */
@@ -105,6 +107,7 @@ export function startAutosave(
     took: (chunk) => { saved = withChunk(saved, chunk); },
     tookBelow: (chunk, edge) => { saved = withBelow(saved, chunk, edge); },
     forget: (ids) => { saved = forget(saved, ids); },
+    changed: (id, type, rev) => { saved = withChanged(saved, id, type, rev); },
     reset: (chunk) => { saved = savedFrom([...chunk.context, ...chunk.rows]); },
     clean: () => planSave(saved, readRows(editor.view.state.doc)).batch.ops.length === 0,
     saved: () => saved,

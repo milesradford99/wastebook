@@ -12,7 +12,7 @@ import { loadLocal, parsePatch, saveLocal, type LocalSettings } from './settings
 import { appOf, defaultSkills, installSkill, skillStatus, type SkillSource } from './skill.ts';
 import { CHUNK_ROWS, dayStarts, foldRequest, openLink, pageAfter, pageAround, pageBefore, parseAnchor, parseFold, parseId, parseIds, refCounts, referrersOf, refTargets, searchBlocks } from './page.ts';
 import { applySave, parseBatch } from './save.ts';
-import { answerItem, itemTitles, watchPanel } from './panel.ts';
+import { answerItem, withdrawItem, itemTitles, watchPanel } from './panel.ts';
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
@@ -247,6 +247,15 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
       e.returnValue = r.ok ? { ...r, panel: panel.read() } : r;
     } catch (err) {
       e.returnValue = { ok: false, reason: 'gone', error: (err as Error).message };
+    }
+  });
+  // Step 23 (decided at its review): take an answer back. Synchronous, as an answer is.
+  ipcMain.on('panel:withdraw', (e, req: unknown) => {
+    try {
+      const r = withdrawItem(store, req);
+      e.returnValue = r.ok ? { ...r, panel: panel.read() } : r;
+    } catch (err) {
+      e.returnValue = { ok: false, reason: 'changed', error: (err as Error).message };
     }
   });
 

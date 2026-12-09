@@ -98,8 +98,11 @@ READ
          on that item:
          '{done} ' '{later YYYY-MM-DD} ' '{dropped} ' '{not an item} '
          '{not done} ' a response: done; bring it back that day; real, but
-         not doing it; never was something to do (the AI was wrong); not
-         done after all (the AI said it was). Its text, if any, is theirs
+         not doing it; never was something to do (the AI was wrong); still
+         open after all (the AI said done or dropped). Its text, if any, is
+         why, in their words. ', withdrawn' after it ('{done, withdrawn} '):
+         they took that answer back; it no longer counts, the one before it
+         does.
   Output is plain lines: pipe it into rg, grep, head as you like.
 
 THE PANEL
@@ -179,7 +182,7 @@ function marker(kind: Kind, props: Props): string {
   // response (its words, if any: what the user added). The item is named by
   // the block it started from, the one thing here a ref can find.
   if (kind === 'item') return `{item from ${ref(props.start!)}} `;
-  if (kind === 'response') return `{${ANSWER_WORDS[props.answer!]}${props.day ? ' ' + props.day : ''}} `;
+  if (kind === 'response') return `{${ANSWER_WORDS[props.answer!]}${props.day ? ' ' + props.day : ''}${props.withdrawn ? ', withdrawn' : ''}} `;
   return '';
 }
 

@@ -3,10 +3,16 @@
 // page (its words a copy of the item's title, holding the item and where it
 // started), and right under it the response. Answering the same item again
 // while its item block is still the bottom of the page goes under that one.
-// A response stays under its item block: taking an answer back is deleting it.
+// A response stays under its item block. Taken back (decided at the step's
+// review), it stays where it is, marked withdrawn, and no longer counts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Store, text, plainText, uuidv7, handIn, lastLseq, answers, shown, respond, RespondError, KindError } from '../src/index.ts';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { WITHOUT_STEP_23 } from './older.ts';
+import { Store, text, plainText, uuidv7, handIn, lastLseq, answers, shown, respond, RespondError, KindError, withdraw, SCHEMA_VERSION } from '../src/index.ts';
 
 const day = (d: number, h = 10) => Date.UTC(2026, 11, d, h - 8); // 2026-12-d h:00 in Shanghai
 
@@ -103,4 +109,62 @@ test('a response stays under its item block: moving it anywhere else is refused;
   assert.equal(s.get(a.response.id)!.parentId, a.itemBlock.id);
   s.move(a.itemBlock.id, a.itemBlock.rev, { parent: other.id }, day(9));
   assert.equal(answers(s).get(ids.quote)?.answer, 'done', 'the item block went with its response: still the answer');
+});
+
+test("a reason: the response's own words; a not done on what a review dropped too (decided at the review)", () => {
+  const { s, ids } = notes();
+  const r = respond(s, { item: ids.quote, answer: 'done', words: '  财务给了数，已发 ' }, day(8));
+  assert.equal(plainText(s.get(r.response.id)!.content), '财务给了数，已发', 'its words, trimmed');
+  const dropped = uuidv7();
+  handIn(s, { basedOn: 2, seen: lastLseq(s), items: [{ id: dropped, title: '回房东', progress: '', state: 'dropped', nextStep: '', why: '不租了' }],
+    blocks: [{ item: dropped, block: s.tail(1)[0]!.id, role: 'start', why: '…' }] }, { now: day(8, 12) });
+  respond(s, { item: dropped, answer: 'not_done' }, day(8, 13));
+  assert.equal(shown(s, 3).items.get(dropped)?.state, 'open', 'still open after all');
+});
+
+test('taken back: the response stays, marked withdrawn; the answer before it counts again; only the newest, only once', () => {
+  const { s, ids } = notes();
+  const later = respond(s, { item: ids.quote, answer: 'later', day: '2026-12-11' }, day(8));
+  const done = respond(s, { item: ids.quote, answer: 'done', words: '发了' }, day(8, 11));
+  assert.throws(() => withdraw(s, { item: ids.quote, response: later.response.id }, day(8, 12)),
+    (e: unknown) => e instanceof RespondError && e.reason === 'changed', 'not the newest: refused');
+  const w = withdraw(s, { item: ids.quote, response: done.response.id }, day(8, 12));
+  assert.deepEqual([w.props, w.deletedAt, plainText(w.content), w.rev], [{ answer: 'done', withdrawn: true }, null, '发了', 2], 'still there, its words too; an edit');
+  assert.equal(answers(s).get(ids.quote)?.blockId, later.response.id, 'the one before counts again');
+  assert.equal(shown(s, 2).items.get(ids.quote)?.state, 'open');
+  withdraw(s, { item: ids.quote, response: later.response.id }, day(8, 13));
+  assert.equal(answers(s).get(ids.quote), undefined, "none left: the review's say");
+  assert.throws(() => s.withdraw(done.response.id, 2), KindError, 'once');
+  assert.throws(() => s.withdraw(done.itemBlock.id, 1), KindError, 'only a response');
+  // Nothing else about it changes, even by the store's own update, or under the store.
+  assert.throws(() => s.update(w.id, 2, { kind: 'response', props: { answer: 'done' } }), KindError, 'not un-withdrawn');
+  const t = notes();
+  const r = respond(t.s, { item: t.ids.quote, answer: 'later', day: '2026-12-11' }, day(8));
+  t.s.db.exec('DROP TRIGGER blocks_update_needs_op'); // so only the kind's own trigger stands in the way
+  const set = (props: string) => t.s.db.prepare('UPDATE blocks SET props = ?, rev = rev + 1 WHERE id = ?').run(props, r.response.id);
+  for (const props of ['{"answer":"later","day":"2026-12-12","withdrawn":true}', '{"answer":"done","withdrawn":true}', '{"answer":"later","day":"2026-12-11","withdrawn":1}', '{"answer":"later","day":"2026-12-11","withdrawn":true,"x":1}']) {
+    assert.throws(() => set(props), /stays as it was made/, props);
+  }
+  set('{"answer":"later","day":"2026-12-11","withdrawn":true}');
+  assert.throws(() => set('{"answer":"later","day":"2026-12-11"}'), /stays as it was made/, 'not un-withdrawn');
+  // Made withdrawn it never is.
+  assert.throws(() => s.add(text(''), { parent: done.itemBlock.id, kind: 'response', props: { answer: 'done', withdrawn: true } }), /response/);
+});
+
+test('a database from step 22 upgrades in place: its responses can be withdrawn from then on, nothing else about them changes', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'wb-23-')), 'notes.db');
+  const before = new Store(path);
+  before.setTimeZone('Asia/Shanghai');
+  const start = before.add(text('原话'), { now: day(1) });
+  const ib = before.add(text('事'), { kind: 'item', props: { item: uuidv7(), start: start.id }, now: day(1) });
+  const r = before.add(text('理由'), { parent: ib.id, kind: 'response', props: { answer: 'drop' }, now: day(1) });
+  before.close();
+  const db = new DatabaseSync(path);
+  db.exec(`BEGIN; ${WITHOUT_STEP_23} PRAGMA user_version = ${SCHEMA_VERSION - 1}; COMMIT;`);
+  db.close();
+  const after = new Store(path);
+  assert.deepEqual(after.get(r.id), r, 'as it was');
+  assert.deepEqual(after.withdraw(r.id, r.rev).props, { answer: 'drop', withdrawn: true });
+  assert.throws(() => after.update(ib.id, ib.rev, { kind: 'item', props: { item: uuidv7(), start: start.id } }), KindError, 'an item block stays as it was made');
+  after.close();
 });

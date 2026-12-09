@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { WITHOUT_STEP_19 } from '../../core/test/older.ts';
+import { WITHOUT_STEP_23 } from '../../core/test/older.ts';
 
 const main = new URL('../src/main.ts', import.meta.url).pathname;
 
@@ -241,9 +241,9 @@ test('wb opens the data as the app does: a copy before an upgrade, and a newer d
   const db = join(dir, 'wastebook.db');
   const run = on(db);
   run('add', '旧版本写的');
-  // As the last version left it: one migration short (step 19's, as core's tests take it off).
+  // As the last version left it: one migration short (step 23's, as core's tests take it off).
   const raw = new DatabaseSync(db);
-  raw.exec(`BEGIN; ${WITHOUT_STEP_19}
+  raw.exec(`BEGIN; ${WITHOUT_STEP_23}
     PRAGMA user_version = ${(raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version - 1}; COMMIT;`);
   raw.close();
   assert.equal(parse(run('tail').trim()).text, '旧版本写的');

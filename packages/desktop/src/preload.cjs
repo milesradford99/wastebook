@@ -48,6 +48,8 @@ contextBridge.exposeInMainWorld('wastebook', {
   answer: (req) => ipcRenderer.sendSync('panel:answer', req),
   /** These items' titles now ([[item, title]]): what their item blocks' words copy. */
   titles: (ids) => ipcRenderer.invoke('panel:titles', ids),
+  /** Take an answer back ({ item, response }): the response as it is now, and the panel now (rows.ts, WithdrawResult). Waits for the answer. */
+  withdraw: (req) => ipcRenderer.sendSync('panel:withdraw', req),
   /** Call `fn` with the settings whenever they change (from the menu, say). Only the value crosses, never the event. */
   onSettings: (fn) => { ipcRenderer.on('settings:changed', (_e, s) => fn(s)); },
   /** Call `fn` when the menu asks the page to do something: 'settings' (open them). */

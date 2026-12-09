@@ -19,8 +19,12 @@ export type ItemType = { kind: 'item'; item: string; start: string };
 /** What a response says (step 19); core's ANSWERS. */
 export type Answer = 'done' | 'later' | 'drop' | 'not_item' | 'not_done';
 
-/** A response (step 19): what the user answered on an item, right under its item block; `day` only for later. */
-export type ResponseType = { kind: 'response'; answer: Answer; day?: string };
+/**
+ * A response (step 19): what the user answered on an item, right under its
+ * item block; `day` only for later. `withdrawn` (step 23): taken back on the
+ * panel; it stays, struck through, and no longer counts.
+ */
+export type ResponseType = { kind: 'response'; answer: Answer; day?: string; withdrawn?: true };
 
 /**
  * An image (step 18c): a block of its own, its words the caption. `file` is
@@ -230,15 +234,25 @@ export type Panel = { version: number; open: PanelItem[]; later: PanelItem[]; cl
 export type PanelItem = {
   id: string; title: string; progress: string; due: string | null;
   start: (Found & { gone?: true }) | null; after: Found[]; quiet: number; back?: string;
-  closed?: { state: 'done' | 'dropped'; day: string };
+  // Closed: how; the day it was (the review's, or the user's own answer:
+  // `by`); shown three days. Gone only when the user said it is not an item.
+  closed?: { state: 'done' | 'dropped' | 'gone'; day: string; by: 'review' | 'you'; at?: string }; // at: the user's answer, where a press goes
   // Step 23: the answers its buttons give, in order. Open (or put off):
-  // done, later, drop, not_item; done by a review: not_done; none when the
-  // block it started from was deleted (an item block holds it).
+  // done, later, drop, not_item; closed and not by an answer no review has
+  // read yet: not_done; none when the block it started from was deleted (an
+  // item block holds it).
   can: Answer[];
+  // Step 23 (decided at its review): the response 撤回 takes back, the
+  // item's newest answer, while it still decides how the item shows (no
+  // review has read it yet; a later one, while put off); else null.
+  mine: string | null;
 };
 
-/** Step 23: an answer the page asks main to write (core's respond). `day` only, and always, for later. */
-export type AnswerRequest = { item: string; answer: Answer; day?: string };
+/** The most a reason typed on the panel may hold (step 23); main refuses more. */
+export const WORDS_MAX = 2000;
+
+/** Step 23: an answer the page asks main to write (core's respond). `day` only, and always, for later; `words`, why (optional). */
+export type AnswerRequest = { item: string; answer: Answer; day?: string; words?: string };
 
 /**
  * What an answer did. Written: the rows it put on the page, under `parent`
@@ -249,3 +263,11 @@ export type AnswerRequest = { item: string; answer: Answer; day?: string };
 export type AnswerResult =
   | { ok: true; parent: string | null; rows: PageRow[]; panel: Panel }
   | { ok: false; reason: 'gone' | 'changed' | 'day' | 'start' | 'answer' };
+
+/** Step 23: an answer to take back: the item, and its response (`PanelItem.mine`). */
+export type WithdrawRequest = { item: string; response: string };
+
+/** What taking it back did: the response as it is now (its row; on the page it is struck through), and the panel now. */
+export type WithdrawResult =
+  | { ok: true; row: PageRow; panel: Panel }
+  | { ok: false; reason: 'changed' | 'answer' };

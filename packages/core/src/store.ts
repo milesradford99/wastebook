@@ -576,6 +576,17 @@ const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
    BEGIN SELECT RAISE(ABORT, 'surfacings are append-only'); END;
    CREATE TRIGGER surfacings_no_delete BEFORE DELETE ON surfacings
    BEGIN SELECT RAISE(ABORT, 'surfacings are append-only'); END;`,
+  // 13 (step 23): a response may be taken back, once, by marking it
+  // withdrawn: its props gain exactly that, nothing else changes. Made
+  // withdrawn it never is (blocks_response_made counts its keys).
+  `DROP TRIGGER blocks_fixed_kinds;
+   CREATE TRIGGER blocks_fixed_kinds BEFORE UPDATE OF kind, props ON blocks
+   WHEN (OLD.kind IN ('item', 'response') OR NEW.kind IN ('item', 'response'))
+     AND (NEW.kind IS NOT OLD.kind OR NEW.props IS NOT OLD.props)
+     AND NOT (OLD.kind = 'response' AND NEW.kind = 'response'
+       AND json_type(OLD.props, '$.withdrawn') IS NULL AND json_type(NEW.props, '$.withdrawn') = 'true'
+       AND json_remove(NEW.props, '$.withdrawn') = json(OLD.props))
+   BEGIN SELECT RAISE(ABORT, 'blocks: an item block or a response stays as it was made; a response may only be withdrawn'); END;`,
 ];
 
 /** The schema version a fully upgraded database has. */
@@ -731,6 +742,20 @@ export class Store {
         throw new KindError('an item block or a response stays as it was made; delete it instead');
       }
       return patch;
+    });
+  }
+
+  /**
+   * Take a response back (step 23): it stays where it is, its words too, and
+   * is marked withdrawn, once. An edit (rev + 1, can conflict). Refused
+   * (KindError) for any other block, or one already withdrawn.
+   */
+  withdraw(id: string, baseRev: number, now: number = Date.now()): Block {
+    return this.change(id, baseRev, now, 'update', () => {
+      const was = this.get(id)!;
+      if (was.kind !== 'response') throw new KindError('only a response can be withdrawn');
+      if (was.props.withdrawn) throw new KindError('this response is already withdrawn');
+      return { kind: 'response', props: { ...was.props, withdrawn: true } };
     });
   }
 

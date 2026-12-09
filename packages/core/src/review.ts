@@ -96,7 +96,8 @@ export function lastLseq(store: Store): number {
 
 /**
  * The user's newest answer on each item: the newest live response under a
- * live item block that names the item. Read from the notes each time, never
+ * live item block that names the item, and not withdrawn (step 23: taken
+ * back, it no longer counts; the one before it does again). Read from the notes each time, never
  * stored on the panel (ADR 0004: your words are only in the notes).
  */
 export function answers(store: Store): Map<string, Answered> {
@@ -106,6 +107,7 @@ export function answers(store: Store): Map<string, Answered> {
       (SELECT min(lseq) FROM ops o WHERE o.entity = 'block' AND o.entity_id = r.id) AS lseq
     FROM blocks r JOIN blocks i ON i.id = r.parent_id
     WHERE r.space_id = ? AND r.kind = 'response' AND r.deleted_at IS NULL AND i.kind = 'item' AND i.deleted_at IS NULL
+      AND json_type(r.props, '$.withdrawn') IS NULL
     ORDER BY r.created_at, r.rid`).all(store.spaceId) as { id: string; created_at: number; props: string; item: string; lseq: number }[];
   for (const r of rows) {
     const p = JSON.parse(r.props) as { answer: Answer; day?: string };
@@ -426,18 +428,20 @@ export class RespondError extends Error {
  * item (`made: false`), or a new one, its words a copy of the item's title
  * and holding the item and the block it started from. The item must be on
  * the panel as the user sees it (`shown` at the newest version); `not_done`
- * answers only an item done; `later` needs a day after today (in the notes'
- * zone); any other only an open item. One transaction: both, or neither.
+ * answers only an item done or dropped; `later` needs a day after today (in
+ * the notes' zone); any other only an open item. `words`, why (may be
+ * empty): the response's own words, which the page lets the user edit. One
+ * transaction: both, or neither.
  */
-export function respond(store: Store, r: { item: string; answer: Answer; day?: string }, now: number = Date.now()): { itemBlock: Block; response: Block; made: boolean } {
+export function respond(store: Store, r: { item: string; answer: Answer; day?: string; words?: string }, now: number = Date.now()): { itemBlock: Block; response: Block; made: boolean } {
   if (!(ANSWERS as readonly string[]).includes(r.answer)) throw new RespondError('answer', `no such answer: ${r.answer}`);
   return store.transaction(() => {
     const n = versions(store)[0]?.n ?? 0;
     const p = shown(store, n);
     const row = p.items.get(r.item);
     if (!row || row.state === 'gone') throw new RespondError('gone', 'this item is not on the panel');
-    if (r.answer === 'not_done' ? row.state !== 'done' : row.state !== 'open') {
-      throw new RespondError('changed', r.answer === 'not_done' ? 'only an item done can be answered not done' : `this item is already ${row.state}`);
+    if (r.answer === 'not_done' ? row.state !== 'done' && row.state !== 'dropped' : row.state !== 'open') {
+      throw new RespondError('changed', r.answer === 'not_done' ? 'only an item done or dropped can be answered not done' : `this item is already ${row.state}`);
     }
     if (r.answer === 'later') {
       if (r.day === undefined || !dayOk(r.day)) throw new RespondError('day', 'later needs its day, YYYY-MM-DD');
@@ -450,7 +454,22 @@ export function respond(store: Store, r: { item: string; answer: Answer; day?: s
     const bottom = store.tail(1)[0];
     const same = bottom?.kind === 'item' && bottom.props.item === r.item;
     const itemBlock = same ? bottom : store.add(text(row.title), { kind: 'item', props: { item: r.item, start: from.id }, now });
-    const response = store.add(text(''), { parent: itemBlock.id, kind: 'response', props: r.answer === 'later' ? { answer: 'later', day: r.day! } : { answer: r.answer }, now });
+    const response = store.add(text((r.words ?? '').trim()), { parent: itemBlock.id, kind: 'response', props: r.answer === 'later' ? { answer: 'later', day: r.day! } : { answer: r.answer }, now });
     return { itemBlock, response, made: !same };
+  });
+}
+
+/**
+ * The user takes an answer back from the panel (step 23, decided at its
+ * review): `response`, which must be the item's newest answer (`answers`),
+ * is marked withdrawn and stays on the page, struck through. The panel then
+ * shows the item as the answer before it, or the review, has it. Refused
+ * (`changed`) when that response is not the newest answer any more.
+ */
+export function withdraw(store: Store, r: { item: string; response: string }, now: number = Date.now()): Block {
+  return store.transaction(() => {
+    const a = answers(store).get(r.item);
+    if (!a || a.blockId !== r.response) throw new RespondError('changed', 'this is not the newest answer on the item');
+    return store.withdraw(r.response, store.get(r.response)!.rev, now);
   });
 }

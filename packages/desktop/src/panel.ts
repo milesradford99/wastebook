@@ -4,9 +4,9 @@
 // with what the page needs to show where it came from. The page asks once, then gets it again whenever it changes
 // (`watchPanel`): a review handed in by Claude Code through wb, an answer,
 // a to-do ticked, a new day.
-import { ANSWERS, answers, dayKey, respond, RespondError, shown, versions, type Block, type Store } from '@wastebook/core';
+import { ANSWER_STATE, ANSWERS, answers, dayKey, respond, RespondError, shown, versions, withdraw, type Block, type Store } from '@wastebook/core';
 import { foundUnder, toRow } from './page.ts';
-import type { AnswerRequest, AnswerResult, Found, Panel, PanelItem } from './rows.ts';
+import { WORDS_MAX, type AnswerRequest, type AnswerResult, type Found, type Panel, type PanelItem, type WithdrawResult } from './rows.ts';
 
 const DAY = 86_400_000;
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / DAY); // YYYY-MM-DD parse as UTC midnight
@@ -63,21 +63,39 @@ export function readPanel(store: Store, now = Date.now()): Panel {
   const closed: PanelItem[] = [];
   const onPanel = new Set<string>(); // blocks an item on the panel holds
   for (const [id, row] of p.items) {
-    if (row.state === 'done' || row.state === 'dropped') {
-      // Closed by a review, not by the user: their own done or drop, newest, is theirs, and off at once.
-      const a = said.get(id);
-      if (p.ruling.has(id) || a?.answer === 'done' || a?.answer === 'drop') continue;
-      // The version that closed it: the first of the closed run its state ends in.
-      let at = 0;
-      for (const r of store.db.prepare(STATES_SQL).all(store.spaceId, id, n) as { n: number; state: string }[]) at = r.state === row.state ? (at || r.n) : 0;
-      const day = dayKey(madeAt.get(at) ?? 0, zone);
+    // Step 23 (decided at its review): the user's newest answer, and whether
+    // it still decides how the item shows (no review has read it yet).
+    const a = said.get(id);
+    const ruling = a !== undefined && p.ruling.get(id)?.blockId === a.blockId;
+    // Closed by the user's own newest answer (done, drop, not an item), read by a review or not.
+    const yours = a !== undefined && a.answer !== 'later' && a.answer !== 'not_done' && ANSWER_STATE[a.answer] === row.state;
+    if (row.state === 'gone' && !(yours && ruling)) continue; // not an item, once a review has read it: off
+    if (row.state !== 'open') {
+      // Closed: shown three days from the day it was, the user's answer's or
+      // else the review's that closed it (the first of the closed run its state ends in).
+      let day: string;
+      if (yours) day = dayKey(a.createdAt, zone);
+      else {
+        let at = 0;
+        for (const r of store.db.prepare(STATES_SQL).all(store.spaceId, id, n) as { n: number; state: string }[]) at = r.state === row.state ? (at || r.n) : 0;
+        day = dayKey(madeAt.get(at) ?? 0, zone);
+      }
       if (daysBetween(day, today) >= CLOSED_DAYS) continue;
       const res = held.get(id)?.results ?? [];
       const from = held.get(id)?.start;
-      const can = row.state === 'done' && from && see(store.get(from)) ? ['not_done' as const] : [];
-      const results = res.map((b) => see(store.get(b), new Set(res))).filter((f) => f !== null).sort((a, b) => a.createdAt - b.createdAt);
+      // Taken back (撤回) while it still decides; once a review has read it, 还没完 as against a review.
+      const can = !ruling && row.state !== 'gone' && from && see(store.get(from)) ? ['not_done' as const] : [];
+      const results = res.map((b) => see(store.get(b), new Set(res))).filter((f) => f !== null);
+      // The user's own words on it, if any: their answer's.
+      const said_ = yours ? store.get(a.blockId) : undefined;
+      const why = said_ ? see(said_, new Set([said_.parentId!])) : null; // its path starts under its item block: the title says that
+      if (why && why.text.trim() !== '') results.push(why);
+      results.sort((x, y) => x.createdAt - y.createdAt);
       // Done with: no longer due, and only the blocks that say so.
-      closed.push({ id, title: row.title, progress: row.progress, due: null, start: null, after: results, quiet: 0, closed: { state: row.state, day }, can });
+      closed.push({
+        id, title: row.title, progress: row.progress, due: null, start: null, after: results, quiet: 0,
+        closed: { state: row.state, day, by: yours ? 'you' : 'review', ...(yours ? { at: a.blockId } : {}) }, can, mine: ruling ? a.blockId : null,
+      });
       continue;
     }
     if (row.state !== 'open') continue;
@@ -93,9 +111,9 @@ export function readPanel(store: Store, now = Date.now()): Panel {
     const item: PanelItem = {
       id, title: row.title, progress: row.progress, due: row.due, start, after, quiet: last ? Math.max(0, daysBetween(dayKey(last, zone), today)) : 0,
       can: start && !('gone' in start) ? ['done', 'later', 'drop', 'not_item'] : [],
+      mine: ruling ? a.blockId : null, // a not done no review has read yet
     };
-    const a = said.get(id);
-    if (a?.answer === 'later' && a.day !== null && a.day > today) later.push({ ...item, back: a.day });
+    if (a?.answer === 'later' && a.day !== null && a.day > today) later.push({ ...item, back: a.day, mine: a.blockId });
     else open.push(item);
   }
   // Due first, soonest first; then in the order they came onto the panel (ids are time-ordered).
@@ -129,18 +147,39 @@ export function itemTitles(store: Store, ids: string[]): [string, string][] {
  * an item id, with a day only for later, is refused before the store sees it.
  */
 export function answerItem(store: Store, req: unknown, now = Date.now()): Omit<Extract<AnswerResult, { ok: true }>, 'panel'> | Extract<AnswerResult, { ok: false }> {
-  const r = req as { item?: unknown; answer?: unknown; day?: unknown } | null;
+  const r = req as { item?: unknown; answer?: unknown; day?: unknown; words?: unknown } | null;
   if (typeof r !== 'object' || r === null || typeof r.item !== 'string' || !(ANSWERS as readonly unknown[]).includes(r.answer)
-    || (r.answer === 'later' ? typeof r.day !== 'string' : r.day !== undefined) || Object.keys(r).some((k) => !['item', 'answer', 'day'].includes(k))) {
+    || (r.answer === 'later' ? typeof r.day !== 'string' : r.day !== undefined)
+    || (r.words !== undefined && (typeof r.words !== 'string' || r.words.length > WORDS_MAX))
+    || Object.keys(r).some((k) => !['item', 'answer', 'day', 'words'].includes(k))) {
     return { ok: false, reason: 'answer' };
   }
   try {
-    const { itemBlock, response, made } = respond(store, { item: r.item, answer: r.answer as AnswerRequest['answer'], ...(r.answer === 'later' ? { day: r.day as string } : {}) }, now);
+    const { itemBlock, response, made } = respond(store, {
+      item: r.item, answer: r.answer as AnswerRequest['answer'], ...(r.answer === 'later' ? { day: r.day as string } : {}), ...(r.words !== undefined ? { words: r.words as string } : {}),
+    }, now);
     return made
       ? { ok: true, parent: null, rows: [toRow({ block: itemBlock, depth: 0 }), toRow({ block: response, depth: 1 })] }
       : { ok: true, parent: itemBlock.id, rows: [toRow({ block: response, depth: 1 })] };
   } catch (e) {
     if (e instanceof RespondError) return { ok: false, reason: e.reason };
+    throw e;
+  }
+}
+
+/**
+ * Take an answer back the page sent (step 23, decided at its review; core's
+ * `withdraw`): the response stays, marked withdrawn. Only `{ item, response }`,
+ * two ids; the response must still be the item's newest answer.
+ */
+export function withdrawItem(store: Store, req: unknown, now = Date.now()): Omit<Extract<WithdrawResult, { ok: true }>, 'panel'> | Extract<WithdrawResult, { ok: false }> {
+  const r = req as { item?: unknown; response?: unknown } | null;
+  if (typeof r !== 'object' || r === null || typeof r.item !== 'string' || typeof r.response !== 'string' || Object.keys(r).length !== 2) return { ok: false, reason: 'answer' };
+  try {
+    const b = withdraw(store, { item: r.item, response: r.response }, now);
+    return { ok: true, row: toRow({ block: b, depth: store.ancestors(b.id).length }) };
+  } catch (e) {
+    if (e instanceof RespondError) return { ok: false, reason: 'changed' };
     throw e;
   }
 }
