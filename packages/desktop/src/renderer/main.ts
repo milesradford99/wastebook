@@ -93,6 +93,12 @@ async function start(): Promise<void> {
       withdraw: (req) => withdrawing?.(req),
       editorHasFocus: () => editorView?.hasFocus() ?? false,
       refocus: () => editorView?.focus(),
+      // Where the caret's line ends on screen, while the editor has the focus: the panel never pushes it out of sight.
+      caretBottom: () => {
+        const v = editorView;
+        if (!v?.hasFocus()) return null;
+        try { return v.coordsAtPos(v.state.selection.head).bottom; } catch { return null; }
+      },
     });
     const chunk = await api.before(null);
     const editor = createEditor(page, rowsToDoc(chunk.rows, chunk.context), [Unsaved]);

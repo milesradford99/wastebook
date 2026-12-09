@@ -58,8 +58,13 @@
   /* The path (and the top bar while the path shows): solid, so nothing on
      the page shows through it, and a shade off the page, just enough to tell
      it from the lines scrolling under it. From each theme's own colours. */
-  --path-bg: color-mix(in srgb, var(--bg) 97%, var(--ink));
+  --path-bg: color-mix(in srgb, var(--bg) 97%, rgb(from var(--ink) r g b / 1)); /* the ink without its alpha: dark ink is see-through */
   --path-ink: color-mix(in srgb, var(--ink) 82%, var(--path-bg));
+  /* The panel (and the bar above it while it shows): the least shade off the
+     page that still tells the two apart (decided at step 23's third round),
+     with a hairline where they meet. Opaque: the ink without its alpha (dark
+     themes' ink is see-through, and the page's words showed through the panel). */
+  --pane-bg: color-mix(in srgb, var(--bg) 97.5%, rgb(from var(--ink) r g b / 1));
 }
 /* Bear: Red Graphite. Avenir Next, red bullets, links and marks. */
 [data-theme="bear"] {
@@ -861,7 +866,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 /* While the path shows, the bar is solid and the path's colour: one band at the top. */
 .topbar:has(~ .path:not(:empty)) > .bar { background: var(--path-bg); border-bottom-color: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
 /* With the panel under it, the bar and the panel are one region: the page never passes under them. */
-.topbar.with-pane > .bar, .topbar.with-pane:has(~ .path:not(:empty)) > .bar { background: var(--bg); border-bottom-color: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.topbar.with-pane > .bar, .topbar.with-pane:has(~ .path:not(:empty)) > .bar { background: var(--pane-bg); border-bottom-color: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .topbar .tools { display: flex; gap: 2px; -webkit-app-region: no-drag; }
 .tool {
   width: 28px;
@@ -1132,11 +1137,14 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   position: relative;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
+  background: var(--pane-bg);
   border-bottom: 1px solid var(--rule);
   -webkit-app-region: no-drag;
 }
 .topbar > .pane[hidden] { display: none; }
+/* While its edge slides (panel.ts), the rows ride on it: the list keeps its full height and moves with the edge. */
+.topbar > .pane.sliding { overflow: hidden; }
+.topbar > .pane.sliding > .list { flex: none; height: var(--pane-full); transform: translateY(var(--pane-off)); }
 .pane .list {
   flex: 1;
   min-height: 0;
@@ -1191,7 +1199,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
    came later. The thread runs from under the tag to the last dot's middle
    (a row's line is 24px, so 12px above the group's bottom). */
 .pane .dot { grid-area: tag; justify-self: center; position: relative; z-index: 1; width: var(--bullet-size); height: var(--bullet-size); border-radius: 50%; background: var(--bullet); }
-.pane .dot.start { box-sizing: border-box; background: var(--bg); border: 1.25px solid var(--bullet); }
+.pane .dot.start { box-sizing: border-box; background: var(--pane-bg); border: 1.25px solid var(--bullet); }
 .pane .row[data-id]:hover .dot.start { box-shadow: inset 0 0 0 4px var(--hover); } /* its inside as the row's ground under the pointer, still hiding the thread */
 .pane .group { position: relative; }
 .pane .group:has(> .row + .row)::before {
@@ -1232,61 +1240,51 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   cursor: pointer;
 }
 .pane .act:hover, .pane .act.asking { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
-/* 晚点's days: a small list under its button, over what is below it. */
-/* The box an answer asks in (step 23, decided at its review): 晚点办's days, then what will be written,
-   a field for why, and the button that writes it. */
-.pane .ask {
-  position: absolute;
-  z-index: 3;
-  min-width: 132px;
-  padding: 4px;
-  border: 1px solid var(--rule);
-  border-radius: 8px;
-  background: var(--bg);
-  box-shadow: 0 6px 20px color-mix(in srgb, var(--ink) 12%, transparent);
-  font-size: 13px;
+/* An answer being written (step 23's third round, B): under the item's row, the block it will write as
+   the page will show it: a dot on the item's thread, the page's tag for the answer, its words (why)
+   typed where they will be, when. No box around the field: it is the block's line. */
+.pane .row.draft .text { align-items: center; }
+.pane .draft .atag {
+  flex: none;
+  margin-right: 0.45em;
+  padding: 0 0.45em;
+  border-radius: var(--radius);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--muted) 16%, transparent);
+  color: var(--muted);
 }
-.pane .ask[hidden] { display: none; }
-.pane .ask[role="dialog"] { width: 280px; padding: 10px 12px; box-sizing: border-box; }
-.pane .ask-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; line-height: 20px; }
-.pane .ask-what { flex: none; font-weight: 600; color: var(--ink); }
-.pane .ask-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-.pane .ask-why { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--muted); font-size: 12px; }
-.pane .ask-why .word { flex: none; }
-.pane .ask .why {
-  flex: 1; min-width: 0; height: 26px; box-sizing: border-box; padding: 0 7px;
-  border: 1px solid var(--rule); border-radius: 5px; background: var(--bg); color: var(--ink); font: 13px var(--font);
-  outline: none;
+.pane .draft .why {
+  flex: 1; min-width: 0; height: 24px; padding: 0; border: 0; outline: none; background: none;
+  color: var(--ink); font: inherit; caret-color: var(--accent);
 }
-.pane .ask .why:focus { border-color: color-mix(in srgb, var(--accent) 60%, var(--rule)); }
-.pane .ask-foot { display: flex; justify-content: flex-end; margin-top: 8px; }
-.pane .ask-ok {
-  height: 24px; padding: 0 10px; border: 0; border-radius: 5px; cursor: pointer;
-  background: var(--accent); color: var(--bg); font: 600 12.5px var(--font);
+.pane .draft:focus { outline: none; }
+/* 撤回: the block it takes back, as it will be (the page's struck response). */
+.pane .draft.struck .atag, .pane .draft.struck .words, .pane .draft.struck .above {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--muted) 70%, transparent);
 }
-.pane .ask-ok:hover { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); }
-.pane .day {
+/* 晚点办's days, in the block before its words. */
+.pane .draft .day {
   position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  box-sizing: border-box;
-  width: 100%;
-  height: 26px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 5px;
+  flex: none;
+  height: 20px;
+  margin-right: 4px;
+  padding: 0 7px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
   background: none;
   color: var(--ink);
-  font: inherit;
-  text-align: left;
+  font: 12px var(--font);
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
 }
-.pane .day:hover { background: var(--hover); }
-.pane .day .date { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.pane .draft .day:hover { background: var(--hover); }
 /* The system's date picker opens from 选一天; its field is there, unseen, for the picker to sit under. */
-.pane .date-input { position: absolute; right: 8px; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; pointer-events: none; }
+.pane .date-input { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; pointer-events: none; }
 
 /* Its bottom edge: a grip, shown as a short handle in the middle when the pointer is on it. */
 .pane .grip { position: absolute; left: 0; right: 0; bottom: -5px; height: 9px; z-index: 1; cursor: row-resize; }

@@ -13,7 +13,7 @@ import { Store, handIn, lastLseq, text, uuidv7, type HandIn } from '@wastebook/c
 const skip = process.platform === 'linux' && !process.env.DISPLAY ? 'no display' : false;
 
 type Row = { depth: number; id: string | null; time: string; text: string; unsaved: boolean; struck?: true };
-type Peek = { button: string; buttonBox: Box | null; next: Box; pressed: boolean; topBottom: number; barBottom: number; height: number; open: boolean; paneBox: Box | null; rows: string[]; aboves: string[]; tagWidths: number[]; tagInk: number[][]; tagOffMiddle: number[]; threads: ({ x: number; dotsX: number; top: number; bottom: number } | null)[]; lineHeights: number[]; textLefts: number[]; sideRights: number[]; pageTextLeft: number | null; pageTimeRight: number | null; pageTop: number | null; firstLine: string | null; scrollY: number; caretTop: number | null; focused: boolean; caretLine: string | null; actsShown: number };
+type Peek = { paneBg: string; pageBg: string; paneEdge: string; button: string; buttonBox: Box | null; next: Box; pressed: boolean; topBottom: number; barBottom: number; height: number; open: boolean; paneBox: Box | null; rows: string[]; aboves: string[]; tagWidths: number[]; tagInk: number[][]; tagOffMiddle: number[]; threads: ({ x: number; dotsX: number; top: number; bottom: number } | null)[]; lineHeights: number[]; textLefts: number[]; sideRights: number[]; pageTextLeft: number | null; pageTimeRight: number | null; pageTop: number | null; firstLine: string | null; scrollY: number; caretTop: number | null; focused: boolean; caretLine: string | null; actsShown: number };
 type Box = { top: number; bottom: number; left: number; right: number };
 type Crumb = { depth: number; time: string; text: string };
 type Bar = { whilePressed?: boolean; shown?: boolean; side?: 'above' | 'below' | null; pressed?: string[]; disabled?: string[]; selected?: string; focused?: boolean; clear?: boolean; centred?: boolean; inWindow?: boolean; underPath?: boolean };
@@ -1247,15 +1247,16 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   const seen = await open(db, [
     { peek: true }, // 0: before any review: only the to-do
     { handIn: first }, { panelSays: '事项 2 待办 1' }, { peek: true }, // 1
-    { strip: true }, { peek: true }, // 2: hidden
-    { strip: true }, { peek: true }, // 3: shown again
+    { strip: true, frames: true }, { peek: true }, // 2: hidden
+    { strip: true, frames: true }, { peek: true }, // 3: shown again
     { grip: 300 }, { peek: true }, // 4: dragged up
     { panelLine: '跟老王说了，周五前给他报价' }, { peek: true }, // 5: jumped
     { panelLine: '后来的第 75 句' }, { peek: true }, // 5b: jumped to a block with room above and below
     ...Array.from({ length: 20 }, () => ({ key: 'Up' as const, alt: true, shift: true })), { peek: true }, // 5c: that block moved up 20 places (the editor scrolls it, not the browser)
     { handIn: second }, { panelSays: '事项 1 待办 1' }, { peek: true }, // 6
+    { shot: `${db}.dark.png`, theme: 'dark' }, { peek: true }, // 7: dark (the theme stays until the next shot)
   ]);
-  const [before, reviewed, hidden, again, dragged, jumped, middle, typed, after] = seen.panels;
+  const [before, reviewed, hidden, again, dragged, jumped, middle, typed, after, dark] = seen.panels;
 
   assert.equal(before!.button, '待办 1', 'no review yet: the to-dos all the same');
   assert.equal(before!.open, true, 'shown at first');
@@ -1264,6 +1265,14 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.ok(before!.next.left - before!.buttonBox!.right >= 0 && before!.next.left - before!.buttonBox!.right <= 4, 'right before them');
   assert.equal(before!.barBottom, 38, 'the bar keeps its height');
   assert.equal(before!.paneBox!.top, 38, 'the panel grows straight out of the bar');
+  // Decided at step 23's third round: the least shade that tells it from the page, and a hairline where they meet.
+  const rgb = (c: string) => c.match(/[\d.]+/g)!.slice(0, 3).map(Number).map((v) => (c.startsWith('color(srgb') ? v * 255 : v)); // color-mix reads back as color(srgb 0..1)
+  const apart = rgb(before!.paneBg).map((v, i) => Math.abs(v - rgb(before!.pageBg)[i]!));
+  assert.ok(Math.max(...apart) >= 3 && Math.max(...apart) <= 12, `a shade off the page, no more (${before!.paneBg} on ${before!.pageBg})`);
+  assert.ok(!/\/ *0?\.\d|rgba/.test(before!.paneBg), `solid: nothing on the page shows through it (${before!.paneBg})`);
+  assert.equal(before!.paneEdge, '1px');
+  const darkApart = rgb(dark!.paneBg).map((v, i) => Math.abs(v - rgb(dark!.pageBg)[i]!));
+  assert.ok(Math.max(...darkApart) >= 3 && Math.max(...darkApart) <= 12 && !/\/ *0?\.\d|rgba/.test(dark!.paneBg), `dark too: a shade off, solid (a see-through ink once let the page's words show through) (${dark!.paneBg} on ${dark!.pageBg})`);
   assert.equal(before!.topBottom, 38 + Math.round(before!.height / 2), 'half the window');
   assert.equal(before!.rows.length, 1);
   assert.match(before!.rows[0]!, /^待办 \| 买显示器支架 \| \d+月\d+日$/);
@@ -1300,13 +1309,32 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.equal(hidden!.open, false, 'its button hides it');
   assert.equal(hidden!.pressed, false);
   assert.equal(hidden!.topBottom, 38, 'the page starts under the bar again');
-  assert.equal(hidden!.caretTop, reviewed!.caretTop, 'the line being written stays where it was on screen');
+  // It pushes the page (decided at step 23's third round): the page's part moves with its edge, as far as the page lets it.
+  const pane = reviewed!.topBottom - 38, lowest = reviewed!.height - 24 - 24; // the lowest the caret's line goes: 24px of room under it (CARET_ROOM, measured to the caret's glyphs, a few px inside the line)
+  type Frame = { topBottom: number; caretTop: number | null; rowsTop: number | null };
+  const [goes, comes] = (seen as unknown as { slides: Frame[][] }).slides;
+  const spread = (xs: number[]) => Math.max(...xs) - Math.min(...xs);
+  // Hidden with the page at its end: it comes up as far as the room under its last line lets it (that room grows as the page's part does).
+  assert.ok(hidden!.caretTop! < reviewed!.caretTop! && hidden!.caretTop! >= reviewed!.caretTop! - pane, `hidden: the page comes up with its edge, as far as it can (from ${reviewed!.caretTop} to ${hidden!.caretTop})`);
+  assert.ok(goes!.every((f, i) => i === 0 || f.caretTop! <= goes![i - 1]!.caretTop! + 0.5), 'and only up, frame by frame');
+  assert.ok(goes!.every((f, i) => i === 0 || goes![i - 1]!.topBottom - f.topBottom >= goes![i - 1]!.caretTop! - f.caretTop! - 0.5 || f.topBottom < 38 + 1), 'never faster than its edge');
   assert.equal(again!.open, true);
-  assert.equal(again!.caretTop, reviewed!.caretTop);
+  assert.ok(again!.caretTop! <= lowest && again!.caretTop! >= Math.min(hidden!.caretTop! + pane, lowest) - 5, `shown: pushed down, but never out of sight (at ${again!.caretTop}, the lowest ${lowest})`);
+  const free = comes!.filter((f) => f.caretTop! < again!.caretTop! - 1);
+  assert.ok(free.length >= 2 && spread(free.map((f) => f.caretTop! - f.topBottom)) <= 1, `shown: the line being written moves with its edge, frame by frame, until it reaches the bottom (${free.map((f) => Math.round(f.caretTop! - f.topBottom))})`);
+  assert.ok(comes!.every((f) => f.caretTop === null || f.caretTop + 24 <= reviewed!.height), `and never out of sight while the edge goes on (${comes!.map((f) => Math.round(f.caretTop ?? -1))})`);
+  for (const [frames, name] of [[goes!, 'hiding'], [comes!, 'showing']] as const) {
+    assert.ok(frames.length >= 3, `${name}: it slides, over frames (${frames.length})`);
+    assert.ok(frames.some((f) => f.topBottom > 38 + 2 && f.topBottom < 38 + pane - 2), `${name}: seen between its two heights`);
+    assert.ok(spread(frames.filter((f) => f.rowsTop !== null).map((f) => f.rowsTop! - f.topBottom)) <= 1.5, `${name}: its rows ride on its edge, out of the bar and back in`);
+  }
+  // Not at one speed: half the way in the first part of the time.
+  const half = comes!.findIndex((f) => f.topBottom - 38 >= pane / 2);
+  assert.ok(half >= 0 && half < comes!.length / 3, `showing: half the way in the first third of its frames (${comes!.map((f) => Math.round(f.topBottom))})`);
   assert.equal(again!.focused, true, 'pressing it leaves the caret in the editor');
 
   assert.equal(dragged!.topBottom, 300, 'its bottom edge, dragged, sets its height');
-  assert.equal(dragged!.caretTop, reviewed!.caretTop, 'the page stays still while it does');
+  assert.equal(dragged!.caretTop, again!.caretTop! - (again!.topBottom - 300), 'the page moves up with it');
 
   assert.equal(jumped!.open, true, 'a jump leaves it where it is');
   assert.equal(jumped!.caretLine, '跟老王说了，周五前给他报价', 'and the caret is on the block jumped to, loaded for it');
@@ -1335,7 +1363,7 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.equal(nothing!.topBottom, 38);
 });
 
-test('step 23: pointing at an item shows its answers; one pressed asks first, then writes an item block at the bottom of the page with the answer (and why) under it; taken back, it is struck through; the panel and page show it at once', { skip }, async () => {
+test('step 23: pointing at an item shows its answers; one pressed grows the block it will write under the row, then writes an item block at the bottom of the page with the answer (and why) under it; taken back, it is struck through; the panel and page show it at once', { skip }, async () => {
   const { db, store } = scratch();
   const DAY = 86_400_000;
   const now = Date.now();
@@ -1364,10 +1392,10 @@ test('step 23: pointing at an item shows its answers; one pressed asks first, th
 
   const seen = await open(db, [
     { caret: -1, at: 'end' }, { type: '，还有一句' }, // not saved yet when the answer is pressed
-    { answer: { title: '给老王报价', act: 'later', day: null } }, // 晚点办 opens its days; Escape closes them: nothing asked
+    { answer: { title: '给老王报价', act: 'later', day: null } }, // 晚点办 asks its day in the block; Enter with none: nothing written
     { answer: { title: '给老王报价', act: 'later', day: 0, words: '等财务' } }, { peek: true }, // 0: put off to tomorrow, with why
-    { answer: { title: '给老王报价', act: 'done', words: '财务给了数' } }, // again, while its item block is the bottom of the page: under it
-    { answer: { title: '旧库升级', act: 'not_done' } }, { peek: true }, // 1: no why
+    { answer: { title: '给老王报价', act: 'done', words: '财务给了数', by: 'blur' } }, // again, while its item block is the bottom of the page: under it; written by a press on the page
+    { answer: { title: '旧库升级', act: 'not_done', by: 'again' } }, { peek: true }, // 1: no why; written by its button again
     { key: 'z', meta: true }, // undo: your typing, never an answer
     { caret: -1, at: 'end' }, { key: 'Enter' }, { key: 'Tab', shift: true }, { type: '再跑一次' }, // a line after that item block, not saved yet
     { answer: { title: '旧库升级', act: 'later', day: 1 } }, // saved first: the bottom is that line now, so a new item block
@@ -1380,33 +1408,39 @@ test('step 23: pointing at an item shows its answers; one pressed asks first, th
     { handIn: rename }, { wait: 500 }, { peek: true }, // 3: renamed by a review (seen: now): the item block's words follow
     { wait: 800 },
   ]);
-  type Answered = { acts: string[]; side: boolean; moved: boolean; wordsRight: number; pageTimeRight: number; days?: string[] | null; daysBelow?: boolean; daysOpen?: boolean;
-    ask?: { what: string; title: string; ok: string; why: boolean; focus: string | null; below: boolean } | null; askOpen?: boolean; focused: boolean; caretLine: string | null };
+  type Draft = { tag: string | null; inPlace: boolean; struck: boolean; words: string | null; days: string[]; title: string; focus: string | null; onGrid: boolean; side: string | null };
+  type Answered = { acts: string[]; side: boolean; moved: boolean; wordsRight: number; pageTimeRight: number; draft: Draft | null; dayTaken?: { tag: string; days: string[]; focus: string | null }; draftOpen: boolean; notice: string; focused: boolean; caretLine: string | null };
   const [first, second, third, closedByReview, reopened, mine, cancelled] = seen.answered as Answered[];
   const four = ['办完了', '晚点办', '不办了', '非事项'];
   assert.deepEqual(first!.acts, four, 'pointed at: its answers, three characters each');
   assert.equal(first!.side, false, 'in place of how long it has been quiet');
   assert.equal(first!.moved, false, 'the row keeps its height');
   assert.equal(first!.wordsRight, first!.pageTimeRight, 'the last one\'s words end where the page\'s times end');
-  assert.equal(first!.days!.length >= 2 && first!.days![0], `明天 ${ymd.slice(5)}`);
-  assert.equal(first!.days!.at(-1), '选一天');
-  assert.equal(first!.daysBelow, true, 'under the button');
-  assert.equal(first!.daysOpen, false, 'Escape closes them');
-  assert.equal(first!.ask, undefined, 'and asks nothing');
-  assert.equal(second!.daysOpen, false, 'a day picked: the days give way to the question');
-  assert.deepEqual(second!.ask, { what: `晚点办 · ${md}`, title: '给老王报价', ok: '记下', why: true, focus: 'why', below: true }, 'what it will write, a field for why with the focus, under the button');
-  assert.equal(second!.askOpen, false, 'Enter writes it');
+  // Decided at step 23's third round (B): the block it will write, under the row, as the page will show it.
+  const d1 = first!.draft!;
+  assert.deepEqual([d1.title, d1.tag, d1.struck, d1.focus, d1.onGrid], ['给老王报价', '晚点办', false, 'why', true], 'pressed: under its row, the block it will write: its tag, the caret where its words go, on the panel\'s grid');
+  assert.ok(d1.side, 'and when, as a block\'s time');
+  assert.equal(d1.days[0], '明天');
+  assert.equal(d1.days.at(-1), '选一天', '晚点办: its days in the block first');
+  assert.deepEqual([first!.draftOpen, first!.notice], [false, ''], 'Enter with no day: let go, nothing sent (main would refuse it, and say so)');
+  assert.ok(seen.answered.every((a) => (a as Answered).notice === ''), 'nothing refused');
+  assert.deepEqual(second!.dayTaken, { tag: `晚点办 · ${md}`, days: [], focus: 'why' }, 'a day taken: in its tag, the days gone, the caret still where its words go');
+  assert.equal(second!.draftOpen, false, 'Enter writes it');
   assert.equal(second!.focused, true, 'the caret is given back to the page');
   assert.equal(second!.caretLine, '最后一句，还有一句', 'where it was: a press on an answer never moves the caret (no jump)');
   assert.deepEqual(third!.acts, [...four, '撤回'], 'put off: still answerable, and the put-off can be taken back');
-  assert.deepEqual(third!.ask, { what: '办完了', title: '给老王报价', ok: '记下', why: true, focus: 'why', below: true });
+  assert.deepEqual([third!.draft!.tag, third!.draft!.focus], ['办完了', 'why']);
+  assert.equal(third!.draftOpen, false, 'the field losing the focus writes it too');
   assert.deepEqual(closedByReview!.acts, ['还没完'], 'done by a review: only still open');
-  assert.equal(closedByReview!.ask?.why, true);
+  assert.equal(closedByReview!.draft!.tag, '还没完');
+  assert.equal(closedByReview!.draftOpen, false, 'its button again writes it');
   assert.deepEqual(reopened!.acts, [...four, '撤回'], 'said still open: answerable, and that can be taken back');
   assert.deepEqual(mine!.acts, ['撤回'], 'closed by your own done: only 撤回');
-  assert.deepEqual(mine!.ask, { what: '撤回', title: '给老王报价', ok: '撤回', why: false, focus: 'ask-ok', below: true }, 'taking back asks too, with no field');
-  assert.equal(mine!.askOpen, false);
-  assert.equal(cancelled!.askOpen, false, 'Escape lets it go');
+  const d6 = mine!.draft!;
+  assert.deepEqual([d6.inPlace, d6.words, d6.struck, d6.focus], [true, '财务给了数', true, 'block'], '撤回: the block it takes back, struck through where the panel shows it; no field');
+  assert.equal(mine!.draftOpen, false, 'Enter takes it back');
+  assert.equal(cancelled!.draft!.tag, '办完了');
+  assert.equal(cancelled!.draftOpen, false, 'Escape lets it go');
   assert.equal(cancelled!.focused, true);
 
   const [later, after, back, renamed] = seen.panels;

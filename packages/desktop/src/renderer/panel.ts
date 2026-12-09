@@ -157,7 +157,22 @@ function itemRows(item: PanelItem): HTMLElement[] {
 }
 
 /** What the panel's answers need from the page (main.ts): write one, take one back, and the editor's focus (the box's field takes it, and gives it back). */
-export type PanelActs = { answer(req: AnswerRequest): void; withdraw(req: WithdrawRequest): void; editorHasFocus(): boolean; refocus(): void };
+export type PanelActs = { answer(req: AnswerRequest): void; withdraw(req: WithdrawRequest): void; editorHasFocus(): boolean; refocus(): void; caretBottom(): number | null };
+
+/**
+ * How far along a slide of the panel's edge is, at `u` (0 to 1) of
+ * `SLIDE_MS`: a spring, a little damped (0.8), so the edge runs fast at first,
+ * passes its place by about 1.5% and settles back (decided at step 23's third
+ * round: the panel pushes the page, not a line drawn at a constant speed).
+ * Within a pixel of 1 by u = 1, and exactly 1 there.
+ */
+export function spring(u: number): number {
+  if (u >= 1) return 1;
+  const t = u * (SLIDE_MS / 1000), zw = 0.8 * 14, wd = 14 * 0.6;
+  return 1 - Math.exp(-zw * t) * (Math.cos(wd * t) + (zw / wd) * Math.sin(wd * t));
+}
+export const SLIDE_MS = 600;
+const CARET_ROOM = 24; // px kept under the caret's line when the panel pushes the page down
 
 export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: (id: string) => boolean, acts: PanelActs): { button: HTMLButtonElement; redraw(): void; update(s: Settings): void; show(p: Panel): void } {
   const top = document.querySelector<HTMLElement>('.topbar')!;
@@ -176,138 +191,233 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
   const rows = el('div', 'rows');
   list.append(rows);
   const grip = el('div', 'grip');
-  // A press on an answer asks first (decided at step 23's review): one box,
-  // under the button that opened it. 晚点办 lists its days in it first.
-  const ask = el('div', 'ask');
-  ask.hidden = true;
-  pane.append(list, grip, ask);
+  pane.append(list, grip);
   top.append(pane);
 
   let shown = first;
   let s = settings;
-  let at = bar.offsetHeight; // what --top-h is now, in px
-  let placed = false; // the first placing comes before the page has anything to keep still
+  let at = bar.offsetHeight; // what --top-h is now, in px (between two heights while it slides)
+  let placed = false; // the first placing comes before the page has anything to move
+  let sliding: { goal: number; stop(): void } | null = null;
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const setTop = (h: number) => root.style.setProperty('--top-h', `${h}px`); // CSSOM, which the CSP allows
 
-  // Show or hide it, at its height, and keep the page still on screen: the
-  // page's top moves down by what the panel grew, so scroll by as much.
-  const place = () => {
-    const words = buttonWords(shown);
-    const show = s.panel && words.length > 0;
+  // Move its edge to `h`. The page's part moves with the edge, pushed down
+  // and pulled back up (decided at step 23's third round; at step 22 it kept
+  // still and the panel came over it): its blocks stay where they are in the
+  // page, the page starts lower. One thing is never pushed out of sight: the
+  // caret's line, if in sight. Once it reaches the window's bottom, the page
+  // scrolls by the rest, so it stays there.
+  const moveTo = (h: number) => {
+    const d = h - at;
+    const c = d > 0 ? acts.caretBottom() : null;
+    const room = c === null || c < at || c > window.innerHeight ? Infinity : Math.max(0, window.innerHeight - CARET_ROOM - c);
+    const over = Math.max(0, d - room);
+    // Where to scroll, worked out first: the new height changes how far the
+    // page can scroll, and the browser clamps to that before a scrollTo.
+    const want = window.scrollY + over;
+    setTop(h);
+    if (over > 0) window.scrollTo(0, want);
+    at = h;
+  };
+  const settle = (show: boolean) => {
     pane.hidden = !show;
     top.classList.toggle('with-pane', show);
+    pane.classList.remove('sliding');
+  };
+  // From where it is to `goal` on the spring, a frame at a time; the rows
+  // ride on the edge (they slide out of the bar, and back into it).
+  const slide = (goal: number, show: boolean) => {
+    const from = at, bar0 = bar.offsetHeight, full = Math.max(from, goal) - bar0;
+    pane.style.setProperty('--pane-full', `${full}px`);
+    pane.classList.add('sliding');
+    const t0 = performance.now();
+    let stopped = false;
+    const step = () => {
+      if (stopped) return;
+      const u = Math.min(1, (performance.now() - t0) / SLIDE_MS);
+      const h = Math.max(bar0, from + (goal - from) * spring(u));
+      moveTo(u >= 1 ? goal : h);
+      pane.style.setProperty('--pane-off', `${at - bar0 - full}px`);
+      if (u >= 1) { sliding = null; settle(show); return; }
+      // A frame, or, where frames do not come (a window not on screen), a moment.
+      let ran = false;
+      const go = () => { if (!ran) { ran = true; step(); } };
+      requestAnimationFrame(go);
+      setTimeout(go, 50);
+    };
+    sliding = { goal, stop: () => { stopped = true; sliding = null; } };
+    step();
+  };
+
+  // Show or hide it, at its height: on the spring when it comes and goes
+  // (`slide`), at once when its edge is dragged or the window resized.
+  const place = (slow = false) => {
+    const words = buttonWords(shown);
+    const show = s.panel && words.length > 0;
     button.hidden = words.length === 0;
     button.setAttribute('aria-pressed', String(show));
     const next = bar.offsetHeight + (show ? paneHeight(s.panelShare, window.innerHeight, bar.offsetHeight) : 0);
-    if (next === at && placed) return;
-    // Where to scroll, worked out first: the new height changes how far the
-    // page can scroll, and the browser clamps to that before a scrollBy.
-    const want = window.scrollY + (next - at);
-    root.style.setProperty('--top-h', `${next}px`); // CSSOM, which the CSP allows
-    if (placed) window.scrollTo(0, want);
-    at = next;
-    placed = true;
+    if (sliding?.goal === next) return; // on its way there already
+    sliding?.stop();
+    if (!show) closeDraft(false);
+    if (!placed) { setTop(next); at = next; placed = true; settle(show); return; }
+    if (show) { pane.hidden = false; top.classList.add('with-pane'); }
+    if (next === at) { settle(show); return; }
+    if (slow && !reduce.matches) { slide(next, show); return; }
+    moveTo(next);
+    settle(show);
   };
-  // What is being asked: the item, the answer (or 撤回, with the response
-  // it takes back), and whether the editor had the focus before (given back
-  // when the box goes: the box's field takes it meanwhile).
-  type Asking = { id: string; answer: Answer | 'withdraw'; response?: string; refocus: boolean };
-  let asking: Asking | null = null;
-  let anchor: HTMLElement | null = null; // the button the box hangs under
-  const closeAsk = (back = true) => {
-    if (!asking) return;
-    const again = back && asking.refocus;
-    ask.hidden = true;
-    ask.replaceChildren();
-    anchor?.closest('.row')?.classList.remove('choosing');
-    anchor?.classList.remove('asking');
-    asking = null;
-    anchor = null;
-    if (again) acts.refocus();
+  // An answer (decided at step 23's third round, B of three drawn): a press
+  // grows, under the item's row, the block it will write, as the page will
+  // show it: a dot, the answer's tag, the caret where its words go (why, if
+  // anything), when. Enter (not while an input method is choosing) or the
+  // field losing the focus writes it, and it drops away; Escape lets it go;
+  // the same button again writes it too. 晚点办 asks its day in the block
+  // first: until one is taken nothing is written. 撤回 shows the block it
+  // takes back, struck through (in its place, when the panel shows it): Enter or 撤回 again takes it back, anything
+  // else lets it go. The window losing the focus is neither: it waits.
+  type Draft = { id: string; answer: Answer | 'withdraw'; response?: string; day?: string; refocus: boolean; row: HTMLElement; inPlace?: true; why: HTMLInputElement | null; button: HTMLElement; sent?: true };
+  let draft: Draft | null = null;
+  let stale = false; // a panel came while drafting: drawn once it ends, so the field is never pulled from under the caret
+  let quiet = false; // the field's focus moving to the date picker: not an answer
+  const closeDraft = (back = true) => {
+    const d = draft;
+    if (!d) return;
+    draft = null;
+    if (d.inPlace) { d.row.classList.remove('draft', 'struck'); d.row.removeAttribute('tabindex'); d.row.getAnimations().forEach((a) => a.cancel()); }
+    else d.row.remove();
+    d.button.classList.remove('asking');
+    d.button.closest('.row')?.classList.remove('choosing');
+    if (back && d.refocus) acts.refocus();
+    if (stale) { stale = false; draw(); }
   };
-  // Under the button, its right edges on the button's; above it when there is no room below.
-  const putAsk = () => {
-    if (!anchor) return;
-    const box = pane.getBoundingClientRect(), at = anchor.getBoundingClientRect();
-    ask.style.right = `${box.right - at.right}px`;
-    const below = at.bottom + 4 - box.top;
-    ask.style.top = at.bottom + 4 + ask.offsetHeight <= window.innerHeight ? `${below}px` : `${at.top - 4 - ask.offsetHeight - box.top}px`;
-  };
-  const titleOf = (id: string) => [...shown.open, ...shown.later, ...shown.closed].find((i) => i.id === id)?.title ?? '';
-  // What will be written, a field for why (not for 撤回), and the button that does it (Enter too).
-  const confirmIn = (day?: string) => {
-    const a = asking!;
-    const what = a.answer === 'withdraw' ? WITHDRAW_WORDS : a.answer === 'later' ? `${ANSWER_WORDS.later} · ${monthDay(day!)}` : ANSWER_WORDS[a.answer];
-    const head = el('div', 'ask-head');
-    head.append(el('span', 'ask-what', what), el('span', 'ask-title', titleOf(a.id)));
-    const ok = el('button', 'ask-ok', a.answer === 'withdraw' ? WITHDRAW_WORDS : '记下');
-    ok.type = 'button';
-    const foot = el('div', 'ask-foot');
-    foot.append(ok);
-    let why: HTMLInputElement | null = null;
-    if (a.answer !== 'withdraw') {
-      const field = el('label', 'ask-why');
-      why = el('input', 'why');
-      why.type = 'text';
-      why.maxLength = WORDS_MAX;
-      field.append(el('span', 'word', '理由'), why);
-      ask.replaceChildren(head, field, foot);
-    } else ask.replaceChildren(head, foot);
-    ask.setAttribute('role', 'dialog');
-    const done = () => {
-      const words = why?.value.trim() ?? '';
-      const { id, answer, response } = a;
-      closeAsk();
+  const write = (d: Draft, back: boolean, now = false) => {
+    if (d.sent || draft !== d) return;
+    if (d.answer === 'later' && !d.day) { closeDraft(back); return; }
+    d.sent = true;
+    const words = d.why?.value.trim() ?? '';
+    const { id, answer, response, day } = d;
+    let gone = false;
+    const send = () => {
+      if (gone) return;
+      gone = true;
+      if (draft === d) closeDraft(back);
       if (answer === 'withdraw') acts.withdraw({ item: id, response: response! });
       else acts.answer({ item: id, answer, ...(day !== undefined ? { day } : {}), ...(words ? { words } : {}) });
     };
-    ok.addEventListener('click', done);
-    // Enter writes it, not while an input method is still choosing (Enter then is the method's).
-    why?.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); done(); } });
-    putAsk();
-    (why ?? ok).focus({ preventScroll: true });
+    // It drops away, toward the page it goes to.
+    if (now || reduce.matches) { send(); return; }
+    d.row.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateY(10px)', opacity: 0 }], { duration: 160, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' }).finished.then(send, send);
+    setTimeout(send, 200); // where frames do not come (a window not on screen), all the same
   };
-  // 晚点办's days: tomorrow, the day after, next Monday, or a day picked
-  // (the system's date picker, from tomorrow on); a day taken, it asks as the others do.
-  const daysIn = () => {
+  const itemOf = (id: string) => [...shown.open, ...shown.later, ...shown.closed].find((i) => i.id === id);
+  // What 撤回 takes back, as the page shows it now: its tag and its words.
+  const takenBack = (item: PanelItem | undefined, response: string): { tag: string; words: string } => {
+    const words = item?.after.find((f) => f.id === response)?.text ?? '';
+    if (item?.back) return { tag: `${ANSWER_WORDS.later} · ${monthDay(item.back)}`, words };
+    const st = item?.closed?.state;
+    return { tag: st === 'dropped' ? ANSWER_WORDS.drop : st === 'gone' ? ANSWER_WORDS.not_item : ANSWER_WORDS.done, words };
+  };
+  const openDraft = (id: string, answer: Answer | 'withdraw', button: HTMLElement, response?: string) => {
+    const head = button.closest<HTMLElement>('.row')!;
+    const refocus = draft ? draft.refocus : acts.editorHasFocus();
+    const words = draft && draft.id === id ? draft.why?.value ?? '' : '';
+    // Another answer on the same item: it takes the words typed so far. Another item's: the one before is written (it lost the focus).
+    if (draft) { const d = draft; if (d.id === id || d.answer === 'withdraw') closeDraft(false); else write(d, false, true); }
+    if (draft) closeDraft(false); // a 晚点办 with no day: nothing to write
+    // 撤回 of a block the panel shows (its words, under the item): struck through where it is.
+    const there = answer === 'withdraw' ? head.parentElement?.querySelector<HTMLElement>(`.row:not([data-item])[data-id="${CSS.escape(response!)}"]`) : null;
+    if (there) {
+      there.classList.add('draft', 'struck');
+      there.tabIndex = -1;
+      head.classList.add('choosing');
+      button.classList.add('asking');
+      listen({ id, answer, response: response!, refocus, row: there, inPlace: true, why: null, button });
+      return;
+    }
+    const r = el('div', 'row after draft');
+    const text = el('div', 'text');
+    const tag = el('span', 'atag');
+    let why: HTMLInputElement | null = null;
+    if (answer === 'withdraw') {
+      const was = takenBack(itemOf(id), response!);
+      tag.textContent = was.tag;
+      text.append(tag, el('span', 'words', flat(was.words)));
+      r.classList.add('struck');
+      r.tabIndex = -1;
+    } else {
+      tag.textContent = ANSWER_WORDS[answer];
+      why = el('input', 'why');
+      why.type = 'text';
+      why.maxLength = WORDS_MAX;
+      why.value = words;
+      why.setAttribute('aria-label', '理由');
+      text.append(tag);
+      if (answer === 'later') text.append(...dayChips(r, tag));
+      text.append(why);
+    }
+    const dot = el('span', 'dot after');
+    r.append(dot, text, el('span', 'side', whenOf(Date.now())));
+    head.after(r);
+    head.classList.add('choosing');
+    button.classList.add('asking');
+    if (!reduce.matches) r.animate([{ height: '0px', opacity: 0 }, { height: `${r.offsetHeight}px`, opacity: 1 }], { duration: 220, easing: 'cubic-bezier(0.2, 0.9, 0.1, 1)' });
+    listen({ id, answer, ...(response ? { response } : {}), refocus, row: r, why, button });
+  };
+  const listen = (d: Draft) => {
+    const r = d.row, why = d.why;
+    draft = d;
+    r.addEventListener('keydown', (e) => {
+      if (draft !== d) return;
+      if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); write(d, true); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeDraft(); }
+    });
+    r.addEventListener('focusout', (e) => {
+      if (quiet || draft !== d || r.contains(e.relatedTarget as Node | null)) return;
+      if (!document.hasFocus()) return; // the window went to the back: the field has it again when it comes back
+      if (d.answer === 'withdraw') closeDraft(false);
+      else write(d, false);
+    });
+    (why ?? r).focus({ preventScroll: true });
+    if (why) why.setSelectionRange(why.value.length, why.value.length);
+  };
+  // 晚点办's days, in the block before its words: tomorrow, the day after,
+  // next Monday, or a day picked (the system's date picker, from tomorrow
+  // on). A day taken goes into the tag; the chips go.
+  const dayChips = (r: HTMLElement, tag: HTMLElement): HTMLElement[] => {
     const today = dayOf(Date.now());
-    const items = laterDays(today).map(({ word, day }) => {
-      const o = el('button', 'day');
+    const take = (day: string) => {
+      const d = draft;
+      if (!d || d.row !== r) return;
+      d.day = day;
+      tag.textContent = `${ANSWER_WORDS.later} · ${monthDay(day)}`;
+      r.querySelectorAll('.day').forEach((c) => c.remove());
+      quiet = false;
+      d.why?.focus({ preventScroll: true });
+    };
+    const chips: HTMLElement[] = laterDays(today).map(({ word, day }) => {
+      const o = el('button', 'day', word);
       o.type = 'button';
-      o.setAttribute('role', 'menuitem');
-      o.append(el('span', 'word', word), el('span', 'date', shortDay(day)));
-      o.addEventListener('click', () => confirmIn(day));
+      o.title = shortDay(day);
+      o.addEventListener('mousedown', (e) => e.preventDefault()); // the field keeps the focus
+      o.addEventListener('click', () => take(day));
       return o;
     });
     const other = el('label', 'day other');
-    other.setAttribute('role', 'menuitem');
     const input = el('input', 'date-input');
     input.type = 'date';
     input.min = addDays(today, 1);
-    input.addEventListener('change', () => { if (input.value && input.value > today) confirmIn(input.value); });
+    input.addEventListener('change', () => { if (input.value && input.value > today) take(input.value); });
+    input.addEventListener('blur', () => { if (quiet) { quiet = false; draft?.why?.focus({ preventScroll: true }); } });
     other.append(el('span', 'word', '选一天'), input);
-    other.addEventListener('click', (e) => { if (e.target !== input) { e.preventDefault(); try { input.showPicker(); } catch { input.focus(); } } });
-    ask.replaceChildren(...items, other);
-    ask.setAttribute('role', 'menu');
-    putAsk();
+    other.addEventListener('mousedown', (e) => { if (e.target !== input) e.preventDefault(); });
+    other.addEventListener('click', (e) => { if (e.target !== input) { e.preventDefault(); quiet = true; try { input.showPicker(); } catch { input.focus(); } } });
+    return [...chips, other];
   };
-  const openAsk = (id: string, answer: Answer | 'withdraw', b: HTMLElement, response?: string) => {
-    const refocus = asking ? asking.refocus : acts.editorHasFocus();
-    closeAsk(false);
-    asking = { id, answer, ...(response ? { response } : {}), refocus };
-    anchor = b;
-    b.closest('.row')?.classList.add('choosing');
-    b.classList.add('asking');
-    ask.hidden = false;
-    if (answer === 'later') daysIn();
-    else confirmIn();
-  };
-  // A press elsewhere, Escape, or the list scrolled: let it go. A press on an answer: its click decides.
-  window.addEventListener('mousedown', (e) => { if (asking && !ask.contains(e.target as Node) && !(e.target as HTMLElement).closest?.('.pane .act')) closeAsk(); }, true);
-  window.addEventListener('keydown', (e) => { if (asking && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeAsk(); } }, true);
-  list.addEventListener('scroll', () => closeAsk(), { passive: true });
-  window.addEventListener('resize', putAsk);
 
   const draw = () => {
+    if (draft) { stale = true; return; }
     // Each part a word and its number: the number in ink, the word a step lighter.
     button.replaceChildren(...buttonWords(shown).map((w) => {
       const [word, n] = w.split(' ') as [string, string];
@@ -324,21 +434,16 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     );
     rows.querySelector('.todos')?.append(...shown.todos.map((f) => blockRow({ tag: '待办' }, 'todo', f)));
     list.scrollTop = y;
-    place();
-    // A new panel while asking: the box stays with its button if the item still has it.
-    if (asking) {
-      const a = asking;
-      const b = [...rows.querySelectorAll<HTMLElement>('.act')].find((x) => x.closest<HTMLElement>('.row')?.dataset.item === a.id && x.dataset.answer === a.answer && (a.answer !== 'withdraw' || x.dataset.response === a.response));
-      if (b) { anchor = b; b.closest('.row')!.classList.add('choosing'); b.classList.add('asking'); putAsk(); } else closeAsk();
-    }
+    place(true);
   };
 
   button.addEventListener('click', () => {
     s = { ...s, panel: !s.panel };
-    place();
+    place(true);
     void api.setSettings({ panel: s.panel });
   });
   rows.addEventListener('mousedown', (e) => {
+    if ((e.target as HTMLElement).closest('.draft')) return; // its field takes the caret
     e.preventDefault(); // the caret stays where it was until the jump moves it
     if ((e.target as HTMLElement).closest('.acts')) return; // an answer, on its click
     const r = (e.target as HTMLElement).closest<HTMLElement>('.row[data-id]');
@@ -348,10 +453,9 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     const b = (e.target as HTMLElement).closest<HTMLElement>('.act');
     const id = b?.closest<HTMLElement>('.row')?.dataset.item;
     if (!b || !id) return;
-    if (anchor === b) { closeAsk(); return; } // pressed again: let it go
-    openAsk(id, b.dataset.answer as Answer | 'withdraw', b, b.dataset.response);
+    if (draft && draft.button === b) { write(draft, true); return; } // pressed again: written
+    openDraft(id, b.dataset.answer as Answer | 'withdraw', b, b.dataset.response);
   });
-  ask.addEventListener('mousedown', (e) => { if (!(e.target instanceof HTMLInputElement) && !(e.target as HTMLElement).closest('label')) e.preventDefault(); }); // only its field takes the focus
 
   // Its bottom edge, dragged, sets its height; kept when let go.
   grip.addEventListener('mousedown', (e) => {
@@ -382,7 +486,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     update: (next) => {
       if (document.body.dataset.resizing) return; // the drag's own value wins until it is let go
       s = next;
-      place();
+      place(true);
     },
   };
 }

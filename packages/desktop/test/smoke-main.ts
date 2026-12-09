@@ -82,7 +82,7 @@ type Action =
   // many pixels from the window's top; a review handed in by another
   // connection, as wb does from another process; wait until the button
   // says this ('' : hidden); note what the panel shows (in `panels`).
-  | { strip: true }
+  | { strip: true; frames?: true } // frames: note the panel's bottom and the caret's line while it slides (in `slides`)
   | { panelLine: string }
   | { grip: number }
   | { handIn: HandIn }
@@ -94,7 +94,7 @@ type Action =
   // `day`-th (or Escape, with null). Then the box that asks (decided at the
   // step's review): note what it says, type `words` into its field and press
   // Enter (撤回: click its button), or Escape with `cancel`.
-  | { answer: { title: string; act: string; day?: number | null; words?: string; cancel?: true; hold?: true } } // hold: leave the box open, with `words` typed (for a screenshot)
+  | { answer: { title: string; act: string; day?: number | null; words?: string; cancel?: true; hold?: true; by?: 'blur' | 'again' } } // hold: leave the block being written, `words` typed (for a screenshot); by: written by the field losing the focus (a press on the page), or the same button again, not Enter
   | { point: string }; // step 23: rest the pointer on the panel's row for this item (no click)
 
 // A block's kind as Markdown would start its line (step 16c): '## ', '[ ] ', '[x] ', '> ', or nothing for text.
@@ -155,9 +155,10 @@ app.whenReady().then(async () => {
   let stops = 0;
   const lefts: { left: number; scrollbar: number }[] = [];
   const bars: unknown[] = [];
-  const settled = async () => { // no loading now, nor 100ms later
-    for (let quiet = 0; quiet < 2; quiet++) { await sleep(50); if (await js(`document.body.dataset.loading === '1'`)) quiet = -1; }
+  const settled = async () => { // no loading now, nor 100ms later; the panel not sliding
+    for (let quiet = 0; quiet < 2; quiet++) { await sleep(50); if (await js(`document.body.dataset.loading === '1' || !!document.querySelector('.pane.sliding')`)) quiet = -1; }
   };
+  const slides: { topBottom: number; caretTop: number | null; rowsTop: number | null }[][] = []; // step 23's third round: per strip action with frames
   // Step 18c: what the page shows of the settings, as of a `look` action.
   const looks: unknown[] = [];
   const panels: unknown[] = []; // step 22: per peek action
@@ -248,6 +249,20 @@ app.whenReady().then(async () => {
             l.scrollIntoView({ block: 'nearest' }); const r = l.getBoundingClientRect(); return { x: Math.round(r.left + 60), y: Math.round(r.top + r.height / 2) }; })()`);
       wc.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
       wc.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      if ('strip' in a && a.frames) {
+        const frames: { topBottom: number; caretTop: number | null; rowsTop: number | null }[] = [];
+        const t = Date.now();
+        while (Date.now() - t < 2000) {
+          const f = await js(`(() => { const n = getSelection()?.anchorNode; const l = (n?.nodeType === 1 ? n : n?.parentElement)?.closest('.line'); const r = l ? l.getBoundingClientRect() : null;
+            const rows = document.querySelector('.pane .rows');
+            return { sliding: !!document.querySelector('.pane.sliding'), topBottom: document.querySelector('.topbar').getBoundingClientRect().bottom,
+              caretTop: r && r.height ? r.top : null, rowsTop: rows && !document.querySelector('.pane').hidden ? rows.getBoundingClientRect().top : null }; })()`);
+          if (!f.sliding && frames.length) break;
+          if (f.sliding) frames.push({ topBottom: f.topBottom, caretTop: f.caretTop, rowsTop: f.rowsTop });
+          await sleep(8);
+        }
+        slides.push(frames);
+      }
       await sleep(80);
       await settled();
       continue;
@@ -283,7 +298,7 @@ app.whenReady().then(async () => {
       continue;
     }
     if ('answer' in a) {
-      const { title, act, day, words, cancel, hold } = a.answer;
+      const { title, act, day, words, cancel, hold, by } = a.answer;
       const row = `[...document.querySelectorAll('.pane .row[data-item]')].find((r) => r.querySelector('.title')?.textContent === ${JSON.stringify(title)})`;
       const at = await js(`(() => { const r = ${row}; if (!r) throw new Error('no item ${title.replaceAll("'", '')} on the panel');
         r.scrollIntoView({ block: 'nearest' }); const b = r.getBoundingClientRect(); return { x: Math.round(b.left + 80), y: Math.round(b.top + b.height / 2), h: Math.round(b.height) }; })()`);
@@ -311,34 +326,37 @@ app.whenReady().then(async () => {
         await sleep(80);
       };
       const key = async (keyCode: string) => { wc.sendInputEvent({ type: 'keyDown', keyCode }); wc.sendInputEvent({ type: 'keyUp', keyCode }); await sleep(80); };
-      let asks = true;
-      if (day !== undefined) {
-        const days = await js(`(() => { const d = document.querySelector('.pane .ask'); if (d.hidden || d.getAttribute('role') !== 'menu') return null;
-          const box = d.getBoundingClientRect();
-          return { words: [...d.querySelectorAll('.day')].map((x) => [...x.querySelectorAll('.word, .date')].map((y) => y.textContent).join(' ')), top: Math.round(box.top),
-            at: [...d.querySelectorAll('.day')].map((x) => { const r = x.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; }) }; })()`);
-        rec.days = days?.words ?? null;
-        rec.daysBelow = days ? days.top >= hover.at.y : null;
-        if (days && day !== null) await press(days.at[day]!);
-        else { if (days) await key('Escape'); asks = false; }
-        rec.daysOpen = await js(`(() => { const d = document.querySelector('.pane .ask'); return !d.hidden && d.getAttribute('role') === 'menu'; })()`);
+      // The block being written, under the item's row: its tag, its days (晚点办), whether struck (撤回), which has the focus, where its text starts.
+      const draftNow = () => js(`(() => { const d = document.querySelector('.pane .draft'); if (!d) return null;
+        const head = d.closest('.group').querySelector('.row[data-item]'); const t = d.querySelector('.text').getBoundingClientRect();
+        return { tag: d.querySelector('.atag')?.textContent ?? null, inPlace: !!d.dataset.id, struck: d.classList.contains('struck'), words: d.querySelector('.words')?.textContent ?? null,
+          days: [...d.querySelectorAll('.day')].map((x) => x.textContent), side: d.querySelector('.side')?.textContent ?? null,
+          under: head?.dataset.item ?? null, title: head?.querySelector('.title')?.textContent ?? null, focus: d.contains(document.activeElement) ? (document.activeElement === d ? 'block' : document.activeElement.className) : null,
+          textLeft: Math.round(t.left), rowLeft: Math.round(document.querySelector('.pane .row:not(.draft) > .text').getBoundingClientRect().left),
+          dayAt: [...d.querySelectorAll('.day')].map((x) => { const r = x.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; }) }; })()`);
+      let draft = await draftNow();
+      rec.draft = draft && { tag: draft.tag, inPlace: draft.inPlace, struck: draft.struck, words: draft.words, days: draft.days, title: draft.title, focus: draft.focus, onGrid: draft.textLeft === draft.rowLeft, side: draft.side };
+      if (draft && day !== undefined) {
+        if (day !== null) { await press(draft.dayAt[day]!); draft = await draftNow(); rec.dayTaken = draft && { tag: draft.tag, days: draft.days, focus: draft.focus }; }
       }
-      if (asks) {
-        // The box that asks: what it will write, for which item, whether it has a field for why and which has the focus; under the button.
-        const box = await js(`(() => { const d = document.querySelector('.pane .ask'); if (d.hidden || d.getAttribute('role') !== 'dialog') return null;
-          const ok = d.querySelector('.ask-ok').getBoundingClientRect();
-          return { what: d.querySelector('.ask-what').textContent, title: d.querySelector('.ask-title').textContent, ok: d.querySelector('.ask-ok').textContent,
-            why: !!d.querySelector('.why'), focus: document.activeElement?.className ?? null, top: Math.round(d.getBoundingClientRect().top),
-            at: { x: Math.round(ok.left + ok.width / 2), y: Math.round(ok.top + ok.height / 2) } }; })()`);
-        rec.ask = box && { what: box.what, title: box.title, ok: box.ok, why: box.why, focus: box.focus, below: box.top >= hover.at.y };
-        if (box && hold) { if (words) await wc.insertText(words); continue; }
-        if (box) {
-          if (cancel) await key('Escape');
-          else if (box.why) { if (words) await wc.insertText(words); await key('Return'); }
-          else await press(box.at);
+      if (draft && hold) { if (words) await wc.insertText(words); continue; }
+      if (draft) {
+        if (cancel) await key('Escape');
+        else {
+          if (words) await wc.insertText(words);
+          if (by === 'again') await press(hover.at);
+          else if (by === 'blur') {
+            // A press on the page's last line in sight, below the panel.
+            const p = await js(`(() => { const top = document.querySelector('.topbar').getBoundingClientRect().bottom;
+              const r = [...document.querySelectorAll('.block:not(.stub) > .line')].map((l) => l.getBoundingClientRect()).filter((b) => b.top > top && b.bottom < innerHeight).at(-1);
+              return { x: Math.round(r.left + 40), y: Math.round(r.top + r.height / 2) }; })()`);
+            await press(p);
+          } else await key('Return');
+          await sleep(250); // it drops away first
         }
-        rec.askOpen = await js(`!document.querySelector('.pane .ask').hidden`);
       }
+      rec.draftOpen = await js(`!!document.querySelector('.pane .draft')`);
+      rec.notice = await js(`document.querySelector('.notice')?.textContent ?? ''`); // a refusal shows here for a few seconds
       rec.focused = await js(`document.activeElement?.classList.contains('ProseMirror') ?? false`);
       rec.caretLine = await js(`(() => { const n = getSelection()?.anchorNode; return (n?.nodeType === 1 ? n : n?.parentElement)?.closest('.line')?.textContent ?? null; })()`);
       wc.sendInputEvent({ type: 'mouseMove', x: 5, y: 600 }); // away
@@ -380,6 +398,7 @@ app.whenReady().then(async () => {
           barBottom: Math.round(document.querySelector('.topbar > .bar').getBoundingClientRect().bottom),
           height: window.innerHeight,
           open: !pane.hidden,
+          paneBg: getComputedStyle(pane).backgroundColor, pageBg: getComputedStyle(document.body).backgroundColor, paneEdge: getComputedStyle(pane).borderBottomWidth, // step 23's third round: a shade apart, a hairline between
           paneBox: pane.hidden ? null : box(pane),
           rows: [...pane.querySelectorAll('.row')].map((r) => (r.classList.contains('gone') ? '~~' : '') + line(r)),
           aboves: [...pane.querySelectorAll('.row')].map((r) => r.querySelector('.above')?.textContent ?? ''),
@@ -942,7 +961,7 @@ app.whenReady().then(async () => {
   const files = existsSync(join(dbDir, 'files')) ? readdirSync(join(dbDir, 'files')) : [];
   const settingsFile = existsSync(join(dbDir, 'settings.json')) ? JSON.parse(readFileSync(join(dbDir, 'settings.json'), 'utf8')) : null;
   const zone = (() => { const st = new Store(process.env.WASTEBOOK_DB!); try { return st.timeZone(); } finally { st.close(); } })();
-  console.log('SMOKE ' + JSON.stringify({ ...seen, looks, panels, answered, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
+  console.log('SMOKE ' + JSON.stringify({ ...seen, looks, panels, answered, slides, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
   app.quit();
 }).catch((e: Error) => {
   console.error(`SMOKE-FAILED ${e.message}`);

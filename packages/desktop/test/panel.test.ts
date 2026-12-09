@@ -296,3 +296,15 @@ test('step 23: the days 晚点 offers: tomorrow, the day after, and next Monday 
   assert.equal(addDays('2028-02-28', 1), '2028-02-29');
   assert.deepEqual(Object.values(ANSWER_WORDS), ['办完了', '晚点办', '不办了', '非事项', '还没完']);
 });
+
+test('the panel comes and goes on a spring (step 23, third round): fast at first, a little past its place, settled at the end', async () => {
+  const { spring } = await import('../src/renderer/panel.ts');
+  const xs = Array.from({ length: 101 }, (_, i) => spring(i / 100));
+  assert.equal(xs[0], 0);
+  assert.equal(xs[100], 1, 'exactly there at the end');
+  assert.ok(xs[25]! > 0.5, `half the way in the first quarter of the time (${xs[25]})`);
+  const most = Math.max(...xs);
+  assert.ok(most > 1.005 && most < 1.03, `past its place by a little (${most})`);
+  assert.ok(Math.abs(xs[99]! - 1) < 0.003, 'within a pixel of a 450px panel just before the end');
+  for (let i = 1; i <= 50; i++) assert.ok(xs[i]! > xs[i - 1]!, 'only forward until it passes its place');
+});
