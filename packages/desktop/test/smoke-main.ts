@@ -259,7 +259,7 @@ app.whenReady().then(async () => {
     }
     if ('panelSays' in a) {
       const t = Date.now();
-      const says = () => js(`(() => { const s = document.querySelector('.topbar .tool.count'); return !s || s.hidden ? '' : [...s.children].map((x) => x.textContent).join(' '); })()`);
+      const says = () => js(`(() => { const s = document.querySelector('.topbar .tool.count'); return !s || s.hidden ? '' : [...s.querySelectorAll('.part')].map((x) => [...x.children].map((y) => y.textContent).join(' ')).join(' '); })()`);
       while ((await says()) !== a.panelSays) {
         if (Date.now() - t > 3000) throw new Error(`the panel's button says "${await says()}", not "${a.panelSays}"`);
         await sleep(25);
@@ -271,10 +271,29 @@ app.whenReady().then(async () => {
         const button = document.querySelector('.topbar .tool.count');
         const pane = document.querySelector('.topbar > .pane');
         const box = (e) => { const r = e.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right) }; };
-        const line = (r) => [...r.children].map((x) => x.classList.contains('side') ? [...x.children].map((y) => y.textContent).join(' · ') : x.textContent).filter(Boolean).join(' | ');
+        // A row: its tag, what its text says (each part), its side; the blocks it sits in apart (aboves).
+        const mark = (r) => { const d = r.querySelector('.dot'); return d ? (d.classList.contains('start') ? '○' : '●') : r.querySelector('.label').textContent; };
+        const line = (r) => [mark(r), ...[...r.querySelector('.text').children, r.querySelector('.side')].filter(Boolean).map((x) => x.textContent)].join(' | ');
+        // An item's thread (its group's ::before): how far it is off its tag's middle (x), and its ends off the tag's bottom and the last dot's middle.
+        const mid = (e) => { const b = e.getBoundingClientRect(); return { x: (b.left + b.right) / 2, y: (b.top + b.bottom) / 2, bottom: b.bottom }; };
+        const threads = [...pane.querySelectorAll('.group:not(.todos)')].map((g) => {
+          const st = getComputedStyle(g, '::before'); if (st.content === 'none') return null;
+          const b = g.getBoundingClientRect(), tag = mid(g.querySelector('.label')), dots = [...g.querySelectorAll('.dot')].map(mid), last = dots[dots.length - 1];
+          const x = b.left + parseFloat(st.left) + parseFloat(st.width) / 2, top = b.top + parseFloat(st.top), bottom = b.bottom - parseFloat(st.bottom);
+          return { x: Math.round((x - tag.x) * 10) / 10, dotsX: Math.max(...dots.map((d) => Math.abs(d.x - tag.x))), top: Math.round((top - tag.bottom) * 10) / 10, bottom: Math.round((bottom - last.y) * 10) / 10 };
+        });
+        // Where the glyphs' ink sits in a box, from the font's own metrics: [left, right, top, bottom] gaps.
+        const ctx = document.createElement('canvas').getContext('2d');
+        const ink = (e) => {
+          const cs = getComputedStyle(e); ctx.font = cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+          const m = ctx.measureText(e.textContent); const g = document.createRange(); g.selectNodeContents(e);
+          const c = g.getBoundingClientRect(), b = e.getBoundingClientRect(), base = c.top + m.fontBoundingBoxAscent;
+          return [c.left - m.actualBoundingBoxLeft - b.left, b.right - (c.left + m.actualBoundingBoxRight), base - m.actualBoundingBoxAscent - b.top, b.bottom - (base + m.actualBoundingBoxDescent)].map((x) => Math.round(x * 10) / 10);
+        };
+        const top = [...document.querySelectorAll('.block:not(.stub)')].find((b) => !b.parentElement.closest('.block'));
         const first = [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => l.getBoundingClientRect().bottom > document.querySelector('.topbar').getBoundingClientRect().bottom);
         return {
-          button: !button || button.hidden ? '' : [...button.children].map((x) => x.textContent).join(' '),
+          button: !button || button.hidden ? '' : [...button.querySelectorAll('.part')].map((x) => [...x.children].map((y) => y.textContent).join(' ')).join(' '),
           buttonBox: !button || button.hidden ? null : box(button),
           next: box(document.querySelector('.topbar .tool.find')),
           pressed: button?.getAttribute('aria-pressed') === 'true',
@@ -284,13 +303,22 @@ app.whenReady().then(async () => {
           open: !pane.hidden,
           paneBox: pane.hidden ? null : box(pane),
           rows: [...pane.querySelectorAll('.row')].map((r) => (r.classList.contains('gone') ? '~~' : '') + line(r)),
-          tagWidths: [...new Set([...pane.querySelectorAll('.tag')].map((t) => Math.round(t.getBoundingClientRect().width)))],
-          rowHeights: [...new Set([...pane.querySelectorAll('.row')].map((t) => Math.round(t.getBoundingClientRect().height)))],
+          aboves: [...pane.querySelectorAll('.row')].map((r) => r.querySelector('.above')?.textContent ?? ''),
+          tagWidths: [...new Set([...pane.querySelectorAll('.label')].map((t) => Math.round(t.getBoundingClientRect().width * 10) / 10))],
+          tagInk: [...pane.querySelectorAll('.label')].slice(0, 3).map(ink),
+          threads,
+          tagOffMiddle: [...new Set([...pane.querySelectorAll('.row')].map((r) => { const t = r.querySelector('.label, .dot').getBoundingClientRect(), x = r.querySelector('.text').getBoundingClientRect(); return Math.round(Math.abs((t.top + t.bottom) / 2 - (x.top + x.bottom) / 2) * 10) / 10; }))],
+          lineHeights: [...new Set([...pane.querySelectorAll('.row > .text')].map((t) => Math.round(t.getBoundingClientRect().height)))],
+          textLefts: [...new Set([...pane.querySelectorAll('.row > .text')].map((t) => Math.round(t.getBoundingClientRect().left)))],
+          sideRights: [...new Set([...pane.querySelectorAll('.row > .side')].map((t) => Math.round(t.getBoundingClientRect().right)))],
+          pageTextLeft: top ? Math.round(top.querySelector(':scope > .line').getBoundingClientRect().left) : null,
+          pageTimeRight: top ? Math.round(top.getBoundingClientRect().right) : null,
           pageTop: first ? Math.round(first.getBoundingClientRect().top) : null,
           firstLine: first?.textContent ?? null,
           scrollY: Math.round(window.scrollY),
           caretTop: (() => { const n = getSelection()?.anchorNode; const l = (n?.nodeType === 1 ? n : n?.parentElement)?.closest('.line'); return l ? Math.round(l.getBoundingClientRect().top) : null; })(),
           focused: document.activeElement?.classList.contains('ProseMirror') ?? false,
+          caretLine: (() => { const n = getSelection()?.anchorNode; return (n?.nodeType === 1 ? n : n?.parentElement)?.closest('.line')?.textContent ?? null; })(),
         };
       })()`));
       continue;

@@ -276,13 +276,22 @@ export const redrawTimes = (editor: Editor): void => {
 /** The editor's schema and behaviour, without a window: tests build the schema from this with `getSchema`. */
 export const extensions = [Doc, Text, Line, Block, Stub, Images, PasteText, EditingBlock, History, Days, FoldToggles, Dragging, BlockKinds, ...Marks, Link, BlockRef, RefSearch, SlashMenu, Cited];
 
+const topEdge = (): number => document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 38;
+
 export function createEditor(element: HTMLElement, content: DocJSON, more: Extension[] = []): Editor {
   return new Editor({
     element,
     content,
     injectCSS: false, // the page's CSP allows only page.css
     extensions: [...extensions, ...more],
-    // Bringing the caret into view keeps it clear of the window's top bar (step 18c), which floats over the page.
-    editorProps: { scrollMargin: { top: 56, bottom: 24, left: 0, right: 0 } },
+    // Bringing the caret into view keeps it clear of the top bar (step 18c),
+    // which floats over the page, and of the panel under it (step 22): a
+    // caret above where the top bar ends now counts as out of sight
+    // (threshold), and is brought 18px below it (margin). ProseMirror reads
+    // both each time it scrolls.
+    editorProps: {
+      scrollThreshold: { get top() { return topEdge(); }, bottom: 0, left: 0, right: 0 },
+      scrollMargin: { get top() { return topEdge() + 18; }, bottom: 24, left: 0, right: 0 },
+    },
   });
 }

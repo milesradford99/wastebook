@@ -261,7 +261,7 @@ main {
 /* Craft draws the column as a card on a grey ground. */
 [data-theme="craft"] main { margin-top: calc(var(--top-h) + 6px); padding-top: 12px; border-radius: var(--page-radius) var(--page-radius) 0 0; box-shadow: var(--page-shadow); }
 /* Loading rows above keeps the screen still by measuring and scrolling itself (load.ts): only one thing moves the screen. */
-html { overflow-anchor: none; }
+html { overflow-anchor: none; scroll-padding-top: var(--top-h); } /* what the browser scrolls into view (a jump centres its block) is placed in the page's part, below the top bar and the panel */
 /* No scrollbars anywhere (step 18c, asked for at its review): the day rail
    on the right is how you find your place. Scrolling still works; with no
    scrollbar taking room, the centred column never moves sideways when the
@@ -1106,9 +1106,18 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 
 /*
  * The panel (step 22, panel.ts), decided at its review: a region of its own
- * under the bar's row, part of the top bar, the page below it. Its rows sit
- * in the page's column. Each row is one line, led by a tag of one width;
- * the blocks of an item one step in under it. Its bottom edge is a grip.
+ * under the bar's row, part of the top bar, the page below it.
+ *
+ * It sits on the page's grid, so the two read as one page in two parts:
+ * its rows are the page's column (680px, 24px each side, as the path's
+ * crumbs); its text starts where the page's text starts (1.5em, 24px, in
+ * from the column); its times end where the page's end, drawn as the page
+ * draws them (12px, muted, --time-opacity, on a 24px line). A line is 24px
+ * here too. An item's or a to-do's tag hangs left of its text, in the
+ * margin, as a bullet does: 34px wide, 8px from the text, so it starts 18px
+ * left of the column. Only they have tags, so they are what the eye finds. Differences are kept to the least that still shows: a title is
+ * the text's size at 600; what it says of itself is a size smaller and
+ * muted; the blocks a block sits in are smaller again, on a line above it.
  */
 .topbar > .pane {
   flex: 1;
@@ -1121,52 +1130,93 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   -webkit-app-region: no-drag;
 }
 .topbar > .pane[hidden] { display: none; }
-.pane .list { flex: 1; min-height: 0; overflow-y: auto; }
-.pane .rows { max-width: 680px; margin: 0 auto; padding: 2px 24px 10px; font-size: 13.5px; }
-.pane .group { padding-top: 6px; }
+.pane .list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  /* Rows that run under its edges fade out over a few pixels, not cut through. */
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 8px, #000 calc(100% - 12px), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 8px, #000 calc(100% - 12px), transparent);
+}
+.pane .rows { --tag-w: 34px; --tag-gap: 8px; box-sizing: border-box; max-width: calc(680px + 2 * 24px); margin: 0 auto; padding: 0 24px 16px; font-size: 14px; line-height: 24px; }
+.pane .group { margin-top: 10px; }
 .pane .row {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--tag-w) minmax(0, 1fr) auto;
+  grid-template-areas: "tag text side";
+  column-gap: var(--tag-gap);
+  align-items: center;
+  /* Left by the tag and its gap, less the page's 24px bullet column, so the text starts at the page's. */
+  margin-left: calc(24px - var(--tag-w) - var(--tag-gap));
+  color: var(--ink);
+  white-space: nowrap;
+}
+.pane .row.under { grid-template-areas: ". above above" "tag text side"; }
+.pane .row[data-id] { cursor: pointer; }
+.pane .row[data-id]:hover::before { content: ''; position: absolute; inset: 0 -6px; z-index: -1; border-radius: 6px; background: var(--hover); }
+.pane .rows { position: relative; z-index: 0; } /* the hover's ground stays under the rows, over the pane */
+/* Its tag: the page's tags (step 19, .tag, .item-tag, .answer) in a box of one width: the same size, rounding and colours. */
+.pane .label {
+  grid-area: tag;
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 26px;
-  margin: 0 -6px;
-  padding: 0 6px;
-  border-radius: 6px;
-  white-space: nowrap;
-  color: var(--ink);
-}
-.pane .row[data-id] { cursor: pointer; }
-.pane .row[data-id]:hover { background: var(--hover); }
-.pane .row.start, .pane .row.after { padding-left: calc(6px + 1.25em); } /* an item's blocks, one step in */
-.pane .tag {
-  flex: none;
-  width: 2.6em;
+  justify-content: center;
   box-sizing: border-box;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  height: 18px;
+  /* The glyphs' ink sits 1.4px low in the font's box (measured: 4.1px above
+     them, 2.7px below, PingFang at 12px): lift them into the middle. */
+  padding-bottom: 1.4px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--muted) 16%, transparent);
   color: var(--muted);
-  font-size: 11px;
-  line-height: 18px;
-  text-align: center;
+  font-size: 12px;
+  line-height: 1;
+  user-select: none;
 }
-.pane .tag.item { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
-.pane .tag.later { background: color-mix(in srgb, var(--warn) 13%, transparent); color: var(--warn); }
-.pane .title { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
-.pane .now, .pane .words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.pane .now { color: var(--muted); }
+.pane .row.item .label { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 600; }
+.pane .row.later .label { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); font-weight: 600; }
+/* An item's blocks hang from its tag on a thread, as blocks inside a block
+   hang from its bullet on the page (the guide line, --rule): a dot of the
+   page's bullet in the tag's middle, hollow where it started, solid for what
+   came later. The thread runs from under the tag to the last dot's middle
+   (a row's line is 24px, so 12px above the group's bottom). */
+.pane .dot { grid-area: tag; justify-self: center; position: relative; z-index: 1; width: var(--bullet-size); height: var(--bullet-size); border-radius: 50%; background: var(--bullet); }
+.pane .dot.start { box-sizing: border-box; background: var(--bg); border: 1.25px solid var(--bullet); }
+.pane .row[data-id]:hover .dot.start { box-shadow: inset 0 0 0 4px var(--hover); } /* its inside as the row's ground under the pointer, still hiding the thread */
+.pane .group { position: relative; }
+.pane .group:has(> .row + .row)::before {
+  content: '';
+  position: absolute;
+  left: calc(24px - var(--tag-w) - var(--tag-gap) + var(--tag-w) / 2 - 0.5px);
+  width: 1px;
+  top: 24px;
+  bottom: 12px;
+  background: var(--rule);
+}
+.pane .text { grid-area: text; display: flex; align-items: baseline; min-width: 0; overflow: hidden; }
+.pane .title { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.pane .now { flex: 1; min-width: 0; margin-left: 10px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 13px; }
+.pane .words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pane .words.empty { color: var(--muted); font-style: italic; }
 .pane .row.gone .words { color: var(--muted); text-decoration: line-through; }
-.pane .side { flex: 0 1 auto; display: flex; min-width: 0; max-width: 45%; color: var(--muted); font-size: 11.5px; }
-.pane .side:empty { display: none; }
-.pane .side > .where { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.pane .side > .when { flex: none; }
-.pane .side > .where + .when::before { content: '·'; margin: 0 6px; }
-.pane .row.item .side { color: var(--warn); }
+.pane .side { grid-area: side; padding-left: 16px; color: var(--muted); opacity: var(--time-opacity); font-size: 12px; font-variant-numeric: tabular-nums; }
+.pane .row.item .side { opacity: 1; } /* how long it has been quiet says something about the item: a step darker than a time */
+.pane .row:hover .side { opacity: 1; } /* as a time on the page under the pointer */
+/* The blocks it sits in, above its text: nearer its own line (2px) than the row above (8px), so it reads as that row's. */
+.pane .above { grid-area: above; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin: 8px 0 -2px; color: var(--muted); font-size: 12px; line-height: 16px; }
+/* Its bottom edge: a grip, shown as a short handle in the middle when the pointer is on it. */
 .pane .grip { position: absolute; left: 0; right: 0; bottom: -5px; height: 9px; z-index: 1; cursor: row-resize; }
-.pane .grip::after { content: ''; position: absolute; left: 0; right: 0; top: 3px; height: 3px; background: var(--accent); opacity: 0; transition: opacity 0.12s; }
-.pane .grip:hover::after, body[data-resizing] .pane .grip::after { opacity: 0.55; }
+.pane .grip::after { content: ''; position: absolute; left: 50%; top: 2.5px; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--muted); opacity: 0; transition: opacity 0.12s; }
+.pane .grip:hover::after, body[data-resizing] .pane .grip::after { opacity: 0.45; }
 body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user-select: none; }
 
-/* Its button, first of the bar's buttons, their height and on their line: what it holds, in words. */
-.tool.count { width: auto; display: flex; align-items: center; gap: 8px; padding: 0 9px; font: 12.5px/1 var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Its button, first of the bar's buttons: their height, on their line, the
+   same rounding. Each part a word and its number, the number in ink. Shown,
+   the panel's button keeps a light ground; hidden, none, like the others. */
+.tool.count { width: auto; display: flex; align-items: center; gap: 12px; padding: 0 9px; font: 12.5px/1 var(--font); white-space: nowrap; }
 .tool.count[hidden] { display: none; }
+.tool.count .part { display: flex; align-items: baseline; gap: 4px; }
+.tool.count .n { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.tool.count[aria-pressed="true"] { background: var(--hover); color: var(--muted); }
+.tool.count[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }

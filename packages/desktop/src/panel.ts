@@ -29,11 +29,16 @@ export function readPanel(store: Store, now = Date.now()): Panel {
   const p = shown(store, n);
   const said = answers(store);
   const look = foundUnder(store);
-  // A block as search shows it, or null when it or a block it sits in is deleted: its ancestors read once for both.
-  const see = (b: Block | undefined): Found | null => {
+  // A block as search shows it, or null when it or a block it sits in is
+  // deleted: its ancestors read once for both. `from`: a block the panel
+  // already shows just above (an item's start): the path leaves out it and
+  // what it sits in, so the same words are not shown twice.
+  const see = (b: Block | undefined, from?: string | null): Found | null => {
     if (b === undefined || b.deletedAt !== null) return null;
     const above = store.ancestors(b.id);
-    return above.every((a) => a.deletedAt === null) ? look(b, above) : null;
+    if (!above.every((a) => a.deletedAt === null)) return null;
+    const cut = from ? above.findIndex((a) => a.id === from) : -1;
+    return look(b, above.slice(cut + 1));
   };
 
   // Each item's blocks, by role.
@@ -55,7 +60,7 @@ export function readPanel(store: Store, now = Date.now()): Panel {
     const h = held.get(id) ?? { start: null, after: [] };
     const startBlock = h.start === null ? undefined : store.get(h.start);
     const start = startBlock === undefined ? null : see(startBlock) ?? { ...look(startBlock, store.ancestors(startBlock.id)), gone: true as const };
-    const after = h.after.map((b) => see(store.get(b))).filter((f) => f !== null).sort((a, b) => a.createdAt - b.createdAt);
+    const after = h.after.map((b) => see(store.get(b), h.start)).filter((f) => f !== null).sort((a, b) => a.createdAt - b.createdAt);
     const ids = [h.start, ...h.after].filter((b): b is string => b !== null);
     for (const b of ids) onPanel.add(b);
     const last = (store.db.prepare(LAST_SQL).get(store.spaceId, JSON.stringify(ids)) as { last: number | null }).last

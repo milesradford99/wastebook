@@ -44,32 +44,47 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, words?: 
 };
 const flat = (t: string) => t.replaceAll('\n', ' ');
 
-// One row: its tag, then its words, then (muted, at the right) where it
-// sits, cut short first, and when, never cut.
-function row(cls: string, tag: string, words: HTMLElement[], side: [where: string, when: string], id: string | null): HTMLElement {
+// One row, on the page's grid (page.css): its mark (a tag, or an item's
+// block's dot) hangs left of the text, as a bullet does; the text starts
+// where the page's text starts; when it was written ends where the page's
+// times end. The blocks it sits in, if any, are a small line above its text.
+type Mark = { tag: string } | { dot: 'start' | 'after' };
+function row(cls: string, mark: Mark, main: HTMLElement[], side: string, id: string | null, above?: string[]): HTMLElement {
   const r = el('div', `row ${cls}`);
   if (id !== null) r.dataset.id = id;
-  const s = el('span', 'side');
-  if (side[0]) s.append(el('span', 'where', side[0]));
-  if (side[1]) s.append(el('span', 'when', side[1]));
-  r.append(el('span', `tag ${cls}`, tag), ...words, s);
+  if (above?.length) {
+    r.classList.add('under');
+    r.append(el('div', 'above', above.map((p) => p || '空白的块').join(' › ')));
+  }
+  const text = el('div', 'text');
+  text.append(...main);
+  let m: HTMLElement;
+  if ('tag' in mark) m = el('span', 'label', mark.tag);
+  else {
+    m = el('span', `dot ${mark.dot}`);
+    m.setAttribute('aria-label', mark.dot === 'start' ? '开头' : '后来'); // read out, not shown: the dot says it
+  }
+  r.append(m, text);
+  if (side) r.append(el('span', 'side', side));
   return r;
 }
 
-function blockRow(tag: string, cls: string, f: Found & { gone?: true }): HTMLElement {
+function blockRow(mark: Mark, cls: string, f: Found & { gone?: true }): HTMLElement {
   const words = flat(f.text);
-  return row(`${cls}${f.gone ? ' gone' : ''}`, tag, [el('span', words === '' ? 'words empty' : 'words', words === '' ? '空白的块' : words)],
-    [f.path?.length ? f.path.map((p) => p || '空白的块').join(' › ') : '', whenOf(f.createdAt)], f.gone ? null : f.id);
+  return row(`${cls}${f.gone ? ' gone' : ''}`, mark, [el('span', words === '' ? 'words empty' : 'words', words === '' ? '空白的块' : words)],
+    whenOf(f.createdAt), f.gone ? null : f.id, f.path);
 }
 
+// An item: its row with its tag, then its blocks on a thread hanging from
+// the tag (page.css): where it started a hollow dot, what came later solid.
 function itemRows(item: PanelItem): HTMLElement[] {
-  const head = row(item.back ? 'item later' : 'item', item.back ? '晚点' : '事项', [
-    el('span', 'title', item.title),
-    el('span', 'now', [item.progress, item.due ? `${shortDay(item.due)} 要` : '', item.back ? `${shortDay(item.back)} 回来` : ''].filter(Boolean).join(' · ')),
-  ], ['', item.quiet > 0 ? `${item.quiet} 天没动静` : ''], item.start && !item.start.gone ? item.start.id : null);
+  const now = [item.progress, item.due ? `${shortDay(item.due)} 要` : '', item.back ? `${shortDay(item.back)} 回来` : ''].filter(Boolean).join(' · ');
+  const head = row(item.back ? 'item later' : 'item', { tag: item.back ? '晚点' : '事项' },
+    [el('span', 'title', item.title), ...(now ? [el('span', 'now', now)] : [])],
+    item.quiet > 0 ? `${item.quiet} 天没动静` : '', item.start && !item.start.gone ? item.start.id : null);
   head.dataset.item = item.id;
   const g = el('div', 'group');
-  g.append(head, ...(item.start ? [blockRow('开头', 'start', item.start)] : []), ...item.after.map((f) => blockRow('后来', 'after', f)));
+  g.append(head, ...(item.start ? [blockRow({ dot: 'start' }, 'start', item.start)] : []), ...item.after.map((f) => blockRow({ dot: 'after' }, 'after', f)));
   return [g];
 }
 
@@ -118,14 +133,20 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     placed = true;
   };
   const draw = () => {
-    button.replaceChildren(...buttonWords(shown).map((w) => el('span', '', w)));
+    // Each part a word and its number: the number in ink, the word a step lighter.
+    button.replaceChildren(...buttonWords(shown).map((w) => {
+      const [word, n] = w.split(' ') as [string, string];
+      const part = el('span', 'part');
+      part.append(el('span', 'word', word), el('span', 'n', n));
+      return part;
+    }));
     const y = list.scrollTop;
     rows.replaceChildren(
       ...shown.open.flatMap(itemRows),
       ...shown.later.flatMap(itemRows),
       ...(shown.todos.length ? [el('div', 'group todos')] : []),
     );
-    rows.querySelector('.todos')?.append(...shown.todos.map((f) => blockRow('待办', 'todo', f)));
+    rows.querySelector('.todos')?.append(...shown.todos.map((f) => blockRow({ tag: '待办' }, 'todo', f)));
     list.scrollTop = y;
     place();
   };

@@ -25,11 +25,12 @@ function notes() {
   const quote = s.add(text('跟老王说了，周五前给他报价'), { parent: meet.id, now: day(1, 10) });
   const money = s.add(text('财务那边先要一个大概的数'), { now: day(3, 15, 20) });
   const under = s.add(text('数下周一给'), { parent: money.id, now: day(5, 9, 14) });
+  const reply = s.add(text('老王说周五可以'), { parent: quote.id, now: day(2, 10) }); // under the start block
   const lease = s.add(text('房东问续租的事'), { now: day(2, 8) });
   const run = s.add(text('让 Codex 拿旧库试一遍升级'), { now: day(1, 11) });
   const stand = s.add(text('买显示器支架'), { kind: 'todo', props: { done: false }, now: day(4, 12) });
   const ticked = s.add(text('交房租'), { kind: 'todo', props: { done: true }, now: day(4, 13) });
-  const reply = s.add(text('回复房东'), { parent: lease.id, kind: 'todo', props: { done: false }, now: day(2, 9) });
+  const replyTodo = s.add(text('回复房东'), { parent: lease.id, kind: 'todo', props: { done: false }, now: day(2, 9) });
   const gone = s.add(text('删掉的待办'), { kind: 'todo', props: { done: false }, now: day(4, 14) });
   s.delete(gone.id, gone.rev);
   const ids = { quote: uuidv7(), lease: uuidv7(), run: uuidv7(), hike: uuidv7() };
@@ -44,13 +45,14 @@ function notes() {
     blocks: [
       { item: ids.quote, block: quote.id, role: 'start', why: '原话' },
       { item: ids.quote, block: money.id, role: 'mention', why: '财务' },
+      { item: ids.quote, block: reply.id, role: 'mention', why: '老王' },
       { item: ids.lease, block: lease.id, role: 'start', why: '原话' },
-      { item: ids.lease, block: reply.id, role: 'mention', why: '待办' },
+      { item: ids.lease, block: replyTodo.id, role: 'mention', why: '待办' },
       { item: ids.run, block: run.id, role: 'start', why: '原话' },
       { item: ids.hike, block: stand.id, role: 'start', why: '…' },
     ],
   });
-  return { s, ids, meet, quote, money, under, lease, run, stand, ticked, reply };
+  return { s, ids, meet, quote, money, under, lease, run, stand, ticked, reply: replyTodo };
 }
 
 test('the panel: open items with where they started, what came later and how quiet; to-dos not ticked', () => {
@@ -60,7 +62,8 @@ test('the panel: open items with where they started, what came later and how qui
   assert.deepEqual(p.open.map((i) => i.title), ['旧库升级', '给老王报价', '回房东续租'], 'the soonest due first, then the order they came onto the panel; dropped ones are off');
   const quote = p.open[1]!;
   assert.deepEqual(quote.start, { id: n.quote.id, text: '跟老王说了，周五前给他报价', createdAt: day(1, 10), path: ['周会'] }, 'its start, and the blocks it sits in');
-  assert.deepEqual(quote.after.map((b) => b.text), ['财务那边先要一个大概的数']);
+  assert.deepEqual(quote.after.map((b) => [b.text, b.path]), [['老王说周五可以', undefined], ['财务那边先要一个大概的数', undefined]],
+    'oldest first; a block under its start leaves out the start and what that sits in (shown just above it)');
   assert.equal(quote.due, '2026-12-11');
   assert.equal(quote.progress, '等财务给数');
   assert.equal(quote.quiet, 3, 'a block written under one it holds counts: 12-05 to 12-08');

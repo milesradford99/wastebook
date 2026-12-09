@@ -13,7 +13,7 @@ import { Store, lastLseq, text, uuidv7, type HandIn } from '@wastebook/core';
 const skip = process.platform === 'linux' && !process.env.DISPLAY ? 'no display' : false;
 
 type Row = { depth: number; id: string | null; time: string; text: string; unsaved: boolean };
-type Peek = { button: string; buttonBox: Box | null; next: Box; pressed: boolean; topBottom: number; barBottom: number; height: number; open: boolean; paneBox: Box | null; rows: string[]; tagWidths: number[]; rowHeights: number[]; pageTop: number | null; firstLine: string | null; scrollY: number; caretTop: number | null; focused: boolean };
+type Peek = { button: string; buttonBox: Box | null; next: Box; pressed: boolean; topBottom: number; barBottom: number; height: number; open: boolean; paneBox: Box | null; rows: string[]; aboves: string[]; tagWidths: number[]; tagInk: number[][]; tagOffMiddle: number[]; threads: ({ x: number; dotsX: number; top: number; bottom: number } | null)[]; lineHeights: number[]; textLefts: number[]; sideRights: number[]; pageTextLeft: number | null; pageTimeRight: number | null; pageTop: number | null; firstLine: string | null; scrollY: number; caretTop: number | null; focused: boolean; caretLine: string | null };
 type Box = { top: number; bottom: number; left: number; right: number };
 type Crumb = { depth: number; time: string; text: string };
 type Bar = { whilePressed?: boolean; shown?: boolean; side?: 'above' | 'below' | null; pressed?: string[]; disabled?: string[]; selected?: string; focused?: boolean; clear?: boolean; centred?: boolean; inWindow?: boolean; underPath?: boolean };
@@ -1222,7 +1222,7 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   const run = store.add(text('让 Codex 拿旧库试一遍升级'), { now: now - 3 * DAY + 60_000 });
   store.add(text('买显示器支架'), { kind: 'todo', props: { done: false }, now: now - 2 * DAY });
   store.add(text('交房租'), { kind: 'todo', props: { done: true }, now: now - 2 * DAY });
-  for (let i = 0; i < 150; i++) store.add(text(`后来的第 ${i} 句`), { now: now - DAY + i * 60_000 }); // the start is not loaded at first
+  const later = Array.from({ length: 150 }, (_, i) => store.add(text(`后来的第 ${i} 句`), { now: now - DAY + i * 60_000 })); // the start is not loaded at first
   const ids = { quote: uuidv7(), run: uuidv7() };
   const first: HandIn = {
     basedOn: 0, seen: lastLseq(store),
@@ -1235,6 +1235,7 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
       { item: ids.quote, block: money.id, role: 'mention', why: '财务' },
       { item: ids.quote, block: long.id, role: 'mention', why: '财务' },
       { item: ids.run, block: run.id, role: 'start', why: '原话' },
+      { item: ids.run, block: later[75]!.id, role: 'mention', why: '在页面中间' },
     ],
   };
   const done = store.add(text('Codex 跑完了'), { now: now - 60_000 });
@@ -1248,9 +1249,11 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
     { strip: true }, { peek: true }, // 3: shown again
     { grip: 300 }, { peek: true }, // 4: dragged up
     { panelLine: '跟老王说了，周五前给他报价' }, { peek: true }, // 5: jumped
+    { panelLine: '后来的第 75 句' }, { peek: true }, // 5b: jumped to a block with room above and below
+    ...Array.from({ length: 20 }, () => ({ key: 'Up' as const, alt: true, shift: true })), { peek: true }, // 5c: that block moved up 20 places (the editor scrolls it, not the browser)
     { handIn: second }, { panelSays: '事项 1 待办 1' }, { peek: true }, // 6
   ]);
-  const [before, reviewed, hidden, again, dragged, jumped, after] = seen.panels;
+  const [before, reviewed, hidden, again, dragged, jumped, middle, typed, after] = seen.panels;
 
   assert.equal(before!.button, '待办 1', 'no review yet: the to-dos all the same');
   assert.equal(before!.open, true, 'shown at first');
@@ -1265,14 +1268,32 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.ok(before!.caretTop! >= before!.topBottom, 'the line being written is in the page\'s part, below the panel');
 
   assert.deepEqual(reviewed!.rows.map((r) => r.split(' | ').slice(0, 2).join(' | ')), [
-    '事项 | 给老王报价', '开头 | 跟老王说了，周五前给他报价', `后来 | ${'财务又说' + '这个数要等下周一才能给，'.repeat(12)}`, '后来 | 财务那边先要一个大概的数',
-    '事项 | 旧库升级', '开头 | 让 Codex 拿旧库试一遍升级',
+    '事项 | 给老王报价', '○ | 跟老王说了，周五前给他报价', `● | ${'财务又说' + '这个数要等下周一才能给，'.repeat(12)}`, '● | 财务那边先要一个大概的数',
+    '事项 | 旧库升级', '○ | 让 Codex 拿旧库试一遍升级', '● | 后来的第 75 句',
     '待办 | 买显示器支架',
-  ], 'a row a block, each led by its tag; changed by itself when the review came in');
+  ], 'a row a block: an item and a to-do led by a tag, an item\'s blocks by a dot (hollow where it started); changed by itself when the review came in');
   assert.match(reviewed!.rows[0]!, /^事项 \| 给老王报价 \| 等财务给数 \| 3 天没动静$/);
-  assert.match(reviewed!.rows[1]!, /\| 周会 · \d+月\d+日$/, 'where it started: the block it sits in, then when');
-  assert.deepEqual(reviewed!.tagWidths.length, 1, 'every tag one width');
-  assert.deepEqual(reviewed!.rowHeights, [26], 'one line a row, however long its words');
+  assert.match(reviewed!.rows[1]!, /^○ \| 跟老王说了，周五前给他报价 \| \d+月\d+日$/, 'where it started, and when at its right');
+  assert.deepEqual(reviewed!.aboves, ['', '周会', '', '', '', '', '', ''], 'the block it sits in: on a line above it, not after its words');
+  assert.equal(reviewed!.tagWidths.length, 1, 'every tag one width');
+  assert.equal(reviewed!.threads.length, 2);
+  for (const t of reviewed!.threads) {
+    assert.ok(t !== null, 'each item\'s blocks hang on a thread');
+    assert.ok(Math.abs(t.x) <= 0.5 && t.dotsX <= 0.5, `the thread and its dots under the middle of the item's tag (off by ${t.x}, ${t.dotsX})`);
+    assert.ok(t.top >= 0 && t.top <= 4, `from just under the tag (${t.top}px below it)`);
+    assert.ok(Math.abs(t.bottom) <= 0.5, `to the last dot's middle (off by ${t.bottom})`);
+  }
+  assert.deepEqual(reviewed!.lineHeights, [24], 'one line a row, however long its words, as tall as a line on the page');
+  // On the page's grid: text starts where the page's text starts, times end where the page's end.
+  assert.deepEqual(reviewed!.textLefts, [reviewed!.pageTextLeft], 'its text starts where the page\'s text starts');
+  assert.deepEqual(reviewed!.sideRights, [reviewed!.pageTimeRight], 'its times end where the page\'s times end');
+  assert.ok(reviewed!.tagOffMiddle.every((d) => d <= 0.5), `each tag in the middle of its row's line (off by ${reviewed!.tagOffMiddle})`);
+  if (process.platform === 'darwin') { // the lift in page.css is measured for PingFang
+    for (const [l, r, t, b] of reviewed!.tagInk) {
+      assert.ok(Math.abs(l! - r!) <= 0.5, `a tag's words in its middle, side to side (${l} / ${r})`);
+      assert.ok(Math.abs(t! - b!) <= 0.5, `and top to bottom, by the glyphs' ink (${t} / ${b})`);
+    }
+  }
 
   assert.equal(hidden!.open, false, 'its button hides it');
   assert.equal(hidden!.pressed, false);
@@ -1286,8 +1307,12 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.equal(dragged!.caretTop, reviewed!.caretTop, 'the page stays still while it does');
 
   assert.equal(jumped!.open, true, 'a jump leaves it where it is');
-  assert.ok(seen.rows.some((r) => r.id === quote.id), 'and the page now holds the block jumped to');
+  assert.equal(jumped!.caretLine, '跟老王说了，周五前给他报价', 'and the caret is on the block jumped to, loaded for it');
   assert.equal(jumped!.topBottom, 300);
+  assert.equal(middle!.firstLine === null, false);
+  const mid = (middle!.topBottom + middle!.height) / 2;
+  assert.ok(typed!.caretTop! >= typed!.topBottom, `a block moved up is brought out from under the panel (its top at ${typed!.caretTop}, the panel's bottom at ${typed!.topBottom})`);
+  assert.ok(Math.abs(middle!.caretTop! + 12 - mid) <= 2, `a jump puts its block in the middle of the page's part, below the panel (its line's middle at ${middle!.caretTop! + 12}, the part's at ${mid})`);
 
   assert.deepEqual(after!.rows.map((r) => r.split(' | ')[1]), ['给老王报价', '跟老王说了，周五前给他报价', '财务又说' + '这个数要等下周一才能给，'.repeat(12), '财务那边先要一个大概的数', '买显示器支架'], 'done: off the panel');
   assert.equal((seen as unknown as { settingsFile: { panel: boolean; panelShare: number } }).settingsFile.panel, true, 'shown, as left');
