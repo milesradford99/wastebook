@@ -4,10 +4,14 @@
 //   words the item started from and how many blocks it has. A press opens
 //   them in place, the item's thread as the panel draws it (where it started
 //   hollow, the rest solid, oldest first); a press on one jumps there.
-// - The way back, on a block an item holds: a small tag at the end of its
-//   line, always there, faint: the item's title and how many times it was
-//   followed up (its item blocks). A press lists those, newest first, with
-//   what was said under each; a press on one jumps there.
+// - The way back, on a block an item holds: a small mark at the line's right
+//   end, before its time, as the number of blocks referring to it is (second
+//   round, decided 2026-12-09: a tag after the words was too loud): a flag,
+//   and how many times the item was followed up (its item blocks). Only the
+//   topmost block of an item is marked: a block under it on the same item
+//   says nothing more. A press lists, for each item, its title (a press opens
+//   the panel at it), its follow-ups, newest first, with what was said under
+//   each (a press jumps there), and how many blocks under this one it holds.
 //
 // Step 25 (ADR 0004 decision 6; decided at its start: a right click on the
 // block): a block's menu, 算进… (an item on the panel it is not on yet),
@@ -25,6 +29,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import type { ActRequest, BlockType, FollowUp, ItemTag, Panel, Story } from '../rows.ts';
 import { whenOf } from './clock.ts';
+import { icon, PATHS } from './icons.ts';
 import { ANSWER_TAGS } from './kinds.ts';
 import { LOADING } from './load.ts';
 
@@ -41,7 +46,8 @@ export const follow: {
   jump: ((id: string) => boolean) | null;
   panel: (() => Panel | null) | null;
   flush: (() => void) | null;
-} = { api: null, act: null, jump: null, panel: null, flush: null };
+  reveal: ((item: string) => boolean) | null;
+} = { api: null, act: null, jump: null, panel: null, flush: null, reveal: null };
 
 type State = { tags: Map<string, ItemTag[]>; stories: Map<string, Story>; open: Set<string>; set: DecorationSet };
 type Meta = { tags?: Map<string, ItemTag[]>; stories?: Map<string, Story>; open?: Set<string> };
@@ -62,7 +68,8 @@ const named = (title: string) => title || '事项';
 // press elsewhere, Escape, scrolling or the window losing the focus. It never
 // takes the caret from the editor.
 
-type Entry = { words: string; meta?: string; sub?: string; run(): void; quiet?: true };
+// `title`: an item's name, heading its rows; `info`: words only, nothing to press.
+type Entry = { words: string; meta?: string; sub?: string; run?(): void; quiet?: true; title?: true; info?: true };
 let menu: HTMLElement | null = null;
 const closeMenu = () => { menu?.remove(); menu = null; };
 window.addEventListener('mousedown', (e) => { if (menu && !menu.contains(e.target as Node)) closeMenu(); }, true);
@@ -75,8 +82,8 @@ function openMenu(x: number, y: number, head: string | null, entries: Entry[], c
   const m = el('div', `picker follow-menu ${cls}`.trim());
   if (head !== null) m.append(el('div', 'head', head));
   entries.forEach((e, i) => {
-    const li = el('div', `item${e.quiet ? ' quiet' : ''}`);
-    li.dataset.i = String(i);
+    const li = el('div', `item${e.quiet ? ' quiet' : ''}${e.title ? ' title' : ''}${e.info ? ' info' : ''}`);
+    if (e.run) li.dataset.i = String(i);
     const words = el('div', 'words', e.words);
     li.append(words);
     if (e.meta !== undefined || e.sub !== undefined) {
@@ -93,7 +100,7 @@ function openMenu(x: number, y: number, head: string | null, entries: Entry[], c
     if (!li) return;
     const e = entries[Number(li.dataset.i)]!;
     closeMenu();
-    e.run();
+    e.run?.();
   });
   m.addEventListener('mousemove', (ev) => {
     const li = (ev.target as HTMLElement).closest<HTMLElement>('[data-i]');
@@ -114,28 +121,32 @@ export function followWords(f: FollowUp): string {
   return said.join(' · ');
 }
 
-function tagsWidget(block: string, tags: ItemTag[]): HTMLElement {
-  const box = el('span', 'itags');
-  box.contentEditable = 'false';
-  for (const t of tags) {
-    const tag = el('span', `itag${t.closed ? ' closed' : ''}`);
-    tag.dataset.item = t.item;
-    tag.append(el('span', 'name', named(t.title)));
-    if (t.follow > 0) tag.append(el('span', 'n', String(t.follow)));
-    tag.title = t.follow > 0 ? `${named(t.title)}，跟进 ${t.follow} 次` : named(t.title);
-    tag.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const r = tag.getBoundingClientRect();
-      void follow.api?.followUps(t.item).then((list) => {
-        const entries: Entry[] = list.map((f) => ({ words: followWords(f) || '事项', meta: whenOf(f.createdAt), run: () => { follow.jump?.(f.id); } }));
-        if (roleOf(block, t.item) !== 'start') entries.push({ words: '不属于这件', quiet: true, run: () => follow.act?.({ act: 'not_part', item: t.item, block }) });
-        openMenu(r.left, r.bottom, named(t.title), entries, 'follow-ups');
+function markWidget(block: string, tags: ItemTag[], below: Map<string, number>): HTMLElement {
+  const follows = tags.reduce((n, t) => n + t.follow, 0);
+  const mark = el('span', `imark${tags.every((t) => t.closed) ? ' closed' : ''}`);
+  mark.contentEditable = 'false';
+  mark.append(icon([...PATHS.item]));
+  if (follows > 0) mark.append(el('span', 'n', String(follows)));
+  mark.setAttribute('aria-label', tags.map((t) => (t.follow > 0 ? `${named(t.title)}，跟进 ${t.follow} 次` : named(t.title))).join('；')); // no tooltip, as the count of references has none: the press shows it all
+  mark.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const r = mark.getBoundingClientRect();
+    void Promise.all(tags.map((t) => follow.api?.followUps(t.item) ?? Promise.resolve([] as FollowUp[]))).then((lists) => {
+      const p = follow.panel?.();
+      const onPanel = (id: string) => !!p && [...p.open, ...p.later, ...p.closed].some((i) => i.id === id);
+      const entries: Entry[] = [];
+      tags.forEach((t, k) => {
+        entries.push(onPanel(t.item) ? { words: named(t.title), title: true, run: () => { follow.reveal?.(t.item); } } : { words: named(t.title), title: true, info: true });
+        for (const f of lists[k]!) entries.push({ words: followWords(f) || '事项', meta: whenOf(f.createdAt), run: () => { follow.jump?.(f.id); } });
+        const n = below.get(t.item) ?? 0;
+        if (n > 0) entries.push({ words: `下面还有 ${n} 块也在这件上`, info: true });
+        if (roleOf(block, t.item) !== 'start') entries.push({ words: tags.length > 1 ? `不属于「${named(t.title)}」` : '不属于这件', quiet: true, run: () => follow.act?.({ act: 'not_part', item: t.item, block }) });
       });
+      openMenu(Math.max(8, r.right - 240), r.bottom, null, entries, 'follow-ups');
     });
-    box.append(tag);
-  }
-  return box;
+  });
+  return mark;
 }
 
 // Which role a block has on an item, from the stories read (the tags do not carry it): only 'start' matters, for 不属于这件.
@@ -209,24 +220,39 @@ const sig = (v: unknown) => JSON.stringify(v);
 function build(doc: PMNode, s: Omit<State, 'set'>): DecorationSet {
   if (s.tags.size === 0 && s.stories.size === 0) return DecorationSet.empty;
   const decos: Decoration[] = [];
-  doc.descendants((n, pos) => {
-    if (n.type.name === 'line') return false;
-    if (n.type.name !== 'block') return true;
+  // A block, and what sits in it: marked only for items no block above it is
+  // marked for (second round: only the topmost block of an item). Returns,
+  // item by item, how many blocks here and below an item holds, so a mark
+  // can say how many under it it stands for.
+  const visit = (n: PMNode, pos: number, above: Set<string>): Map<string, number> => {
     const id = n.attrs.blockId as string | null;
-    if (!id) return true;
+    const tags = (id && s.tags.get(id)) || [];
+    const inside = tags.length ? new Set([...above, ...tags.map((t) => t.item)]) : above;
+    const below = new Map<string, number>();
+    n.forEach((c, off) => {
+      if (c.type.name !== 'block') return;
+      for (const [item, k] of visit(c, pos + 1 + off, inside)) below.set(item, (below.get(item) ?? 0) + k);
+    });
     const line = n.firstChild!;
-    const tags = s.tags.get(id);
-    if (tags?.length) {
-      decos.push(Decoration.widget(pos + 2 + line.content.size, () => tagsWidget(id, tags), { side: 1, key: `itag:${id}:${sig(tags)}`, ignoreSelection: true, stopEvent: () => true }));
+    const mine = tags.filter((t) => !above.has(t.item));
+    if (id && mine.length) {
+      const under = new Map(mine.map((t) => [t.item, below.get(t.item) ?? 0]));
+      decos.push(Decoration.widget(pos + 1 + line.nodeSize, () => markWidget(id, mine, under), { side: -1, key: `imark:${id}:${sig(mine)}:${sig([...under])}`, ignoreSelection: true, stopEvent: () => true }));
     }
     const t = n.attrs.blockType as BlockType | null | undefined;
-    const story = t?.kind === 'item' ? s.stories.get(t.item) : undefined;
-    if (story) {
+    const story = id && t?.kind === 'item' ? s.stories.get(t.item) : undefined;
+    if (id && story) {
       const open = s.open.has(id);
       decos.push(Decoration.widget(pos + 1 + line.nodeSize, () => storyWidget(id, story, open), { side: -1, key: `story:${id}:${open}:${sig(story)}`, ignoreSelection: true, stopEvent: () => true }));
     }
-    return true;
+    for (const t of tags) below.set(t.item, (below.get(t.item) ?? 0) + 1);
+    return below;
+  };
+  const top = (n: PMNode, base: number) => n.forEach((c, off) => {
+    if (c.type.name === 'block') visit(c, base + off, new Set());
+    else if (c.childCount && c.type.name !== 'line') top(c, base + off + 1);
   });
+  top(doc, 0);
   return DecorationSet.create(doc, decos);
 }
 

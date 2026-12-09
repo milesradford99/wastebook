@@ -6,7 +6,7 @@
 // earlier version did, as one more version. The tables and their triggers are
 // migration 12 (store.ts); the triggers keep versions whole and unchanged,
 // and this file keeps them meaningful.
-import { BLOCK_ID, refsOf, text } from './content.ts';
+import { BLOCK_ID, plainText, refsOf, text } from './content.ts';
 import { uuidv7 } from './ids.ts';
 import { ANSWERS, type Answer } from './kind.ts';
 import { PANEL_BLOCKS_SQL, PANEL_ITEMS_SQL, type Block, type Store } from './store.ts';
@@ -34,6 +34,12 @@ export type HandIn = {
   agent?: string | null; // who did the review
   items?: ItemChange[];
   blocks?: ItemBlockChange[];
+  // Step 25, second round (decided 2026-12-09): the blocks it read that are
+  // on no item. Given (wb always gives it), every block written or changed
+  // since the version it builds on must be in `blocks` or here: a block a
+  // review passed over is never read again unless it changes (ADR 0004
+  // decision 9), so passing over one must be said, not happen by leaving it out.
+  unrelated?: string[];
 };
 
 /** What is wrong, and where: 'based_on', 'seen', 'items[2]', 'blocks[0]'. */
@@ -308,7 +314,48 @@ export function checkReview(store: Store, h: HandIn, naming: Naming = {}): Revie
     problem(where(d.id), `the user answered on the panel (block ${nameBlock(a.blockId)}), so the state stays ${ANSWER_STATE[a.answer]}, ` +
       `unless the item has a block they wrote after that answer, attached as mention or result`);
   }
+  // Step 25, second round: every block it read is accounted for.
+  if (h.unrelated !== undefined) {
+    const named = new Set(blocks.map((c) => c.block));
+    const off = new Set<string>();
+    if (!Array.isArray(h.unrelated)) problem('unrelated', 'a list of blocks');
+    else h.unrelated.forEach((b, i) => {
+      if (!isText(b) || !BLOCK_ID.test(b) || !store.get(b)) return problem(`unrelated[${i}]`, 'a block');
+      const on = [...resultBlocks.entries()].find(([k, role]) => role !== null && k.endsWith(' ' + b));
+      if (on) return problem(`unrelated[${i}]`, `${nameBlock(b)} is on ${nameItem(on[0].split(' ')[0]!)}: not unrelated`);
+      off.add(b);
+    });
+    if (Number.isInteger(h.seen) && h.seen >= top.seen && h.seen <= last) {
+      const decided = new Set([...base.blocks.keys()].map((k) => k.split(' ')[1]!));
+      const missing = toAccount(store, top.seen, h.seen).filter((b) => !named.has(b) && !off.has(b) && !decided.has(b));
+      if (missing.length > 0) {
+        problem('unrelated', `${missing.length} block${missing.length === 1 ? '' : 's'} it read ${missing.length === 1 ? 'is' : 'are'} on no item and not in unrelated: ` +
+          `${missing.map(nameBlock).join(', ')}. Put each on an item (blocks), or name it in unrelated`);
+      }
+    }
+  }
   return review;
+}
+
+/**
+ * The blocks a review that read the notes from op `from` to op `to` must
+ * account for (step 25, second round): those written, changed or restored in
+ * between, still in sight, with words, and not the user's own words on an
+ * item (an item block, a response, or anything under an item block: the
+ * review reads those as the item's).
+ */
+export function toAccount(store: Store, from: number, to: number): string[] {
+  const ids = store.db.prepare(`SELECT DISTINCT entity_id FROM ops WHERE space_id = ? AND lseq > ? AND lseq <= ? AND entity = 'block'
+    AND kind IN ('create', 'update', 'restore') ORDER BY lseq`).all(store.spaceId, from, to) as { entity_id: string }[];
+  const out: string[] = [];
+  for (const { entity_id: id } of ids) {
+    const b = store.get(id);
+    if (!b || b.deletedAt !== null || b.kind === 'item' || b.kind === 'response' || plainText(b.content).trim() === '') continue;
+    const up = store.ancestors(id);
+    if (up.some((a) => a.deletedAt !== null || a.kind === 'item')) continue;
+    out.push(id);
+  }
+  return out;
 }
 
 /**

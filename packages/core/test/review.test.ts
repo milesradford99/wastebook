@@ -260,3 +260,38 @@ test('what a review reads (step 21): the blocks that changed after it last read,
   s.delete(parent.id, 1, at(72));
   assert.deepEqual([...sinceSeen(s, mark, 1).changed.values()], ['deleted']);
 });
+
+// Step 25, second round (decided 2026-12-09): a block a review passed over is
+// never read again unless it changes (decision 9), so a hand-in that gives
+// `unrelated` (wb always does) must account for every block it read.
+test('every block a review read is on an item or named unrelated; only what changed since the version it builds on counts', () => {
+  const n = notes();
+  const item = uuidv7();
+  const h = (x: Partial<HandIn>): HandIn => ({ basedOn: top(n.s), seen: lastLseq(n.s), ...x });
+  const start = { items: [{ id: item, title: '给老王报价', why: '答应了' }], blocks: [{ item, block: n.quote.id, role: 'start' as const, why: '原话' }] };
+
+  const missing = checkReview(n.s, h({ ...start, unrelated: [] })).problems;
+  assert.deepEqual(missing.map((p) => p.at), ['unrelated']);
+  for (const b of [n.wait, n.lease, n.sent, n.hike]) assert.match(missing[0]!.what, new RegExp(b.id), 'each block it passed over is named');
+  assert.match(missing[0]!.what, /^4 blocks it read are on no item/);
+  assert.equal(checkReview(n.s, h(start)).problems.length, 0, 'without unrelated nothing is counted (fixtures; wb always gives it)');
+
+  const whole = { ...start, blocks: [...start.blocks, { item, block: n.wait.id, role: 'mention' as const, why: '等财务' }], unrelated: [n.lease.id, n.sent.id, n.hike.id] };
+  assert.deepEqual(checkReview(n.s, h(whole)).problems, []);
+  assert.deepEqual(checkReview(n.s, h({ ...whole, unrelated: [...whole.unrelated, n.wait.id] })).problems.map((p) => [p.at, /is on .*: not unrelated/.test(p.what)]),
+    [['unrelated[3]', true]], 'a block on an item is not unrelated too');
+  assert.deepEqual(checkReview(n.s, h({ ...whole, unrelated: ['nope'] })).problems.map((p) => p.at), ['unrelated[0]', 'unrelated']);
+  handIn(n.s, h(whole));
+
+  // The next review: only what was written, changed or restored since. Empty
+  // blocks, and the user's words under an item block, need nothing.
+  n.s.add(text(''), { now: at(20) });
+  const ib = n.s.add(text('给老王报价'), { kind: 'item', props: { item, start: n.quote.id }, now: at(21) });
+  n.s.add(text('老王说下周也行'), { parent: ib.id, now: at(22) });
+  assert.deepEqual(checkReview(n.s, h({ unrelated: [] })).problems, []);
+  const hike = n.s.get(n.hike.id)!;
+  n.s.update(hike.id, hike.rev, { content: text('周末去爬山，叫上小周') });
+  const fresh = n.s.add(text('下午取快递'), { now: at(23) });
+  assert.match(checkReview(n.s, h({ unrelated: [] })).problems[0]!.what, new RegExp(`^2 blocks .*${hike.id}, ${fresh.id}`), 'an old block edited counts again');
+  assert.match(checkReview(n.s, h({ unrelated: [], seen: lastLseq(n.s) - 1 })).problems[0]!.what, new RegExp(`^1 block .*${hike.id}\\.`), 'only up to the op it read');
+});

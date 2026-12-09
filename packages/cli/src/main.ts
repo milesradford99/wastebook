@@ -129,6 +129,10 @@ THE PANEL
                          what changed in the notes since it last read them,
                          what the user said on the items that touches. Start
                          every review here; it gives based_on and seen
+  wb review --from <n|YYYY-MM-DD>
+                         the same, reading the notes again from where version
+                         n had read them, or from that day: to look again at
+                         blocks an earlier review may have passed over
   wb review check [file] try a review (JSON, from the file or stdin): every
                          problem, or what the panel would become. Writes nothing
   wb review done [file]  hand it in: written as the next version, whole, or not
@@ -148,7 +152,8 @@ THE PANEL
     "blocks": [
       { "item": "+quote", "block": "80cf1e", "role": "start", "why": "…" },
       { "item": "a1b2c3", "block": "9a8b7c", "role": "result", "why": "…" },
-      { "item": "a1b2c3", "block": "ecd8b7", "role": null, "why": "…" } ] }
+      { "item": "a1b2c3", "block": "ecd8b7", "role": null, "why": "…" } ],
+    "unrelated": ["5f1c2a", "77b0de"] }
   item         an item's code from wb items, or + and a label for a new one
                (the same label is the same new item throughout)
   fields       left out: unchanged. A new item needs a title, one line
@@ -159,6 +164,10 @@ THE PANEL
   role         start (the block it began from: exactly one), mention, result
                (done needs one: the block that says so), null takes it off
   seen         the #op the review read the notes up to
+  unrelated    the blocks it read that are on no item. Every block marked
+               + ~ or ^ under WHAT CHANGED (but those under an item block)
+               goes in blocks or here: a block left out of both is refused,
+               since nothing would bring it back to a later review
   The user's answers win: an item they answered (answered: in wb items) keeps
   the state the answer gives (done; later and not done: open; dropped; not an
   item: gone), in every review after, unless a block they wrote after
@@ -349,6 +358,8 @@ const HOW = `HOW TO REVIEW
   - an item the user started (no title yet): give it a title and progress
   - what they wrote under an item block is about that item: read it all
   - why: quote or name the words it rests on
+  - every block marked + ~ or ^ below (but those under an item block) goes
+    on an item, or in unrelated: none may be passed over in silence
   What is below may not be enough: wb show, wb search and wb day reach the
   rest of the notes. Never write into the notes.`;
 
@@ -357,10 +368,20 @@ const HOW = `HOW TO REVIEW
 // user said on the items that touches. The next review starts where this one
 // handed in, so it reads only what came after (decision 9).
 const CLOSED_DAYS = 30;
-function bundle(store: Store): void {
+// The last op before that day began, in the notes' zone: reading from it reads that day on.
+function opsBefore(store: Store, day: string): number {
+  const zone = store.timeZone() ?? systemZone();
+  let last = 0;
+  for (const o of store.db.prepare('SELECT lseq, at FROM ops WHERE space_id = ? ORDER BY lseq').iterate(store.spaceId) as Iterable<{ lseq: number; at: number }>) {
+    if (dayKey(o.at, zone) >= day) break;
+    last = o.lseq;
+  }
+  return last;
+}
+function bundle(store: Store, from?: number): void {
   const v = versions(store)[0];
   const n = v?.n ?? 0;
-  const seen = v?.seen ?? 0;
+  const seen = from ?? v?.seen ?? 0;
   const now = lastLseq(store);
   console.log(`wb review: what to read for the next version of the panel.`);
   console.log(`Hand it in with "based_on": ${n}, "seen": ${now} (wb review check, then wb review done; wb help, THE PANEL).`);
@@ -720,12 +741,19 @@ if (cmd === 'add') {
       console.log(`${String(v.n).padStart(4)}  ${stamp(v.createdAt)}  ${what}  read up to #${v.seen}${v.agent ? `  by ${v.agent}` : ''}`);
     }
     store.close();
-  } else if (sub === undefined) {
+  } else if (sub === undefined || sub === '--from') {
     const store = open();
-    bundle(store);
+    let from: number | undefined;
+    if (sub === '--from') {
+      const vs = versions(store);
+      if (arg !== undefined && /^\d+$/.test(arg) && vs.some((x) => x.n === Number(arg))) from = vs.find((x) => x.n === Number(arg))!.seen;
+      else if (arg !== undefined && dayOk(arg)) from = opsBefore(store, arg);
+      else { store.close(); fail(`wb review --from: a version (${vs.length ? `1 to ${vs[0]!.n}` : 'none yet'}) or a day, YYYY-MM-DD`); }
+    }
+    bundle(store, from);
     store.close();
   } else {
-    fail('wb review: usage: wb review [check|done [file] | back [version] | list]');
+    fail('wb review: usage: wb review [--from <version|YYYY-MM-DD>] | check|done [file] | back [version] | list');
   }
 } else if (cmd === 'help' || cmd === undefined) {
   console.log(READ_HELP.replace('<db>', dbPath) + (readOnly ? '' : WRITE_HELP));

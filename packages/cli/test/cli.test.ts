@@ -398,6 +398,7 @@ test('step 20: a review through wb, read only as the skill runs it: check writes
     based_on: 0, seen: 2, agent: 'test', opening: '报价在等财务。',
     items: [{ item: '+q', title: '给老王报价', due: '2026-12-11', why: '答应了' }],
     blocks: [{ item: '+q', block: quote!.ref, role: 'start', why: '答应的那句' }],
+    unrelated: [sent!.ref], // step 25, second round: every block read is accounted for
   };
 
   assert.equal(ro('items'), '', 'an empty panel prints nothing');
@@ -453,8 +454,9 @@ test('step 21: wb review gathers what a review reads: how, the panel, what chang
   const wb = on(db);
   wb('add', '答应老王周五前把报价发过去');
   wb('add', '周末去爬山？');
-  const [quote] = wb('tail').trim().split('\n').map(parse);
+  const [quote, hike] = wb('tail').trim().split('\n').map(parse);
   wb('add', '--under', quote!.ref, '财务说数要等周四');
+  const money = parse(wb('tail').trim().split('\n').find((l) => l.endsWith('财务说数要等周四'))!);
   const ro = on(db, { WASTEBOOK_READONLY: '1' });
 
   const first = ro('review');
@@ -466,7 +468,8 @@ test('step 21: wb review gathers what a review reads: how, the panel, what chang
 
   const file = join(mkdtempSync(join(tmpdir(), 'wb-')), 'review.json');
   writeFileSync(file, JSON.stringify({ based_on: 0, seen: 3, items: [{ item: '+q', title: '给老王报价', why: '答应了' }],
-    blocks: [{ item: '+q', block: quote!.ref, role: 'start', why: '答应的那句' }] }));
+    blocks: [{ item: '+q', block: quote!.ref, role: 'start', why: '答应的那句' }],
+    unrelated: [hike!.ref, money!.ref] }));
   ro('review', 'done', file);
   const code = /^([0-9a-f]{6})  open  给老王报价$/m.exec(ro('items'))![1]!;
   const quiet = ro('review');
@@ -521,4 +524,30 @@ test('steps 24 and 25: both ends carry the item\'s code; what the user did with 
   writeFileSync(file, JSON.stringify({ based_on: 1, seen: 99, blocks: [{ item: code, block: money.id.slice(-6), role: null, why: '无关' }] }));
   assert.throws(() => ro('review', 'check', file), (e: { stderr: string; status: number }) => e.status === 2 && /Add to item/.test(e.stderr) && /title: the user started/.test(e.stderr) === false);
   assert.match(ro('review'), /an item the user started \(no title yet\)/);
+});
+
+test('step 25, second round: wb review done refuses a review that passed a block over; --from reads again from a version or a day', async () => {
+  const { writeFileSync } = await import('node:fs');
+  const db = db0();
+  const wb = on(db);
+  wb('add', '答应老王周五前把报价发过去');
+  wb('add', '晚上和小周吃饭，他说老王那边其实不急');
+  const [quote, dinner] = wb('tail').trim().split('\n').map(parse);
+  const ro = on(db, { WASTEBOOK_READONLY: '1' });
+  const file = join(mkdtempSync(join(tmpdir(), 'wb-')), 'review.json');
+  const review = (x: object) => (writeFileSync(file, JSON.stringify(x)), file);
+  const first = { based_on: 0, seen: 2, items: [{ item: '+q', title: '给老王报价', why: '答应了' }], blocks: [{ item: '+q', block: quote!.ref, role: 'start', why: '原话' }] };
+
+  assert.throws(() => ro('review', 'done', review(first)), refused(new RegExp(`unrelated: 1 block it read is on no item and not in unrelated: ${dinner!.ref}\\. Put each on an item`)));
+  assert.throws(() => ro('review', 'done', review({ ...first, unrelated: 'x' })), refused(/unrelated: a list of block codes/));
+  assert.match(ro('review', 'done', review({ ...first, unrelated: [dinner!.ref] })), /written: version 1/);
+
+  assert.match(ro('review'), /^WHAT CHANGED SINCE #2: nothing\.$/m);
+  assert.match(ro('review', '--from', '1'), /^WHAT CHANGED SINCE #2: nothing\.$/m, 'from where version 1 read');
+  assert.throws(() => ro('review', '--from', '7'), /wb review --from: a version \(1 to 1\) or a day, YYYY-MM-DD/);
+  const day = ro('review', '--from', wb('tail').slice(0, 10)); // the day the notes were written, in their zone
+  assert.match(day, /^WHAT CHANGED SINCE #0: /m, 'from today: everything written today');
+  assert.match(day, new RegExp(`^\\+ .*${dinner!.ref}  r1  晚上和小周吃饭`, 'm'), 'the block passed over is there to read again');
+  assert.match(day, /^Hand it in with "based_on": 1, "seen": 2 /m, 'handed in on the newest version as ever');
+  assert.match(ro('help'), /wb review --from <n\|YYYY-MM-DD>/);
 });

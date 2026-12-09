@@ -45,7 +45,7 @@
   --head-weight: 600;
   --font: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, "PingFang SC", "Apple Color Emoji", Arial, sans-serif;
   --head-font: var(--font);
-  --fs: 16px;
+  --fs: 15px;
   --day-size: 14px;
   --day-weight: 600;
   --day-ink: var(--ink);
@@ -58,13 +58,13 @@
   /* The path (and the top bar while the path shows): solid, so nothing on
      the page shows through it, and a shade off the page, just enough to tell
      it from the lines scrolling under it. From each theme's own colours. */
-  --path-bg: color-mix(in srgb, var(--bg) 97%, rgb(from var(--ink) r g b / 1)); /* the ink without its alpha: dark ink is see-through */
+  --path-bg: color-mix(in srgb, var(--page-bg) 96%, rgb(from var(--ink) r g b / 1)); /* the ink without its alpha: dark ink is see-through */
   --path-ink: color-mix(in srgb, var(--ink) 82%, var(--path-bg));
-  /* The panel (and the bar above it while it shows): the least shade off the
-     page that still tells the two apart (decided at step 23's third round),
-     with a hairline where they meet. Opaque: the ink without its alpha (dark
-     themes' ink is see-through, and the page's words showed through the panel). */
-  --pane-bg: color-mix(in srgb, var(--bg) 97.5%, rgb(from var(--ink) r g b / 1));
+  /* The panel (and the bar above it while it shows): a touch of the theme's
+     own colour in the page's (C of four drawn, decided 2026-12-09 at steps
+     24 and 25's second round: the ink's grey read as dirty), with a hairline
+     where they meet. Opaque: the colour without any alpha. Dark: more of it. */
+  --pane-bg: color-mix(in srgb, var(--bg) 96%, rgb(from var(--accent) r g b / 1));
 }
 /* Bear: Red Graphite. Avenir Next, red bullets, links and marks. */
 [data-theme="bear"] {
@@ -133,7 +133,6 @@
   --head-ink: var(--accent);
   --head-weight: 700;
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
-  --fs: 15px;
   --day-size: 17px;
   --day-weight: 700;
   --radius: 6px;
@@ -180,7 +179,6 @@
   --check-on: #f5b800;
   --head-weight: 700;
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
-  --fs: 15px;
   --day-size: 12px;
   --day-weight: 500;
   --day-ink: var(--muted);
@@ -208,6 +206,7 @@
     --chrome-bg: rgb(25 25 25 / 0.86);
     --bullet: rgb(255 255 255 / 0.75);
     --check-line: rgb(255 255 255 / 0.6);
+    --pane-bg: color-mix(in srgb, var(--bg) 92%, rgb(from var(--accent) r g b / 1));
   }
   [data-theme="bear"] {
     --bullet: var(--accent); --code-ink: var(--accent);
@@ -260,11 +259,11 @@ body {
 main {
   max-width: 680px;
   margin: 0 auto;
-  padding: calc(var(--top-h) + 8px) 24px calc((100vh - var(--top-h)) * 0.4); /* room under the last line: 40% of the page's part of the window */
+  padding: calc(var(--top-h) + 12px) 24px calc((100vh - var(--top-h)) * 0.4); /* room under the last line: 40% of the page's part of the window */
   background: var(--page-bg);
 }
 /* Craft draws the column as a card on a grey ground. */
-[data-theme="craft"] main { margin-top: calc(var(--top-h) + 6px); padding-top: 12px; border-radius: var(--page-radius) var(--page-radius) 0 0; box-shadow: var(--page-shadow); }
+[data-theme="craft"] main { margin-top: calc(var(--top-h) + 12px); padding-top: 16px; border-radius: var(--page-radius) var(--page-radius) 0 0; box-shadow: var(--page-shadow); }
 /* Loading rows above keeps the screen still by measuring and scrolling itself (load.ts): only one thing moves the screen. */
 html { overflow-anchor: none; scroll-padding-top: var(--top-h); } /* what the browser scrolls into view (a jump centres its block) is placed in the page's part, below the top bar and the panel */
 /* No scrollbars anywhere (step 18c, asked for at its review): the day rail
@@ -487,33 +486,37 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 
 /*
  * The path (path.ts): the lines of the blocks the top row sits in, floating at
- * the top of the window, laid out like the page (time column, then the line,
- * 1.5em further in per level). Fixed, not sticky, so it never takes room in
- * the page and never shifts it. One line each; a long one is cut with an ellipsis.
+ * the top of the page's part, laid out like the page (time column, then the
+ * line, 1.5em further in per level). Fixed, not sticky, so it never takes
+ * room in the page and never shifts it. One line each; a long one is cut.
+ * Second round of steps 24 and 25 (decided 2026-12-09): it is the page's,
+ * under the hairline, never moving it: the column's width only, 12px below
+ * the hairline as the page's first line is, a rounded box of its own shade
+ * (not the panel's), with the page's colour round it, so the lines scrolling
+ * under it never touch it. Its height is all of that: path.ts settles the
+ * path by the row just below it.
  */
 .path {
+  --in: 12px; /* the box's inset from the column's edge */
   position: fixed;
   left: 0;
   right: 0;
   top: 0;
   z-index: 2; /* over what the page lifts to 1 (to-do boxes, fold toggles, counts); under the format bar and boxes (3) */
-  /* Its height stays the crumbs plus the 1px hairline, nothing more: path.ts
-     settles the path by the rows that height uncovers, and the window tests'
-     sweep found it picking the wrong row with any other height. */
-  background: var(--path-bg);
+  max-width: calc(680px + 2 * 24px); /* main's column: 680px wide, plus its 24px padding each side */
+  margin: 0 auto;
+  box-sizing: border-box;
+  padding: 12px var(--in) 6px;
+  background: var(--page-bg);
   color: var(--path-ink);
-  border-bottom: 1px solid var(--rule);
-  box-shadow: 0 6px 12px -10px rgb(0 0 0 / 0.28); /* a short soft shadow: it lies over the page, not in it */
 }
 .path:empty { display: none; }
 .crumb {
   --depth: 0;
   box-sizing: border-box;
   position: relative;
-  max-width: calc(680px + 2 * 24px); /* main's column: 680px wide, plus its 24px padding each side */
   min-height: 24px;
-  margin: 0 auto;
-  padding: 0 calc(24px + 3.5em) 0 calc(24px + 1.5em + var(--depth) * 1.5em);
+  padding: 0 calc(24px - var(--in) + 3.5em) 0 calc(24px - var(--in) + 1.5em + var(--depth) * 1.5em);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -521,12 +524,15 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
   /* The guide lines of the levels above, where the page draws them (one per
      level, 1.5em apart, through each bullet's middle), so the crumbs read as
      the same tree. The crumbs sit flush, so the lines join up. */
-  background: repeating-linear-gradient(to right, var(--rule) 0 1px, transparent 1px 1.5em) no-repeat calc(24px + 0.75em) 0 / calc(var(--depth) * 1.5em) 100%;
+  background: repeating-linear-gradient(to right, var(--rule) 0 1px, transparent 1px 1.5em) no-repeat calc(24px - var(--in) + 0.75em) 0 / calc(var(--depth) * 1.5em) 100%;
+  background-color: var(--path-bg);
 }
+.crumb:first-child { border-top-left-radius: 8px; border-top-right-radius: 8px; }
+.crumb:last-child { border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; }
 .crumb::before { /* the bullet, where it is on the page */
   content: '';
   position: absolute;
-  left: calc(24px + 0.75em - var(--bullet-size) / 2 + var(--depth) * 1.5em);
+  left: calc(24px - var(--in) + 0.75em - var(--bullet-size) / 2 + var(--depth) * 1.5em);
   top: calc(12px - var(--bullet-size) / 2);
   width: var(--bullet-size);
   height: var(--bullet-size);
@@ -537,7 +543,7 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .crumb::after { /* the time, at the right as on the page */
   content: attr(data-time);
   position: absolute;
-  right: 24px;
+  right: calc(24px - var(--in));
   top: 0;
   color: var(--muted);
   opacity: var(--time-opacity);
@@ -865,10 +871,26 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 }
 .topbar.scrolled > .bar { border-bottom-color: var(--rule); }
 .topbar.no-lights > .bar { padding-left: 10px; }
-/* While the path shows, the bar is solid and the path's colour: one band at the top. */
-.topbar:has(~ .path:not(:empty)) > .bar { background: var(--path-bg); border-bottom-color: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
 /* With the panel under it, the bar and the panel are one region: the page never passes under them. */
-.topbar.with-pane > .bar, .topbar.with-pane:has(~ .path:not(:empty)) > .bar { background: var(--pane-bg); border-bottom-color: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.topbar.with-pane > .bar { background: var(--pane-bg); border-bottom-color: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* Second round of steps 24 and 25 (decided 2026-12-09): the one hairline is
+   the top region's bottom edge (the panel's, or the bar's once the page has
+   scrolled), and 12px of the page's own colour lie under it, the column's
+   width, so the lines scrolling up stop that far from it, as the first line
+   starts that far below it. Solid: a fade read as a shadow. */
+.topbar.scrolled:not(.with-pane) > .bar::after,
+.topbar.with-pane > .pane::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 1px);
+  height: 12px;
+  max-width: calc(680px + 2 * 24px);
+  margin: 0 auto;
+  background: var(--page-bg);
+  pointer-events: none;
+}
 .topbar .tools { display: flex; gap: 2px; -webkit-app-region: no-drag; }
 .tool {
   width: 28px;
@@ -1154,7 +1176,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   -webkit-mask-image: linear-gradient(to bottom, transparent, #000 8px, #000 calc(100% - 12px), transparent);
   mask-image: linear-gradient(to bottom, transparent, #000 8px, #000 calc(100% - 12px), transparent);
 }
-.pane .rows { --tag-w: 34px; --tag-gap: 8px; box-sizing: border-box; max-width: calc(680px + 2 * 24px); margin: 0 auto; padding: 0 24px 16px; font-size: 14px; line-height: 24px; }
+.pane .rows { --tag-w: 34px; --tag-gap: 8px; box-sizing: border-box; max-width: calc(680px + 2 * 24px); margin: 0 auto; padding: 0 24px 12px; /* 12px above the hairline, as below it */ font-size: 14px; line-height: 24px; }
 .pane .group { margin-top: 10px; }
 .pane .row {
   position: relative;
@@ -1163,8 +1185,8 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   grid-template-areas: "tag text side";
   column-gap: var(--tag-gap);
   align-items: center;
-  /* Left by the tag and its gap, less the page's 24px bullet column, so the text starts at the page's. */
-  margin-left: calc(24px - var(--tag-w) - var(--tag-gap));
+  /* Left by the tag and its gap, less the page's 1.5em bullet column, so the text starts at the page's. */
+  margin-left: calc(1.5 * var(--fs) - var(--tag-w) - var(--tag-gap));
   color: var(--ink);
   white-space: nowrap;
 }
@@ -1206,7 +1228,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .pane .group:has(> .row + .row)::before {
   content: '';
   position: absolute;
-  left: calc(24px - var(--tag-w) - var(--tag-gap) + var(--tag-w) / 2 - 0.5px);
+  left: calc(1.5 * var(--fs) - var(--tag-w) - var(--tag-gap) + var(--tag-w) / 2 - 0.5px);
   width: 1px;
   top: 24px;
   bottom: 12px;
@@ -1305,32 +1327,40 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
 .tool.count[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
 
 /* Step 24: an item's two ends on the page (follow.ts). */
-/* The way back: after the words of a block an item holds, a small tag, always
-   there and faint: the item's title, and how many times it was followed up.
-   Inline, so it follows the words and the line keeps its height. */
-.itags { user-select: none; white-space: nowrap; }
-.itag {
+/* The way back (second round, decided 2026-12-09): on the topmost block an
+   item holds, a small mark at the line's right end, before its time, as the
+   number of blocks that refer to it is: a flag, and how many times the item
+   was followed up. Nearest the time; that number, when there too, left of it.
+   Fixed width, so the number beside it knows where to stand. */
+.block > .imark {
+  position: absolute;
+  right: 3.3em;
+  top: calc((var(--lh) - 18px) / 2);
+  z-index: 1;
   display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-  max-width: 12em;
-  margin-left: 0.6em;
-  padding: 0 0.5em;
-  border-radius: var(--radius);
-  background: color-mix(in srgb, var(--accent) 7%, transparent);
-  color: color-mix(in srgb, var(--accent) 55%, var(--muted));
-  font-size: 11.5px;
-  font-weight: 500;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 34px;
+  height: 18px;
+  box-sizing: border-box;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  color: color-mix(in srgb, var(--accent) 75%, var(--muted));
+  font-size: 11px;
+  font-weight: 600;
   line-height: 18px;
-  vertical-align: 1px;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
-  opacity: 0.8;
-  transition: background-color 0.12s, color 0.12s, opacity 0.12s;
+  user-select: none;
+  transition: background-color 0.12s, color 0.12s;
 }
-.itag .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.itag .n { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
-.itag.closed { background: color-mix(in srgb, var(--muted) 10%, transparent); color: var(--muted); } /* done or dropped: grey, as the panel's closed tags */
-.itag:hover { opacity: 1; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.block > .imark svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.block > .imark.closed { background: color-mix(in srgb, var(--muted) 10%, transparent); color: var(--muted); } /* done or dropped: grey, as the panel's closed tags */
+.block > .imark:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+.block:has(> .imark) > .cited { right: calc(3.3em + 38px); }
+.block:has(> .imark) > .line { padding-right: calc(3.5em + 40px); }
+.block:has(> .imark):has(> .cited) > .line { padding-right: calc(5.5em + 40px); }
 
 /* The way forward: an item block's second line, under its title: where the
    item started (a hollow dot, as on the panel's thread; a press on its words
@@ -1365,4 +1395,13 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
 .follow-menu.block-menu .item, .follow-menu.pick-item .item { padding: 5px 10px; }
 .follow-menu .item.quiet .words { color: var(--muted); }
 .follow-menu .item.chosen { background: color-mix(in srgb, var(--accent) 11%, transparent); }
+/* The mark's list: each item's name over its follow-ups; words that say how many lie under it, nothing to press. */
+.follow-menu .item.title .words { font-weight: 600; }
+.follow-menu .item.title:not(.info) .words { color: var(--accent); }
+.follow-menu .item.info { cursor: default; }
+.follow-menu .item.info:not(.title) .words { color: var(--muted); font-size: 12px; }
+.follow-menu .item + .item.title { margin-top: 6px; }
+/* The row a press on the page's mark opened the panel at, marked for a moment. */
+.pane .row.found { animation: found 1.4s ease-out; }
+@keyframes found { from { background: color-mix(in srgb, var(--accent) 16%, transparent); } to { background: transparent; } }
 .pane .title.untitled { color: var(--muted); font-weight: 400; } /* step 25: started by the user, not titled yet: the words it started from */

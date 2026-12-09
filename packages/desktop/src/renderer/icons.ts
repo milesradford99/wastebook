@@ -44,4 +44,6 @@ export const PATHS = {
   // A to-do: the box with its tick. A quote: the bar down its left, its lines.
   todo: ['M4 2.5h8a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 12V4A1.5 1.5 0 0 1 4 2.5Z', 'M5.4 8.2 7.2 10l3.4-3.9'],
   quote: ['M3 3v10', 'M6.5 4.5h7M6.5 8h7M6.5 11.5h4.5'],
+  // An item (steps 24 and 25): a flag, on a block an item holds.
+  item: ['M4 13.5V2.8', 'M4 3h7.8l-2 2.9 2 2.9H4'],
 } as const satisfies Record<string, readonly string[]>;

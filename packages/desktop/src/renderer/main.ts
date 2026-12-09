@@ -166,6 +166,7 @@ async function start(): Promise<void> {
     follow.jump = (id) => refs.jump?.(id) ?? false;
     follow.panel = () => panel.current();
     follow.flush = () => autosave.flush();
+    follow.reveal = (item) => panel.reveal(item);
     const ends = startFollow(editor, SAVED);
     // Step 23 (decided at its review): an answer taken back. Saved first, as
     // for an answer; main marks it withdrawn; on the page it is struck

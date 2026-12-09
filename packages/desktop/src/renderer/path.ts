@@ -19,7 +19,14 @@ export function startPath(editor: Editor, el: HTMLElement, notice: HTMLElement):
   const at = (y: number): Crumb[] => {
     const box = view.dom.getBoundingClientRect();
     if (y >= box.bottom) return [];
-    const hit = view.posAtCoords({ left: box.right - 2, top: Math.max(y, box.top) });
+    const top = Math.max(y, box.top);
+    // The page's own element there, looking through anything over it (the
+    // panel's grip hangs a few pixels below its edge, and ProseMirror, hit
+    // on something not its own, guesses from the outer block's box).
+    const under = document.elementsFromPoint(box.right - 2, top).find((e) => e !== view.dom && view.dom.contains(e))?.closest('.block');
+    const line = under?.querySelector(':scope > .line');
+    if (line) return pathAt(view.state.doc, view.posAtDOM(line, 0));
+    const hit = view.posAtCoords({ left: box.right - 2, top });
     return hit ? pathAt(view.state.doc, hit.pos) : [];
   };
 
@@ -43,19 +50,25 @@ export function startPath(editor: Editor, el: HTMLElement, notice: HTMLElement):
     const top = Math.max(0, notice.getBoundingClientRect().bottom, document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0);
     el.style.top = `${top}px`;
     // The path covers the top of the page, so the row it is for is the one
-    // just below it; and its height depends on that row. Settle in a few
-    // tries. Where a deep block ends and a shallower row follows, the two can
-    // flip each other for ever (a long path uncovers the shallow row, which
-    // needs a short one, which uncovers the deep row): keep the longer path
-    // then, so no block around the row in view is left out.
-    let longest: Crumb[] = [];
+    // just below it (the first with half a pixel showing); and its height
+    // depends on that row. Settle in a few tries. Where blocks end at
+    // different depths, the tries can go round for ever (a long path uncovers
+    // a shallow row, which needs a short one, which uncovers a deep row...).
+    // Then keep a path that holds every block its own row sits in, if one was
+    // tried (second round of steps 24 and 25: the path's height changed and a
+    // three-way round showed up, where the longest was for another block);
+    // else the longest, so as little as possible is left out.
+    const fits = (c: Crumb[], below: Crumb[]) => below.every((b, k) => c[k]?.blockId === b.blockId);
+    const tried: Crumb[][] = [];
+    let fit: Crumb[] | null = null;
     for (let i = 0, h = el.offsetHeight; ; i++) {
-      const crumbs = at(top + h + 1);
-      if (crumbs.length > longest.length) longest = crumbs;
+      const crumbs = at(top + h + 0.5);
+      if (tried.length && fits(tried.at(-1)!, crumbs) && (!fit || tried.at(-1)!.length > fit.length)) fit = tried.at(-1)!;
+      tried.push(crumbs);
       render(crumbs);
       const now = el.offsetHeight;
       if (now === h) break;
-      if (i === 3) { render(longest); break; }
+      if (i === 5) { render(fit ?? tried.reduce((a, b) => (b.length > a.length ? b : a))); break; }
       h = now;
     }
   };

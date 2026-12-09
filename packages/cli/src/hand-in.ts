@@ -6,7 +6,7 @@ import { uuidv7, type HandIn, type ItemChange, type ItemBlockChange, type Proble
 
 export type Lookup = (code: string) => string[]; // ids ending with code
 
-const TOP = ['based_on', 'seen', 'opening', 'agent', 'items', 'blocks'];
+const TOP = ['based_on', 'seen', 'opening', 'agent', 'items', 'blocks', 'unrelated'];
 const ITEM = ['item', 'title', 'progress', 'due', 'state', 'next_step', 'merged_into', 'why'];
 const BLOCK = ['item', 'block', 'role', 'why'];
 
@@ -104,6 +104,15 @@ export function readHandIn(json: string, items: Lookup, blocks: Lookup): { handI
     const c: ItemBlockChange = { item: it ?? '', block: b ?? '', role: (o.role ?? null) as ItemBlockChange['role'], why: o.why as string };
     if (it && (!b || o.role === undefined)) unsure.add(it);
     handIn.blocks!.push(c);
+  }
+  // Step 25, second round: wb always checks that every block read is
+  // accounted for, so a hand-in without the list has it empty.
+  handIn.unrelated = [];
+  const un = doc.unrelated;
+  if (un !== undefined && !Array.isArray(un)) problem('unrelated', 'a list of block codes');
+  else for (const [i, code] of (un ?? []).entries()) {
+    const b = block(`unrelated[${i}]`, code);
+    if (b) handIn.unrelated.push(b);
   }
   return { handIn, names, problems, unsure, whole: true };
 }

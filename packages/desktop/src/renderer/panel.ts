@@ -192,7 +192,7 @@ export function spring(u: number): number {
 export const SLIDE_MS = 600;
 const CARET_ROOM = 24; // px kept under the caret's line when the panel pushes the page down
 
-export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: (id: string) => boolean, acts: PanelActs): { button: HTMLButtonElement; redraw(): void; update(s: Settings): void; show(p: Panel): void; current(): Panel } {
+export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: (id: string) => boolean, acts: PanelActs): { button: HTMLButtonElement; redraw(): void; update(s: Settings): void; show(p: Panel): void; current(): Panel; reveal(item: string): boolean } {
   const top = document.querySelector<HTMLElement>('.topbar')!;
   const bar = top.querySelector<HTMLElement>('.bar')!;
   const root = document.documentElement;
@@ -521,6 +521,25 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     redraw: draw,
     show: (p) => { shown = p; draw(); },
     current: () => shown,
+    // Steps 24 and 25, second round: a press on an item's name on the page
+    // opens the panel (if hidden) at that item: its row scrolled into the
+    // panel's middle and marked for a moment. False when it is not there.
+    reveal: (item) => {
+      const head = rows.querySelector<HTMLElement>(`.row[data-item="${CSS.escape(item)}"]`);
+      if (!head) return false;
+      if (!s.panel) {
+        s = { ...s, panel: true };
+        place(true);
+        void api.setSettings({ panel: true });
+      }
+      const r = head.getBoundingClientRect(), l = list.getBoundingClientRect(); // both under the same slide, which cancels out
+      list.scrollTop += r.top - l.top - (list.clientHeight - r.height) / 2;
+      head.classList.remove('found');
+      void head.offsetWidth; // start the mark again if it is still on
+      head.classList.add('found');
+      head.addEventListener('animationend', () => head.classList.remove('found'), { once: true });
+      return true;
+    },
     update: (next) => {
       if (document.body.dataset.resizing) return; // the drag's own value wins until it is let go
       s = next;

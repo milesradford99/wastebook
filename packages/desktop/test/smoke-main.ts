@@ -103,7 +103,7 @@ type Action =
   // Then a real click on the open menu's entry with these words. Each menu
   // opened is noted (`menus`: its title, its entries).
   | { story: string }
-  | { itag: { row: string; k?: number } }
+  | { imark: string } // the item mark at the right end of the row with these words (second round)
   | { rightClick: string }
   | { pickMenu: string };
 
@@ -181,6 +181,7 @@ app.whenReady().then(async () => {
       theme: document.documentElement.dataset.theme,
       bg: getComputedStyle(document.body).backgroundColor,
       font: getComputedStyle(document.body).fontFamily.split(',')[0].trim(),
+      fontSize: getComputedStyle(document.body).fontSize,
       headers: [...document.querySelectorAll('h2')].map((h) => h.textContent),
       days: [...document.querySelectorAll('h2')].map((h) => h.dataset.day),
       times: [...document.querySelectorAll('.block:not(.stub)')].map((b) => b.dataset.time || ''),
@@ -301,11 +302,10 @@ app.whenReady().then(async () => {
       }
       continue;
     }
-    if ('story' in a || 'itag' in a || 'rightClick' in a || 'pickMenu' in a) {
-      const lt = `(l) => { const c = l.cloneNode(true); c.querySelectorAll('.itags').forEach((x) => x.remove()); return c.textContent; }`;
-      const rowOf = (words: string) => `[...document.querySelectorAll('.block:not(.stub)')].find((b) => (${lt})(b.querySelector(':scope > .line')) === ${JSON.stringify(words)})`;
+    if ('story' in a || 'imark' in a || 'rightClick' in a || 'pickMenu' in a) {
+      const rowOf = (words: string) => `[...document.querySelectorAll('.block:not(.stub)')].find((b) => b.querySelector(':scope > .line').textContent === ${JSON.stringify(words)})`;
       const target = 'story' in a ? `${rowOf(a.story)}?.querySelector(':scope > .story > .lead .n')`
-        : 'itag' in a ? `${rowOf(a.itag.row)}?.querySelectorAll(':scope > .line .itag')[${a.itag.k ?? 0}]`
+        : 'imark' in a ? `${rowOf(a.imark)}?.querySelector(':scope > .imark')`
         : 'rightClick' in a ? `${rowOf(a.rightClick)}?.querySelector(':scope > .line')`
         : `[...document.querySelectorAll('.follow-menu .item')].find((i) => i.querySelector('.words').textContent === ${JSON.stringify(a.pickMenu)})`;
       const p = await js(`(() => { const e = ${target}; if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect();
@@ -316,9 +316,9 @@ app.whenReady().then(async () => {
       wc.sendInputEvent({ type: 'mouseDown', x: p.x, y: p.y, button, clickCount: 1 });
       wc.sendInputEvent({ type: 'mouseUp', x: p.x, y: p.y, button, clickCount: 1 });
       await sleep('pickMenu' in a ? 400 : 250); // a menu's entry writes, and the page reads both ends again (200 ms after)
-      if ('itag' in a || 'rightClick' in a) {
+      if ('imark' in a || 'rightClick' in a) {
         menus.push(await js(`(() => { const m = document.querySelector('.follow-menu'); return m ? { head: m.querySelector('.head')?.textContent ?? null,
-          entries: [...m.querySelectorAll('.item')].map((i) => [...i.querySelectorAll('.words, .where')].map((x) => x.textContent).join(' ')) } : null; })()`));
+          entries: [...m.querySelectorAll('.item')].map((i) => (i.classList.contains('title') ? '# ' : '') + [...i.querySelectorAll('.words, .where')].map((x) => x.textContent).join(' ')) } : null; })()`));
       }
       continue;
     }
@@ -395,7 +395,7 @@ app.whenReady().then(async () => {
       rec.draftOpen = await js(`!!document.querySelector('.pane .draft')`);
       rec.notice = await js(`document.querySelector('.notice')?.textContent ?? ''`); // a refusal shows here for a few seconds
       rec.focused = await js(`document.activeElement?.classList.contains('ProseMirror') ?? false`);
-      rec.caretLine = await js(`(() => { const n = getSelection()?.anchorNode; const l = (n?.nodeType === 1 ? n : n?.parentElement)?.closest('.line'); if (!l) return null; const c = l.cloneNode(true); c.querySelectorAll('.itags').forEach((x) => x.remove()); return c.textContent; })()`);
+      rec.caretLine = await js(`(() => { const n = getSelection()?.anchorNode; const l = (n?.nodeType === 1 ? n : n?.parentElement)?.closest('.line'); return l ? l.textContent : null; })()`);
       wc.sendInputEvent({ type: 'mouseMove', x: 5, y: 600 }); // away
       await settled();
       continue;
@@ -435,6 +435,8 @@ app.whenReady().then(async () => {
           barBottom: Math.round(document.querySelector('.topbar > .bar').getBoundingClientRect().bottom),
           height: window.innerHeight,
           open: !pane.hidden,
+          found: pane.querySelector('.row.found .title')?.textContent ?? null, // second round of 24 and 25: the row a press on an item's name opened the panel at
+          foundIn: (() => { const r = pane.querySelector('.row.found'), l = pane.querySelector('.list'); if (!r) return null; const a = r.getBoundingClientRect(), b = l.getBoundingClientRect(); return a.top >= b.top && a.bottom <= b.bottom; })(),
           paneBg: getComputedStyle(pane).backgroundColor, pageBg: getComputedStyle(document.body).backgroundColor, paneEdge: getComputedStyle(pane).borderBottomWidth, // step 23's third round: a shade apart, a hairline between
           paneBox: pane.hidden ? null : box(pane),
           rows: [...pane.querySelectorAll('.row')].map((r) => (r.classList.contains('gone') ? '~~' : '') + line(r)),
@@ -588,7 +590,8 @@ app.whenReady().then(async () => {
           const pathEl = document.querySelector('.path');
           // The page shows from below the window's top bar (step 18c), and below the path when it has anything.
           const below = Math.max(pathEl.getBoundingClientRect().bottom, document.querySelector('.topbar').getBoundingClientRect().bottom);
-          const line = [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => l.getBoundingClientRect().bottom > below);
+          // The first row with half a pixel showing, as path.ts takes it (lines can sit a fraction of a pixel off).
+          const line = [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => l.getBoundingClientRect().bottom > below + 0.5);
           const around = [];
           for (let b = line?.parentElement.parentElement.closest('.block'); b; b = b.parentElement.closest('.block')) around.unshift(b.querySelector(':scope > .line').textContent);
           const path = [...pathEl.querySelectorAll('.crumb')].map((c) => c.textContent);
@@ -905,7 +908,7 @@ app.whenReady().then(async () => {
   }
 
   // Step 24: a line's words without the item tags drawn at its end (follow.ts): those are read apart (ends).
-  const seen = await js(`(() => { const lt = (l) => { if (!l) return l; const c = l.cloneNode(true); c.querySelectorAll('.itags').forEach((x) => x.remove()); return c.textContent; }; return ({
+  const seen = await js(`(() => { const lt = (l) => l ? l.textContent : l; return ({
     days: [...document.querySelectorAll('h2')].map((h) => h.dataset.day), // YYYY-MM-DD; the header reads 12月5日 周六 (step 18c)
     rows: [...document.querySelectorAll('.block:not(.stub)')].map((b) => {
       let depth = 0;
@@ -921,7 +924,7 @@ app.whenReady().then(async () => {
     marked: [...document.querySelectorAll('.block:not(.stub) > .line')].map((line) => {
       const wrap = { STRONG: '**', EM: '*', S: '~~', CODE: '\u0060' };
       const walk = (n) => n.nodeType === 3 ? n.textContent : [...n.childNodes].map(walk).join('');
-      const out = (n) => n.nodeType === 3 ? n.textContent : n.classList?.contains('itags') ? '' : (wrap[n.tagName] ?? '') + [...n.childNodes].map(out).join('') + (wrap[n.tagName] ?? '');
+      const out = (n) => n.nodeType === 3 ? n.textContent : (wrap[n.tagName] ?? '') + [...n.childNodes].map(out).join('') + (wrap[n.tagName] ?? '');
       return [...line.childNodes].map(out).join('');
     }),
     // Each row's kind as Markdown would start it (step 16c), from what the page draws: the block's data-kind, and the box in front of a to-do.
@@ -993,13 +996,18 @@ app.whenReady().then(async () => {
     atBottom: Math.abs(window.scrollY + window.innerHeight - document.documentElement.scrollHeight) < 2,
     notice: document.querySelector('.notice')?.textContent ?? '',
     page: { require: typeof require, process: typeof process, api: Object.keys(window.wastebook) },
-    // Step 24: each block's item tags (the way back) and an item block's second line, and its thread if open (the way forward).
+    // Step 24: each block's item mark (the way back: second round, at the
+    // line's right end; whether the words keep clear of it) and an item
+    // block's second line, and its thread if open (the way forward).
     ends: [...document.querySelectorAll('.block:not(.stub)')].flatMap((b) => {
       const line = b.querySelector(':scope > .line');
-      const tags = [...line.querySelectorAll('.itag')].map((t) => t.textContent);
+      const m = b.querySelector(':scope > .imark');
       const story = b.querySelector(':scope > .story');
-      if (!tags.length && !story) return [];
-      return [{ text: lt(line), ...(tags.length ? { tags } : {}), ...(story ? { story: [...story.querySelector('.lead').children].map((x) => x.textContent).filter(Boolean).join(' | '), thread: [...story.querySelectorAll('.trow')].map((r) => (r.querySelector('.dot.start') ? '○ ' : '● ') + r.querySelector('.text').textContent) } : {}) }];
+      if (!m && !story) return [];
+      const words = document.createRange(); words.selectNodeContents(line);
+      const mark = m && { n: m.querySelector('.n')?.textContent ?? '', title: m.getAttribute('aria-label'), closed: m.classList.contains('closed'), h: Math.round(m.getBoundingClientRect().height),
+        clear: [...words.getClientRects()].every((r) => r.right <= m.getBoundingClientRect().left || r.top >= m.getBoundingClientRect().bottom) };
+      return [{ text: lt(line), ...(mark ? { mark } : {}), ...(story ? { story: [...story.querySelector('.lead').children].map((x) => x.textContent).filter(Boolean).join(' | '), thread: [...story.querySelectorAll('.trow')].map((r) => (r.querySelector('.dot.start') ? '○ ' : '● ') + r.querySelector('.text').textContent) } : {}) }];
     }),
   }); })()`);
   // Step 18c: the settings file, the image files, and the time zone in the database.

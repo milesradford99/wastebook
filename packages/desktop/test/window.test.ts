@@ -283,7 +283,7 @@ test('anywhere on the page, the path holds every block the row just below it sit
   store.close();
   const seen = await open(db, [{ sweep: 5 }]);
   assert.ok(seen.sweep.stops > 50, `scrolled through it in small steps (${seen.sweep.stops} stops)`);
-  assert.deepEqual(seen.sweep.misses, []);
+  assert.deepEqual(seen.sweep.misses, [], JSON.stringify(seen.sweep.misses.slice(0, 3)));
 
   // Step 22: the same with the panel shown (a to-do not ticked), half the
   // window: the path sits under the panel and is for the row under it.
@@ -1053,7 +1053,7 @@ test('typing after the caret\'s row left the page goes back there: the caret whe
 
 // ----- Step 18c: settings, themes, the time zone, images -----
 
-type Look = { pinned: boolean; themeSource: string; theme: string; bg: string; font: string; headers: string[]; days: string[]; times: string[]; pinPressed: string | null; settingsOpen: boolean; checkedTheme: string | null;
+type Look = { pinned: boolean; themeSource: string; theme: string; bg: string; font: string; fontSize: string; headers: string[]; days: string[]; times: string[]; pinPressed: string | null; settingsOpen: boolean; checkedTheme: string | null;
   pictures: { natural: number[]; shown: number[] }[]; lightbox: boolean; captionHint: number; settingsPin: boolean;
   skill: { state: string; details: string[]; button: string | null } | null;
   rail: { hidden: boolean; open: boolean; ticks: string[]; months: string[]; here: string | null; headerTop: number | null; barBottom: number } | null;
@@ -1086,6 +1086,7 @@ test('settings: the zone set on first open is the computer\'s; days and times fo
   assert.deepEqual(london!.times, ['09:00', '15:30', '17:00']);
   assert.equal(bear!.theme, 'bear');
   assert.match(bear!.font, /Avenir/);
+  assert.deepEqual([first!.fontSize, bear!.fontSize], ['15px', '15px'], 'every theme keeps the same body font size');
   assert.notEqual(bear!.bg, '', 'drawn');
   assert.deepEqual([pinned!.pinned, pinned!.pinPressed, pinned!.themeSource], [true, 'true', 'dark']);
   assert.deepEqual([settings!.settingsOpen, settings!.checkedTheme], [true, 'bear'], '⌘, opens the settings, the theme in use checked');
@@ -1265,14 +1266,16 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.ok(before!.next.left - before!.buttonBox!.right >= 0 && before!.next.left - before!.buttonBox!.right <= 4, 'right before them');
   assert.equal(before!.barBottom, 38, 'the bar keeps its height');
   assert.equal(before!.paneBox!.top, 38, 'the panel grows straight out of the bar');
-  // Decided at step 23's third round: the least shade that tells it from the page, and a hairline where they meet.
+  // Decided at step 23's third round: a shade that tells it from the page, and a hairline where they meet.
+  // Steps 24 and 25's second round (C, decided 2026-12-09): the shade leans to the theme's colour (blue here), not grey.
   const rgb = (c: string) => c.match(/[\d.]+/g)!.slice(0, 3).map(Number).map((v) => (c.startsWith('color(srgb') ? v * 255 : v)); // color-mix reads back as color(srgb 0..1)
-  const apart = rgb(before!.paneBg).map((v, i) => Math.abs(v - rgb(before!.pageBg)[i]!));
-  assert.ok(Math.max(...apart) >= 3 && Math.max(...apart) <= 12, `a shade off the page, no more (${before!.paneBg} on ${before!.pageBg})`);
+  const apart = rgb(before!.paneBg).map((v, i) => v - rgb(before!.pageBg)[i]!);
+  assert.ok(Math.max(...apart.map(Math.abs)) >= 3 && Math.max(...apart.map(Math.abs)) <= 12, `a shade off the page, no more (${before!.paneBg} on ${before!.pageBg})`);
+  assert.ok(apart[2]! > apart[0]!, `towards the theme's blue, not grey (${before!.paneBg} on ${before!.pageBg})`);
   assert.ok(!/\/ *0?\.\d|rgba/.test(before!.paneBg), `solid: nothing on the page shows through it (${before!.paneBg})`);
   assert.equal(before!.paneEdge, '1px');
-  const darkApart = rgb(dark!.paneBg).map((v, i) => Math.abs(v - rgb(dark!.pageBg)[i]!));
-  assert.ok(Math.max(...darkApart) >= 3 && Math.max(...darkApart) <= 12 && !/\/ *0?\.\d|rgba/.test(dark!.paneBg), `dark too: a shade off, solid (a see-through ink once let the page's words show through) (${dark!.paneBg} on ${dark!.pageBg})`);
+  const darkApart = rgb(dark!.paneBg).map((v, i) => v - rgb(dark!.pageBg)[i]!);
+  assert.ok(Math.max(...darkApart.map(Math.abs)) >= 3 && Math.max(...darkApart.map(Math.abs)) <= 18 && darkApart[2]! > darkApart[0]! && !/\/ *0?\.\d|rgba/.test(dark!.paneBg), `dark too: a shade off, towards blue, solid (a see-through ink once let the page's words show through) (${dark!.paneBg} on ${dark!.pageBg})`);
   assert.equal(before!.topBottom, 38 + Math.round(before!.height / 2), 'half the window');
   assert.equal(before!.rows.length, 1);
   assert.match(before!.rows[0]!, /^待办 \| 买显示器支架 \| \d+月\d+日$/);
@@ -1488,6 +1491,7 @@ test('steps 24 and 25: an item\'s two ends on the page, 写一句 on the panel, 
   const DAY = 86_400_000;
   const now = Date.now();
   const quote = store.add(text('跟老王说了，周五前给他报价'), { now: now - 4 * DAY });
+  const friday = store.add(text('周五前要发'), { parent: quote.id, now: now - 4 * DAY + 60_000 });
   const money = store.add(text('财务那边先要一个大概的数'), { now: now - 3 * DAY });
   const lease = store.add(text('房东问续租的事'), { now: now - 2 * DAY });
   const mail = store.add(text('合同下周寄来'), { now: now - 2 * DAY + 60_000 });
@@ -1499,6 +1503,7 @@ test('steps 24 and 25: an item\'s two ends on the page, 写一句 on the panel, 
     items: [{ id: ids.quote, title: '给老王报价', progress: '等财务给数', why: '答应了' }, { id: ids.lease, title: '回房东续租', progress: '要回他', why: '问了' }],
     blocks: [
       { item: ids.quote, block: quote.id, role: 'start', why: '原话' }, { item: ids.quote, block: money.id, role: 'mention', why: '财务' },
+      { item: ids.quote, block: friday.id, role: 'mention', why: '日子' }, // under its start, on the same item: only the start is marked
       { item: ids.lease, block: lease.id, role: 'start', why: '原话' }, { item: ids.lease, block: mail.id, role: 'mention', why: '合同' },
     ],
   }, { now: now - DAY + 120_000 });
@@ -1516,40 +1521,47 @@ test('steps 24 and 25: an item\'s two ends on the page, 写一句 on the panel, 
     { answer: { title: '给老王报价', act: 'comment', by: 'blur' } }, // nothing typed, a press on the page: nothing written
     { rightClick: '晚上和小周吃饭，他说老王那边其实不急' }, { pickMenu: '算进…' }, { pickMenu: '给老王报价' },
     { rightClick: '下午去取快递' }, { pickMenu: '另起事项' },
-    { itag: { row: '财务那边先要一个大概的数' } }, { pickMenu: '不属于这件' },
+    { imark: '财务那边先要一个大概的数' }, { pickMenu: '不属于这件' },
     { rightClick: '跟老王说了，周五前给他报价' }, { key: 'Escape' }, // where it started: no 不属于, that is 非事项
     { wait: 600 }, { peek: true },
+    { strip: true }, { imark: '跟老王说了，周五前给他报价' }, { pickMenu: '给老王报价' }, // the panel hidden; the item's name pressed: open at it
+    { peek: true },
     ...(shots ? [{ shot: join(shots, '24-light.png'), theme: 'light' }, { shot: join(shots, '24-dark.png'), theme: 'dark' }] : []),
   ]);
-  type Ends = { text: string; tags?: string[]; story?: string; thread?: string[] }[];
-  const x = seen as unknown as { ends: Ends; menus: ({ head: string | null; entries: string[] } | null)[] };
-  const [quoteMenu, , collectMenu] = x.menus;
+  type Mark = { n: string; title: string; closed: boolean; h: number; clear: boolean };
+  type Ends = { text: string; mark?: Mark; story?: string; thread?: string[] }[];
+  const x = seen as unknown as { ends: Ends; menus: ({ head: string | null; entries: string[] } | null)[]; panels: { open: boolean; found: string | null; foundIn: boolean | null }[] };
+  const [quoteMenu, , collectMenu, startMenu, topMenu] = x.menus;
   assert.deepEqual(quoteMenu, { head: null, entries: ['算进…', '另起事项'] }, 'a block on no item: put it on one, or start one from it');
-  assert.equal(collectMenu!.head, '给老王报价', 'a tag pressed: its item');
-  assert.deepEqual(collectMenu!.entries, ['老王说下周也行 · 晚上和小周吃饭，他说老王那边其实不急', '不属于这件'], 'its follow-ups, newest first, with what was said; then 不属于这件');
-  assert.deepEqual(x.menus.at(-1), { head: null, entries: ['算进…', '另起事项'] }, 'where an item started: no 不属于 (that is 非事项, on the panel)');
+  assert.deepEqual(collectMenu!.entries, ['# 给老王报价', '老王说下周也行 · 晚上和小周吃饭，他说老王那边其实不急', '不属于这件'], 'a mark pressed: its item\'s name, its follow-ups, newest first, with what was said; then 不属于这件');
+  assert.deepEqual(startMenu, { head: null, entries: ['算进…', '另起事项'] }, 'where an item started: no 不属于 (that is 非事项, on the panel)');
+  assert.deepEqual(topMenu!.entries.slice(0, 1).concat(topMenu!.entries.slice(-1)), ['# 给老王报价', '下面还有 1 块也在这件上'], 'the topmost block of an item says how many under it the item holds; no 不属于 where it started');
+  const opened = x.panels.at(-1)!;
+  assert.deepEqual([opened.open, opened.found, opened.foundIn], [true, '给老王报价', true], 'its name pressed: the panel shown again, though it was hidden, at that item, in sight');
 
   assert.deepEqual(view(seen.rows), [
-    '跟老王说了，周五前给他报价', '财务那边先要一个大概的数', '房东问续租的事', '合同下周寄来', '晚上和小周吃饭，他说老王那边其实不急', '下午去取快递',
+    '跟老王说了，周五前给他报价', '  周五前要发', '财务那边先要一个大概的数', '房东问续租的事', '合同下周寄来', '晚上和小周吃饭，他说老王那边其实不急', '下午去取快递',
     '事项回房东续租', `  晚点办 · ${back.getMonth() + 1}月${back.getDate()}日等合同`, '  中介说下周一寄',
     '最后一句',
     '事项给老王报价', '  老王说下周也行', '  晚上和小周吃饭，他说老王那边其实不急',
     '事项', // 另起事项: no title until a review gives one
     '事项给老王报价', '  财务那边先要一个大概的数 跟这事无关', // the bottom is another item's now: a new item block
   ], 'each written at the bottom of the page: the comment and the buttons\' blocks under the item\'s item block while it is the bottom, the new item on its own');
-  assert.deepEqual(seen.db.slice(10), [
+  assert.deepEqual(seen.db.slice(11), [
     '{item} 给老王报价', '  老王说下周也行', '  ((晚上和小周吃饭，他说老王那边其实不急))', '{item} ', '{item} 给老王报价', '  ((财务那边先要一个大概的数)) 跟这事无关',
   ], 'references, as the page makes them; nothing more: the empty 写一句 wrote nothing');
   const ends = new Map(x.ends.map((e) => [e.text, e]));
-  assert.deepEqual(ends.get('跟老王说了，周五前给他报价')?.tags, ['给老王报价2'], 'the way back: its item, followed up twice (two item blocks)');
-  assert.equal(ends.get('财务那边先要一个大概的数')?.tags, undefined, 'taken off with 不属于这件: no tag');
-  assert.deepEqual(ends.get('晚上和小周吃饭，他说老王那边其实不急')?.tags, ['给老王报价2'], '算进: on the item at once');
-  assert.deepEqual(ends.get('下午去取快递')?.tags, ['事项1'], '另起事项: an item, not titled yet');
+  const mark = (n: string, title: string): Mark => ({ n, title, closed: false, h: 18, clear: true });
+  assert.deepEqual(ends.get('跟老王说了，周五前给他报价')?.mark, mark('2', '给老王报价，跟进 2 次'), 'the way back: a mark at the right end, followed up twice (two item blocks)');
+  assert.equal(ends.get('周五前要发'), undefined, 'under a block marked for the same item: no mark of its own');
+  assert.equal(ends.get('财务那边先要一个大概的数'), undefined, 'taken off with 不属于这件: no mark');
+  assert.deepEqual(ends.get('晚上和小周吃饭，他说老王那边其实不急')?.mark, mark('2', '给老王报价，跟进 2 次'), '算进: on the item at once; the words keep clear of the mark');
+  assert.deepEqual(ends.get('下午去取快递')?.mark, mark('1', '事项，跟进 1 次'), '另起事项: an item, not titled yet');
   const lease_ = ends.get('事项回房东续租')!;
   assert.match(lease_.story!, /^房东问续租的事 \| 2 块 \| \S/, 'the way forward: where it started, how many blocks in all; open, with its time');
   assert.deepEqual(lease_.thread, ['● 合同下周寄来'], 'open: the rest, on its thread');
-  assert.deepEqual(ends.get('合同下周寄来')?.tags, ['回房东续租1']);
-  assert.deepEqual(ends.get('事项给老王报价')?.story, '跟老王说了，周五前给他报价 | 2 块', 'its start and the block put on it (the one taken off is not counted); closed');
+  assert.deepEqual(ends.get('合同下周寄来')?.mark, mark('1', '回房东续租，跟进 1 次'));
+  assert.deepEqual(ends.get('事项给老王报价')?.story, '跟老王说了，周五前给他报价 | 3 块', 'its start, the block under it and the block put on it (the one taken off is not counted); closed');
   assert.equal(ends.get('事项')?.story, '下午去取快递', 'one block: nothing to open, no number');
 
   const [p] = seen.panels;
@@ -1562,5 +1574,22 @@ test('steps 24 and 25: an item\'s two ends on the page, 写一句 on the panel, 
   assert.deepEqual([said[0]!.draft!.tag, said[0]!.draft!.placeholder, said[0]!.draft!.focus], [null, '', 'why'], 'the block it will write: no tag, an empty field, the caret in it');
   assert.equal(said[1]!.draftOpen, false);
   assert.deepEqual(seen.rows.map((r) => r.unsaved), seen.rows.map(() => false));
+  assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
+});
+
+test('steps 24 and 25, second round: a long line keeps clear of its item mark', { skip }, async () => {
+  const { db, store } = scratch();
+  const now = Date.now();
+  const b = store.add(text('测试出现问题了：这个事项的标识有长度问题，这一行写得很长很长，长到一行放不下，要折到第二行去才行，看它会不会压到右边的标记'), { now: now - 60_000 });
+  const item = uuidv7();
+  handIn(store, {
+    basedOn: 0, seen: lastLseq(store),
+    items: [{ id: item, title: '测试 Wastebook 24+25 步并升级生产版', progress: '测试中', why: '测试' }],
+    blocks: [{ item, block: b.id, role: 'start', why: '原话' }],
+  }, { now });
+  store.close();
+  const seen = await open(db, [{ wait: 300 }]) as unknown as { ends: { text: string; mark?: { h: number; clear: boolean; title: string } }[]; logs: string[] };
+  const e = seen.ends.find((x) => x.text.startsWith('测试出现问题了'));
+  assert.deepEqual([e?.mark?.h, e?.mark?.clear, e?.mark?.title], [18, true, '测试 Wastebook 24+25 步并升级生产版'], 'one small mark, however long the title; the words wrap before it');
   assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
 });
