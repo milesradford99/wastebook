@@ -1207,6 +1207,60 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .pane .row:hover .side { opacity: 1; } /* as a time on the page under the pointer */
 /* The blocks it sits in, above its text: nearer its own line (2px) than the row above (8px), so it reads as that row's. */
 .pane .above { grid-area: above; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin: 8px 0 -2px; color: var(--muted); font-size: 12px; line-height: 16px; }
+/* Step 23: an item's answers, at its row's right end in place of how long
+   it has been quiet, under the pointer (and while 晚点's days are open).
+   Words, the bar's small buttons: no box until the pointer is on one. Same
+   line, same height: the row does not move. */
+.pane .acts { grid-area: side; display: none; align-items: center; gap: 2px; padding-left: 12px; margin-right: -7px; } /* the last one's words end where the times end; its padding past them */
+.pane .row:has(.acts):is(:hover, .choosing) .side { display: none; }
+.pane .row:is(:hover, .choosing) .acts { display: flex; }
+.pane .act {
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--muted);
+  font: 12.5px/22px var(--font);
+  cursor: pointer;
+}
+.pane .act:hover, .pane .row.choosing .act[data-answer="later"] { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
+/* 晚点's days: a small list under its button, over what is below it. */
+.pane .days {
+  position: absolute;
+  z-index: 3;
+  min-width: 132px;
+  padding: 4px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--ink) 12%, transparent);
+  font-size: 13px;
+}
+.pane .days[hidden] { display: none; }
+.pane .day {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pane .day:hover { background: var(--hover); }
+.pane .day .date { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+/* The system's date picker opens from 选一天; its field is there, unseen, for the picker to sit under. */
+.pane .date-input { position: absolute; right: 8px; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; pointer-events: none; }
+
 /* Its bottom edge: a grip, shown as a short handle in the middle when the pointer is on it. */
 .pane .grip { position: absolute; left: 0; right: 0; bottom: -5px; height: 9px; z-index: 1; cursor: row-resize; }
 .pane .grip::after { content: ''; position: absolute; left: 50%; top: 2.5px; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--muted); opacity: 0; transition: opacity 0.12s; }

@@ -199,6 +199,47 @@ export function insertBelow(tr: Transaction, chunk: PageBelow): boolean {
 }
 
 /**
+ * Put rows just written at the bottom of the page (step 23: an answer's
+ * item block and response) in place, in `tr`: under block `parent`, after
+ * what it holds, or at the end of the page (null). `rows` are in page
+ * order, the first one level under `parent`. Returns the blocks `parent`
+ * sits in and itself, outermost first (what autosave's `withBelow` reads
+ * them against), or null, changing nothing, when `parent` is not on the
+ * page, is folded, or a row is already there.
+ */
+export function insertAtEnd(tr: Transaction, parent: string | null, rows: PageRow[]): string[] | null {
+  if (rows.length === 0) return null;
+  const onPage = new Set<string>();
+  tr.doc.descendants((n) => { if (n.attrs.blockId) onPage.add(n.attrs.blockId as string); return n.type.name !== 'line'; });
+  if (rows.some((r) => onPage.has(r.id))) return null;
+  let end = tr.doc.content.size;
+  const chain: string[] = [];
+  if (parent !== null) {
+    const at = find(tr.doc, parent);
+    const node = at < 0 ? null : tr.doc.nodeAt(at);
+    if (!node || node.type.name !== 'block' || node.attrs.collapsed) return null;
+    const $at = tr.doc.resolve(at);
+    for (let d = 1; d <= $at.depth; d++) chain.push($at.node(d).attrs.blockId as string);
+    chain.push(parent);
+    end = at + node.nodeSize - 1;
+  }
+  if (rows[0]!.depth !== chain.length) return null;
+  const top: DocJSON[] = [];
+  const open: DocJSON[] = [];
+  for (const r of rows) {
+    const k = r.depth - chain.length;
+    if (k < 0 || k > open.length) return null;
+    const node = rowBlock(r);
+    (k === 0 ? top : open[k - 1]!.content!).push(node);
+    open[k] = node;
+    open.length = k + 1;
+  }
+  tr.insert(end, Fragment.fromArray(top.map((n) => tr.doc.type.schema.nodeFromJSON(n))));
+  asLoading(tr);
+  return chain;
+}
+
+/**
  * Take the rows above block `id` off the page, in `tr`. The blocks it sits in
  * stay, as stubs: their line and the rows under them before it go, and each
  * remembers its line, for the path at the top. What stays is not touched, so
@@ -377,7 +418,7 @@ export function startWindow(
   autosave: Autosave,
   atTop0: boolean,
   notice: HTMLElement,
-): { ready: Promise<void>; fold: FoldRun; jump(id: string, at?: number): boolean; back(): boolean } {
+): { ready: Promise<void>; fold: FoldRun; jump(id: string, at?: number): boolean; back(): boolean; takeIn(parent: string | null, rows: PageRow[]): boolean } {
   const { view } = editor;
   const edges = { atTop: atTop0, atBottom: true };
   let busy = false;
@@ -629,9 +670,21 @@ export function startWindow(
     if (!types) e.preventDefault();
   });
 
+  // Rows just written at the bottom of the page (step 23), put on it when
+  // the page holds its bottom; if not, they come in when it is scrolled to.
+  // The database has them already: autosave learns them as saved.
+  const takeIn = (parent: string | null, rows: PageRow[]): boolean => {
+    if (!edges.atBottom) return false;
+    let chain: string[] | null = null;
+    steady((tr) => (chain = insertAtEnd(tr, parent, rows)) !== null);
+    if (chain === null) return false;
+    autosave.tookBelow({ parent, rows, atBottom: true }, chain);
+    return true;
+  };
+
   mark();
   window.addEventListener('scroll', () => { if (!busy) void slide(); }, { passive: true });
-  return { ready: slide(), fold, jump, back };
+  return { ready: slide(), fold, jump, back, takeIn };
 }
 
 /** Fold (`collapse`) or unfold the block at `pos`; true if it was done. See startWindow. */

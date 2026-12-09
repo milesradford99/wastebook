@@ -3,7 +3,7 @@
 // (loading near an edge, unloading far from it), and
 // shows the blocks the top row sits in at the top of the window, and floats
 // the format bar over selected words.
-import type { Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus } from '../rows.ts';
+import type { AnswerRequest, AnswerResult, Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus } from '../rows.ts';
 import { SAVED, startAutosave, Unsaved } from './autosave.ts';
 import { rowsToDoc } from './doc.ts';
 import { createEditor, redrawTimes } from './editor.ts';
@@ -18,6 +18,7 @@ import { forgetTargets, refs, startRefs } from './refs.ts';
 import { startSearch } from './search.ts';
 import { startRail } from './rail.ts';
 import { startPanel } from './panel.ts';
+import { startTitles } from './titles.ts';
 
 declare global {
   interface Window {
@@ -47,12 +48,27 @@ declare global {
       // Step 22: the panel, read only.
       panel(): Promise<Panel>;
       onPanel(fn: (p: Panel) => void): void;
+      // Step 23: answer an item (synchronous).
+      answer(req: AnswerRequest): AnswerResult;
+      titles(ids: string[]): Promise<[string, string][]>;
     };
   }
 }
 
 const page = document.getElementById('page')!;
 const notice = document.querySelector<HTMLElement>('.notice')!;
+// A line in the notice, gone after six seconds unless something else replaced it.
+const warn = (msg: string) => { notice.textContent = msg; setTimeout(() => { if (notice.textContent === msg) notice.textContent = ''; }, 6000); };
+// Step 23: an answer not written, and why (core's RespondError). The panel
+// offers only answers an item can take, so these come from a change made
+// meanwhile elsewhere (a review handed in, the block deleted).
+const NOT_ANSWERED: Record<Extract<AnswerResult, { ok: false }>['reason'], string> = {
+  gone: '这件事项已不在面板上',
+  changed: '这件事项已经变了',
+  day: '日子要在今天之后',
+  start: '这件事项开头那块已删掉',
+  answer: '没写成',
+};
 
 async function start(): Promise<void> {
   try {
@@ -63,7 +79,9 @@ async function start(): Promise<void> {
     const settings = await api.settings();
     applySettings(settings);
     // Step 22: the panel, before the page, so the page starts below it from the first frame.
-    const panel = startPanel(api, await api.panel(), settings, (id) => refs.jump?.(id) ?? false);
+    // Step 23: an answer is written once the page is up (`answering`, below).
+    let answering: ((req: AnswerRequest) => void) | null = null;
+    const panel = startPanel(api, await api.panel(), settings, (id) => refs.jump?.(id) ?? false, (req) => answering?.(req));
     const chunk = await api.before(null);
     const editor = createEditor(page, rowsToDoc(chunk.rows, chunk.context), [Unsaved]);
     const autosave = startAutosave(editor, chunk, window.wastebook, notice);
@@ -87,8 +105,24 @@ async function start(): Promise<void> {
     api.onSettings((s) => { chrome.update(s); panel.update(s); });
     api.onCommand((c) => { if (c === 'settings') chrome.open(); });
     images.put = (bytes) => api.putImage(bytes);
-    images.warn = (msg) => { notice.textContent = msg; setTimeout(() => { if (notice.textContent === msg) notice.textContent = ''; }, 6000); };
+    images.warn = warn;
     api.onInsertImage((image) => { insertImage(editor.view, image); });
+    // Step 23: an answer pressed on the panel. What the page holds is saved
+    // first (an item block goes under the bottom of the page as the database
+    // has it), then main writes the answer; its rows go on the page if the
+    // page holds its bottom, and the panel is shown as it is now. Not while
+    // an input method is composing: once it is done.
+    answering = (req) => {
+      if (editor.view.composing) { editor.view.dom.addEventListener('compositionend', () => setTimeout(() => answering!(req)), { once: true }); return; }
+      autosave.flush();
+      const r = api.answer(req);
+      if (!r.ok) { warn(NOT_ANSWERED[r.reason]); void api.panel().then((p) => panel.show(p)); return; } // what changed meanwhile, shown
+      panel.show(r.panel);
+      win.takeIn(r.parent, r.rows);
+    };
+    // Step 23: item blocks' words follow their items' titles: now, after loads, and when the panel changes.
+    const titles = startTitles(editor, api);
+    api.onPanel(() => titles.check());
     startRefs(editor, SAVED); // how many blocks refer to each block on the page; references' copies kept up to date
     await win.ready; // more, if that is not a screenful
   } catch (e) {

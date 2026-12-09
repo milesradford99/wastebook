@@ -752,6 +752,10 @@ export class Store {
   move(id: string, baseRev: number, to: Place, now: number = Date.now()): Block {
     return this.change(id, baseRev, now, 'move', () => {
       const { parentId, orderKey } = this.locate(to, now, id);
+      // Step 23: a response answers the item block it sits under; moved out,
+      // it would stop answering without a word. To take it back, delete it.
+      const b = this.get(id)!;
+      if (b.kind === 'response' && parentId !== b.parentId) throw new KindError('a response stays under its item block; delete it instead');
       return { parent_id: parentId, order_key: orderKey };
     });
   }

@@ -190,7 +190,7 @@ test('while ops keep coming in (typing), the panel is not read again; it is once
 
 test('the button\'s words, and the panel\'s height: its share of the window, leaving the page its room', async () => {
   const { buttonWords, paneHeight, PAGE_MIN, PANE_MIN } = await import('../src/renderer/panel.ts');
-  const item = { id: 'i', title: 't', progress: '', due: null, start: null, after: [], quiet: 0 };
+  const item = { id: 'i', title: 't', progress: '', due: null, start: null, after: [], quiet: 0, can: [] };
   const todo = { id: 'b', text: 'x', createdAt: 0 };
   assert.deepEqual(buttonWords({ version: 1, open: [item, item], later: [item], closed: [], todos: [todo] }), ['事项 2', '待办 1'], 'what is put off is not counted');
   assert.deepEqual(buttonWords({ version: 1, open: [], later: [], closed: [], todos: [todo] }), ['待办 1']);
@@ -203,4 +203,59 @@ test('the button\'s words, and the panel\'s height: its share of the window, lea
   assert.equal(paneHeight(0.85, 900, 38), 900 - 38 - PAGE_MIN, 'the page keeps its room');
   assert.equal(paneHeight(0.15, 300, 38), Math.min(PANE_MIN, 300 - 38 - PAGE_MIN), 'never under its least, unless the window is too short for both');
   assert.equal(paneHeight(0.5, 180, 38), 0, 'a window too short: no panel at all');
+});
+
+test('step 23: what each item can be answered with; an answer written from what the page sends, its rows for the page', async () => {
+  const { answerItem } = await import('../src/panel.ts');
+  const n = notes();
+  const ran = n.s.add(text('Codex 跑完了'), { now: day(8, 9) });
+  handIn(n.s, { basedOn: 1, seen: lastLseq(n.s), items: [{ id: n.ids.run, state: 'done', progress: '跑完了', nextStep: '', why: '跑完了' }],
+    blocks: [{ item: n.ids.run, block: ran.id, role: 'result', why: '…' }] }, { now: day(8, 10) });
+  let p = readPanel(n.s, day(8, 12));
+  const can = (ps: Panel) => [...ps.open, ...ps.later, ...ps.closed].map((i) => [i.title, i.can.join(' ')]);
+  assert.deepEqual(can(p), [['给老王报价', 'done later drop not_item'], ['回房东续租', 'done later drop not_item'], ['旧库升级', 'not_done'], ['爬山', '']],
+    'open: the four answers; done by a review: not done; dropped by a review: none');
+
+  // An answer: a new item block at the bottom, with the response; rows as the page holds them.
+  const a = answerItem(n.s, { item: n.ids.quote, answer: 'later', day: '2026-12-11' }, day(8, 13));
+  assert.ok(a.ok);
+  assert.equal(a.parent, null);
+  assert.deepEqual(a.rows.map((r) => [r.depth, r.text, r.type]), [[0, '给老王报价', { kind: 'item', item: n.ids.quote, start: n.quote.id }], [1, '', { kind: 'response', answer: 'later', day: '2026-12-11' }]]);
+  assert.equal(n.s.tail(1)[0]!.id, a.rows[0]!.id);
+  // Again, while it is still the bottom: under it.
+  const b = answerItem(n.s, { item: n.ids.quote, answer: 'done' }, day(8, 14));
+  assert.ok(b.ok);
+  assert.equal(b.parent, a.rows[0]!.id);
+  assert.deepEqual(b.rows.map((r) => [r.depth, r.type]), [[1, { kind: 'response', answer: 'done' }]]);
+  p = readPanel(n.s, day(8, 15));
+  assert.ok(!p.open.some((i) => i.title === '给老王报价') && !p.later.some((i) => i.title === '给老王报价'), 'done: off the panel at once');
+
+  // Refused, nothing written: what core refuses, and anything that is not an answer.
+  const bottom = n.s.tail(1)[0]!.id;
+  assert.deepEqual(answerItem(n.s, { item: n.ids.quote, answer: 'drop' }, day(8, 16)), { ok: false, reason: 'changed' });
+  assert.deepEqual(answerItem(n.s, { item: n.ids.lease, answer: 'later', day: '2026-12-08' }, day(8, 16)), { ok: false, reason: 'day' });
+  assert.deepEqual(answerItem(n.s, { item: uuidv7(), answer: 'done' }, day(8, 16)), { ok: false, reason: 'gone' });
+  for (const bad of [null, 'done', { item: n.ids.lease }, { item: n.ids.lease, answer: 'yes' }, { item: n.ids.lease, answer: 'later' },
+    { item: n.ids.lease, answer: 'done', day: '2026-12-11' }, { item: n.ids.lease, answer: 'done', note: 'x' }, { item: 1, answer: 'done' }]) {
+    assert.deepEqual(answerItem(n.s, bad, day(8, 16)), { ok: false, reason: 'answer' }, JSON.stringify(bad));
+  }
+  assert.equal(n.s.tail(1)[0]!.id, bottom, 'nothing written');
+
+  // Where it started was deleted: no buttons, and no answer.
+  n.s.delete(n.lease.id, n.s.get(n.lease.id)!.rev);
+  p = readPanel(n.s, day(8, 17));
+  assert.deepEqual(p.open.find((i) => i.title === '回房东续租')?.can, []);
+  assert.deepEqual(answerItem(n.s, { item: n.ids.lease, answer: 'done' }, day(8, 17)), { ok: false, reason: 'start' });
+});
+
+test('step 23: the days 晚点 offers: tomorrow, the day after, and next Monday when it is neither; across a month and a year', async () => {
+  const { laterDays, addDays, ANSWER_WORDS } = await import('../src/renderer/panel.ts');
+  const say = (today: string) => laterDays(today).map((d) => `${d.word} ${d.day}`);
+  assert.deepEqual(say('2026-12-09'), ['明天 2026-12-10', '后天 2026-12-11', '下周一 2026-12-14'], 'a Wednesday');
+  assert.deepEqual(say('2026-12-12'), ['明天 2026-12-13', '后天 2026-12-14'], 'a Saturday: Monday is the day after');
+  assert.deepEqual(say('2026-12-13'), ['明天 2026-12-14', '后天 2026-12-15'], 'a Sunday: Monday is tomorrow');
+  assert.deepEqual(say('2026-12-14'), ['明天 2026-12-15', '后天 2026-12-16', '下周一 2026-12-21'], 'a Monday: the next one');
+  assert.deepEqual(say('2026-12-31'), ['明天 2027-01-01', '后天 2027-01-02', '下周一 2027-01-04']);
+  assert.equal(addDays('2028-02-28', 1), '2028-02-29');
+  assert.deepEqual(Object.values(ANSWER_WORDS), ['办完了', '晚点', '放下', '不是事项', '没办完']);
 });

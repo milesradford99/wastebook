@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { mkdtempSync, readlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { Store, lastLseq, text, uuidv7, type HandIn } from '@wastebook/core';
+import { Store, handIn, lastLseq, text, uuidv7, type HandIn } from '@wastebook/core';
 
 // These open the real Electron window on a scratch database and act on it
 // like a person: real key events, real typed text. Electron needs a screen:
@@ -13,7 +13,7 @@ import { Store, lastLseq, text, uuidv7, type HandIn } from '@wastebook/core';
 const skip = process.platform === 'linux' && !process.env.DISPLAY ? 'no display' : false;
 
 type Row = { depth: number; id: string | null; time: string; text: string; unsaved: boolean };
-type Peek = { button: string; buttonBox: Box | null; next: Box; pressed: boolean; topBottom: number; barBottom: number; height: number; open: boolean; paneBox: Box | null; rows: string[]; aboves: string[]; tagWidths: number[]; tagInk: number[][]; tagOffMiddle: number[]; threads: ({ x: number; dotsX: number; top: number; bottom: number } | null)[]; lineHeights: number[]; textLefts: number[]; sideRights: number[]; pageTextLeft: number | null; pageTimeRight: number | null; pageTop: number | null; firstLine: string | null; scrollY: number; caretTop: number | null; focused: boolean; caretLine: string | null };
+type Peek = { button: string; buttonBox: Box | null; next: Box; pressed: boolean; topBottom: number; barBottom: number; height: number; open: boolean; paneBox: Box | null; rows: string[]; aboves: string[]; tagWidths: number[]; tagInk: number[][]; tagOffMiddle: number[]; threads: ({ x: number; dotsX: number; top: number; bottom: number } | null)[]; lineHeights: number[]; textLefts: number[]; sideRights: number[]; pageTextLeft: number | null; pageTimeRight: number | null; pageTop: number | null; firstLine: string | null; scrollY: number; caretTop: number | null; focused: boolean; caretLine: string | null; actsShown: number };
 type Box = { top: number; bottom: number; left: number; right: number };
 type Crumb = { depth: number; time: string; text: string };
 type Bar = { whilePressed?: boolean; shown?: boolean; side?: 'above' | 'below' | null; pressed?: string[]; disabled?: string[]; selected?: string; focused?: boolean; clear?: boolean; centred?: boolean; inWindow?: boolean; underPath?: boolean };
@@ -28,6 +28,7 @@ type Seen = { bars: Bar[]; days: string[]; rows: Row[]; types: string[]; lineHei
   refs: string[][]; links: (string | null)[][]; cited: string[]; picker: string[] | null; slash: { items: string[]; chosen: number } | null; opened: string[];
   search: { value: string; focused: boolean; items: string[]; chosen: number; where: string[] } | null; // step 18 // step 17: what references show, link addresses, how many refer to each row, the open box, links opened
   panels: Peek[]; // step 22
+  answered: unknown[]; // step 23: what each answer action saw
   db: string[] }; // the database, read by a second connection just before the window closes
 
 let built = false;
@@ -78,7 +79,7 @@ test('the window shows the bottom of the page in an editor, nested, and the page
   assert.equal(seen.atBottom, true, 'opens at the bottom, where you left off');
   assert.equal(seen.focusedAtOpen, true, 'ready to type at once');
   assert.equal(seen.notice, '', 'nothing to warn about');
-  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'onSettings', 'onCommand', 'onInsertImage'] });
+  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'onSettings', 'onCommand', 'onInsertImage'] });
 });
 
 test('typing goes into the line; Enter at the end starts a new block below', { skip }, async () => {
@@ -422,7 +423,7 @@ test('in development the window loads the page from Vite\'s server; when the pag
     assert.equal(seen.urlAtEnd, url, 'and went nowhere else, not even elsewhere on the dev server');
     assert.equal(seen.rows.at(-1)!.text, '第 4 句，刷新前刚打的', 'after the reload, it is on the page: it was saved as the page went');
     assert.equal(seen.db.at(-1), '第 4 句，刷新前刚打的');
-    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
+    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
     assert.deepEqual(seen.logs.filter((l) => /Content.Security.Policy|Refused/i.test(l)), [], 'nothing the CSP had to refuse');
   } finally {
     await server.close();
@@ -1188,7 +1189,7 @@ test('settings: 安装 links the skill for agents to this app and this database;
   assert.deepEqual(seen.logs.filter((l) => /Content Security Policy|Refused|error/i.test(l)), []);
 });
 
-test('step 19: an item block and its responses show their tags in front, on lines as tall as any; Backspace or a typed # does not change them, words do', { skip }, async () => {
+test('step 19: an item block and its responses show their tags in front, on lines as tall as any; Backspace or a typed # does not change them; a response\'s words do, an item block\'s do not (step 23)', { skip }, async () => {
   const { db, store } = scratch();
   const start = store.add(text('答应老王周五前报价'), { now: at(8, 9, 0) });
   const ib = store.add(text('给老王报价'), { now: at(8, 9, 1), kind: 'item', props: { item: uuidv7(), start: start.id } });
@@ -1197,16 +1198,17 @@ test('step 19: an item block and its responses show their tags in front, on line
   store.add(text('财务还没给数'), { now: at(8, 9, 4), parent: ib.id });
   store.close();
   const seen = await open(db, [
-    { caret: 1, at: 'end' }, { type: '（等财务）' },
+    { caret: 1, at: 'end' }, { type: '（等财务）' }, // an item block's words: not typed into (step 23)
     { caret: 3, at: 0 }, { key: 'Backspace' }, // at the start of a response: nothing
-    { caret: 1, at: 0 }, { type: '# ' }, // at the start of the item block: just text
+    { caret: 1, at: 0 }, { type: '# ' }, // at the start of the item block: nothing either
+    { caret: 3, at: 'end' }, { type: '，下周再问' }, // a response's words: typed
     { wait: 800 },
   ]);
   assert.deepEqual(seen.types, ['', '{事项} ', '{晚点再说 · 12月20日} ', '{不是事项} ', '']);
-  assert.deepEqual(view(seen.rows), ['答应老王周五前报价', '事项# 给老王报价（等财务）', '  晚点再说 · 12月20日', '  不是事项他说不急', '  财务还没给数'],
+  assert.deepEqual(view(seen.rows), ['答应老王周五前报价', '事项给老王报价', '  晚点再说 · 12月20日', '  不是事项他说不急，下周再问', '  财务还没给数'],
     'the tag is drawn in the line, never part of its words');
   assert.deepEqual(new Set(seen.lineHeights), new Set([24]), 'every line one line tall');
-  assert.deepEqual(seen.db, ['答应老王周五前报价', '{item} # 给老王报价（等财务）', '  {later 2026-12-20} ', '  {not_item} 他说不急', '  财务还没给数'], 'saved: the words changed, the kinds did not');
+  assert.deepEqual(seen.db, ['答应老王周五前报价', '{item} 给老王报价', '  {later 2026-12-20} ', '  {not_item} 他说不急，下周再问', '  财务还没给数'], 'saved: the response\'s words changed, the kinds did not');
   assert.deepEqual(seen.rows.map((r) => r.unsaved), [false, false, false, false, false]);
   assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
 });
@@ -1331,4 +1333,90 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.equal(nothing!.button, '');
   assert.equal(nothing!.open, false);
   assert.equal(nothing!.topBottom, 38);
+});
+
+test('step 23: pointing at an item shows its answers; one pressed writes an item block at the bottom of the page with the answer under it, and the panel and page show it at once', { skip }, async () => {
+  const { db, store } = scratch();
+  const DAY = 86_400_000;
+  const now = Date.now();
+  const quote = store.add(text('跟老王说了，周五前给他报价'), { now: now - 3 * DAY });
+  const run = store.add(text('让 Codex 拿旧库试一遍升级'), { now: now - 2 * DAY });
+  const ran = store.add(text('Codex 跑完了'), { now: now - DAY });
+  store.add(text('最后一句'), { now: now - 60_000 });
+  const ids = { quote: uuidv7(), run: uuidv7() };
+  handIn(store, {
+    basedOn: 0, seen: lastLseq(store),
+    items: [
+      { id: ids.quote, title: '给老王报价', progress: '等财务给数', why: '答应了' },
+      { id: ids.run, title: '旧库升级', progress: '跑完了', state: 'done', nextStep: '', why: '跑完了' },
+    ],
+    blocks: [
+      { item: ids.quote, block: quote.id, role: 'start', why: '原话' },
+      { item: ids.run, block: run.id, role: 'start', why: '原话' },
+      { item: ids.run, block: ran.id, role: 'result', why: '跑完了' },
+    ],
+  });
+  const rename: HandIn = { basedOn: 1, seen: -1, items: [{ id: ids.run, title: '旧库升级（第二轮）', progress: '还要再跑一次', why: '你说没办完' }] };
+  store.close();
+  const tomorrow = new Date(now + DAY);
+  const md = `${tomorrow.getMonth() + 1}月${tomorrow.getDate()}日`;
+  const ymd = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`;
+
+  const seen = await open(db, [
+    { caret: -1, at: 'end' }, { type: '，还有一句' }, // not saved yet when the answer is pressed
+    { answer: { title: '给老王报价', act: 'later', day: null } }, // 晚点 opens its days; Escape closes them
+    { answer: { title: '给老王报价', act: 'later', day: 0 } }, { peek: true }, // 0: put off to tomorrow
+    { answer: { title: '给老王报价', act: 'done' } }, // again, while its item block is the bottom of the page: under it
+    { answer: { title: '旧库升级', act: 'not_done' } }, { peek: true }, // 1
+    { key: 'z', meta: true }, // undo: your typing, never an answer
+    { caret: -1, at: 'end' }, { key: 'Enter' }, { key: 'Tab', shift: true }, { type: '再跑一次' }, // a line after that item block, not saved yet
+    { answer: { title: '旧库升级', act: 'later', day: 1 } }, // saved first: the bottom is that line now, so a new item block
+    { caret: 4, at: 'end' }, { type: 'X' }, { key: 'Backspace' }, // the item block's words: nothing
+    { caret: 5, at: 0 }, { key: 'Tab', shift: true }, // a response out of its item block: nothing
+    { caret: 6, at: 0 }, { key: 'Up', alt: true, shift: true }, // within it: moves
+    { wait: 800 },
+    { handIn: rename }, { wait: 500 }, { peek: true }, // 2: renamed by a review (seen: now): the item block's words follow
+    { wait: 800 },
+  ]);
+  const [first, second, third] = seen.answered as { acts: string[]; side: boolean; moved: boolean; wordsRight: number; pageTimeRight: number; days?: string[] | null; daysBelow?: boolean; daysOpen?: boolean; focused: boolean; caretLine: string | null }[];
+  assert.deepEqual(first!.acts, ['办完了', '晚点', '放下', '不是事项'], 'pointed at: its answers');
+  assert.equal(first!.side, false, 'in place of how long it has been quiet');
+  assert.equal(first!.moved, false, 'the row keeps its height');
+  assert.equal(first!.wordsRight, first!.pageTimeRight, 'the last one\'s words end where the page\'s times end');
+  assert.equal(first!.days!.length >= 2 && first!.days![0], `明天 ${ymd.slice(5)}`);
+  assert.equal(first!.days!.at(-1), '选一天');
+  assert.equal(first!.daysBelow, true, 'under the button');
+  assert.equal(first!.daysOpen, false, 'Escape closes them');
+  assert.equal(second!.daysOpen, false, 'a day picked closes them');
+  assert.equal(second!.focused, true, 'the caret stays in the page');
+  assert.deepEqual(third!.acts, ['办完了', '晚点', '放下', '不是事项'], 'put off: still answerable');
+  assert.deepEqual((seen.answered[3] as { acts: string[] }).acts, ['没办完'], 'done by a review: only not done');
+
+  const [later, after, renamed] = seen.panels;
+  assert.deepEqual(later!.rows.filter((r) => !/^[○●]/.test(r)).map((r) => r.split(' | ').slice(0, 2).join(' | ')), ['晚点 | 给老王报价', '办完 | 旧库升级'], 'put off at once, without a review');
+  assert.equal(later!.button, '晚点 1');
+  assert.equal(later!.actsShown, 0, 'the pointer away: no answers showing, only how long each has been quiet');
+  assert.deepEqual(after!.rows.filter((r) => !/^[○●]/.test(r)).map((r) => r.split(' | ').slice(0, 2).join(' | ')), ['事项 | 旧库升级'], 'done: off; not done: open again');
+  assert.deepEqual(renamed!.rows.filter((r) => !/^[○●]/.test(r)).map((r) => r.split(' | ').slice(0, 2).join(' | ')), ['晚点 | 旧库升级（第二轮）']);
+
+  assert.equal(second!.caretLine, '最后一句，还有一句', 'a press on an answer never moves the caret (no jump)');
+  const after2 = new Date(now + 2 * DAY);
+  const md2 = `${after2.getMonth() + 1}月${after2.getDate()}日`;
+  const ymd2 = `${after2.getFullYear()}-${String(after2.getMonth() + 1).padStart(2, '0')}-${String(after2.getDate()).padStart(2, '0')}`;
+  assert.deepEqual(view(seen.rows), [
+    '跟老王说了，周五前给他报价', '让 Codex 拿旧库试一遍升级', 'Codex 跑完了', '最后一句',
+    '事项给老王报价', `  办完了`, `  晚点再说 · ${md}`,
+    '事项旧库升级（第二轮）', '  没办完',
+    '再跑一次',
+    '事项旧库升级（第二轮）', `  晚点再说 · ${md2}`,
+  ], 'at the bottom of the page at once; the second answer under the same item block (moved up within it); after a line of yours, a new one; the words follow the title');
+  assert.deepEqual(seen.db, [
+    '跟老王说了，周五前给他报价', '让 Codex 拿旧库试一遍升级', 'Codex 跑完了', '最后一句',
+    '{item} 给老王报价', '  {done} ', `  {later ${ymd}} `,
+    '{item} 旧库升级（第二轮）', '  {not_done} ',
+    '再跑一次',
+    '{item} 旧库升级（第二轮）', `  {later ${ymd2}} `,
+  ], 'the typing saved before the answer, then taken back by undo; the answers written once; the copies saved');
+  assert.deepEqual(seen.rows.map((r) => r.unsaved), seen.rows.map(() => false));
+  assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
 });

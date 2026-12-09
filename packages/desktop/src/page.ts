@@ -31,7 +31,8 @@ export function kindOf(t: BlockType | null): { kind: Kind; props: Props } {
 /** How many rows the window gets at a time: at open, and each time it scrolls near the top. */
 export const CHUNK_ROWS = 100;
 
-const toRow = ({ block, depth }: OutlineRow): PageRow => {
+/** A block as the page holds it, `depth` levels in. */
+export const toRow = ({ block, depth }: OutlineRow): PageRow => {
   const type = typeOf(block);
   return {
     id: block.id,

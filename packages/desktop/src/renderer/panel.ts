@@ -13,8 +13,15 @@
 // step 17). It changes by itself when the main process sends a new panel (a
 // review handed in by Claude Code, a to-do ticked). Everything is text,
 // never HTML.
-import { PANEL_SHARE, type Found, type Panel, type PanelItem, type Settings, type SettingsPatch } from '../rows.ts';
-import { dayOf, whenOf } from './clock.ts';
+//
+// Step 23: an item's answers. Under the pointer, its row's right end (how
+// long it has been quiet) gives way to its buttons, the answers it can take
+// (`can`, worked out in main): 办完了, 晚点, 放下, 不是事项; 没办完 on one a
+// review judged done. 晚点 opens the days it can come back: tomorrow, the
+// day after, next Monday, or one picked. A press writes the answer into the
+// notes (main.ts: an item block at the bottom of the page, the response under it).
+import { PANEL_SHARE, type Answer, type AnswerRequest, type Found, type Panel, type PanelItem, type Settings, type SettingsPatch } from '../rows.ts';
+import { dayOf, weekdayOf, whenOf } from './clock.ts';
 
 export type PanelApi = { panel(): Promise<Panel>; onPanel(fn: (p: Panel) => void): void; setSettings(patch: SettingsPatch): Promise<Settings> };
 
@@ -38,6 +45,23 @@ export const PANE_MIN = 72;
 export function paneHeight(share: number, height: number, bar: number): number {
   const most = height - bar - PAGE_MIN;
   return Math.max(0, Math.min(Math.max(Math.round(share * height), PANE_MIN), most));
+}
+
+/** What an answer's button says. */
+export const ANSWER_WORDS: Record<Answer, string> = { done: '办完了', later: '晚点', drop: '放下', not_item: '不是事项', not_done: '没办完' };
+
+/** The day `k` days after `day` (YYYY-MM-DD). Calendar arithmetic, no zone. */
+export function addDays(day: string, k: number): string {
+  const [y, m, d] = day.split('-').map(Number) as [number, number, number];
+  return new Date(Date.UTC(y, m - 1, d + k)).toISOString().slice(0, 10);
+}
+
+/** The days 晚点 offers after `today`: tomorrow, the day after, and next Monday when it is neither. */
+export function laterDays(today: string): { word: string; day: string }[] {
+  const out = [{ word: '明天', day: addDays(today, 1) }, { word: '后天', day: addDays(today, 2) }];
+  const toMonday = 7 - weekdayOf(today); // Monday is 0
+  if (toMonday > 2) out.push({ word: '下周一', day: addDays(today, toMonday) });
+  return out;
 }
 
 /** A day as the panel says it: 12-11, with the year when it is not this year's. */
@@ -84,6 +108,7 @@ function blockRow(mark: Mark, cls: string, f: Found & { gone?: true }): HTMLElem
 
 // An item: its row with its tag, then its blocks on a thread hanging from
 // the tag (page.css): where it started a hollow dot, what came later solid.
+// Its answers at its row's right end, shown under the pointer.
 function itemRows(item: PanelItem): HTMLElement[] {
   const now = [item.progress, item.due ? `${shortDay(item.due)} 要` : '', item.back ? `${shortDay(item.back)} 回来` : ''].filter(Boolean).join(' · ');
   // Closed by a review: grey, its tag how; a press goes to the block that says so.
@@ -93,12 +118,22 @@ function itemRows(item: PanelItem): HTMLElement[] {
     [el('span', 'title', item.title), ...(now ? [el('span', 'now', now)] : [])],
     item.quiet > 0 ? `${item.quiet} 天没动静` : '', to);
   head.dataset.item = item.id;
+  if (item.can.length) {
+    const acts = el('span', 'acts');
+    for (const a of item.can) {
+      const b = el('button', 'act', ANSWER_WORDS[a]);
+      b.type = 'button';
+      b.dataset.answer = a;
+      acts.append(b);
+    }
+    head.append(acts);
+  }
   const g = el('div', 'group');
   g.append(head, ...(item.start ? [blockRow({ dot: 'start' }, 'start', item.start)] : []), ...item.after.map((f) => blockRow({ dot: 'after' }, 'after', f)));
   return [g];
 }
 
-export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: (id: string) => boolean): { button: HTMLButtonElement; redraw(): void; update(s: Settings): void } {
+export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: (id: string) => boolean, answer: (req: AnswerRequest) => void): { button: HTMLButtonElement; redraw(): void; update(s: Settings): void; show(p: Panel): void } {
   const top = document.querySelector<HTMLElement>('.topbar')!;
   const bar = top.querySelector<HTMLElement>('.bar')!;
   const root = document.documentElement;
@@ -115,7 +150,11 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
   const rows = el('div', 'rows');
   list.append(rows);
   const grip = el('div', 'grip');
-  pane.append(list, grip);
+  // 晚点's days: one list, put under the button that opened it.
+  const days = el('div', 'days');
+  days.setAttribute('role', 'menu');
+  days.hidden = true;
+  pane.append(list, grip, days);
   top.append(pane);
 
   let shown = first;
@@ -142,7 +181,50 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     at = next;
     placed = true;
   };
+  // 晚点's days for item `id`, under `b`: tomorrow, the day after, next
+  // Monday, or a day picked (the system's date picker, from tomorrow on).
+  let choosing: HTMLElement | null = null; // the row whose days are open
+  const closeDays = () => {
+    days.hidden = true;
+    choosing?.classList.remove('choosing');
+    choosing = null;
+  };
+  const openDays = (id: string, b: HTMLElement) => {
+    closeDays();
+    const today = dayOf(Date.now());
+    const pick = (day: string) => { closeDays(); answer({ item: id, answer: 'later', day }); };
+    const items = laterDays(today).map(({ word, day }) => {
+      const o = el('button', 'day');
+      o.type = 'button';
+      o.setAttribute('role', 'menuitem');
+      o.append(el('span', 'word', word), el('span', 'date', shortDay(day)));
+      o.addEventListener('click', () => pick(day));
+      return o;
+    });
+    const other = el('label', 'day other');
+    other.setAttribute('role', 'menuitem');
+    const input = el('input', 'date-input');
+    input.type = 'date';
+    input.min = addDays(today, 1);
+    input.addEventListener('change', () => { if (input.value && input.value > today) pick(input.value); });
+    other.append(el('span', 'word', '选一天'), input);
+    other.addEventListener('click', (e) => { if (e.target !== input) { e.preventDefault(); try { input.showPicker(); } catch { input.focus(); } } });
+    days.replaceChildren(...items, other);
+    choosing = b.closest<HTMLElement>('.row');
+    choosing?.classList.add('choosing');
+    days.hidden = false;
+    // Under the button, its right edges on the button's; above it when there is no room below.
+    const box = pane.getBoundingClientRect(), at = b.getBoundingClientRect();
+    days.style.right = `${box.right - at.right}px`;
+    const below = at.bottom + 4 - box.top;
+    days.style.top = at.bottom + 4 + days.offsetHeight <= window.innerHeight ? `${below}px` : `${at.top - 4 - days.offsetHeight - box.top}px`;
+  };
+  window.addEventListener('mousedown', (e) => { if (choosing && !days.contains(e.target as Node) && !(e.target as HTMLElement).closest?.('.act[data-answer="later"]')) closeDays(); }, true);
+  window.addEventListener('keydown', (e) => { if (choosing && e.key === 'Escape') { e.preventDefault(); closeDays(); } }, true);
+  list.addEventListener('scroll', closeDays, { passive: true });
+
   const draw = () => {
+    closeDays();
     // Each part a word and its number: the number in ink, the word a step lighter.
     button.replaceChildren(...buttonWords(shown).map((w) => {
       const [word, n] = w.split(' ') as [string, string];
@@ -169,9 +251,19 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
   });
   rows.addEventListener('mousedown', (e) => {
     e.preventDefault(); // the caret stays where it was until the jump moves it
+    if ((e.target as HTMLElement).closest('.acts')) return; // an answer, on its click
     const r = (e.target as HTMLElement).closest<HTMLElement>('.row[data-id]');
     if (r) go(r.dataset.id!);
   });
+  rows.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('.act');
+    const id = b?.closest<HTMLElement>('.row')?.dataset.item;
+    if (!b || !id) return;
+    const a = b.dataset.answer as Answer;
+    if (a === 'later') { if (choosing === b.closest('.row')) closeDays(); else openDays(id, b); }
+    else answer({ item: id, answer: a });
+  });
+  days.addEventListener('mousedown', (e) => { if (!(e.target instanceof HTMLInputElement)) e.preventDefault(); }); // the caret stays in the page
 
   // Its bottom edge, dragged, sets its height; kept when let go.
   grip.addEventListener('mousedown', (e) => {
@@ -198,6 +290,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
   return {
     button,
     redraw: draw,
+    show: (p) => { shown = p; draw(); },
     update: (next) => {
       if (document.body.dataset.resizing) return; // the drag's own value wins until it is let go
       s = next;

@@ -6,13 +6,14 @@ import { getSchema } from '@tiptap/core';
 import { EditorState, TextSelection, AllSelection, NodeSelection, type Command } from '@tiptap/pm/state';
 import { history, undo } from '@tiptap/pm/history';
 import { joinBackward, joinTextblockBackward, selectNodeBackward, deleteSelection } from '@tiptap/pm/commands';
-import { Store, text } from '@wastebook/core';
+import { Store, text, uuidv7, handIn, lastLseq } from '@wastebook/core';
+import { answerItem } from '../src/panel.ts';
 import { pageAfter, pageBefore } from '../src/page.ts';
 import { extensions } from '../src/renderer/editor.ts';
 import { rowsToDoc, readRows } from '../src/renderer/doc.ts';
-import { insertChunk, keepEdges, anchorOf, insertBelow, unloadAbove, unloadBelow, BOTTOM_OPEN } from '../src/renderer/load.ts';
+import { insertChunk, keepEdges, anchorOf, insertBelow, insertAtEnd, unloadAbove, unloadBelow, BOTTOM_OPEN } from '../src/renderer/load.ts';
 import { selectMore } from '../src/renderer/select.ts';
-import { savedFrom } from '../src/renderer/save-plan.ts';
+import { planSave, savedFrom, withBelow } from '../src/renderer/save-plan.ts';
 import type { PageChunk } from '../src/rows.ts';
 
 const schema = getSchema(extensions);
@@ -264,4 +265,42 @@ test('⌘A selects a bit more each time: the line, then its block with everythin
   let gone = st;
   deleteSelection(st, (t) => { gone = st.apply(t); });
   assert.deepEqual(lines(gone), ['前面', '乙'], 'delete takes that block and everything under it');
+});
+
+test('step 23: an answer\'s rows go in at the end of the page, or at the end of the item block they went under; then the page and the database agree', () => {
+  const st = new Store(':memory:');
+  st.setTimeZone('Asia/Shanghai');
+  const quote = st.add(text('跟老王说了，周五前给他报价'));
+  st.add(text('财务'), { parent: quote.id });
+  const item = uuidv7();
+  handIn(st, { basedOn: 0, seen: lastLseq(st), items: [{ id: item, title: '给老王报价', progress: '', why: '…' }], blocks: [{ item, block: quote.id, role: 'start', why: '…' }] });
+  const chunk = pageBefore(st, null, 100);
+  let state = stateOf(chunk);
+  state = state.apply(state.tr.setSelection(TextSelection.atEnd(state.doc)));
+  let saved = savedFrom([...chunk.context, ...chunk.rows]);
+  const caret = state.selection.head;
+  const take = (r: ReturnType<typeof answerItem>) => {
+    assert.ok(r.ok);
+    const tr = state.tr;
+    const chain = insertAtEnd(tr, r.parent, r.rows);
+    assert.ok(chain);
+    state = state.apply(tr);
+    saved = withBelow(saved, { parent: r.parent, rows: r.rows, atBottom: true }, chain);
+  };
+  take(answerItem(st, { item, answer: 'later', day: '2099-01-01' }));
+  take(answerItem(st, { item, answer: 'done' }));
+  assert.deepEqual(lines(state), whole(st), 'the page shows what the database holds');
+  assert.deepEqual(lines(state).slice(-3), ['给老王报价', '  ', '  '], 'the item block, its two responses under it');
+  assert.equal(state.selection.head, caret, 'the caret stays where it was');
+  assert.deepEqual(planSave(saved, readRows(state.doc)).batch.ops, [], 'nothing to save: the page knows they are saved');
+
+  // Not on the page, or folded: nothing goes in.
+  const tr = state.tr;
+  assert.equal(insertAtEnd(tr, 'not-on-the-page', [{ id: uuidv7(), depth: 1, text: '', createdAt: 0, rev: 1 }]), null);
+  assert.equal(insertAtEnd(tr, null, [{ id: quote.id, depth: 0, text: '', createdAt: 0, rev: 1 }]), null, 'already on the page');
+  const ib = readRows(state.doc).find((r) => r.text === '给老王报价')!;
+  const folded = state.apply(state.tr.setNodeAttribute(ib.pos, 'collapsed', true));
+  const t2 = folded.tr;
+  assert.equal(insertAtEnd(t2, ib.blockId, [{ id: uuidv7(), depth: 1, text: '', createdAt: 0, rev: 1 }]), null, 'its item block folded: nothing goes inside it');
+  assert.equal(tr.docChanged || t2.docChanged, false);
 });

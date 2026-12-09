@@ -4,9 +4,9 @@
 // with what the page needs to show where it came from. The page asks once, then gets it again whenever it changes
 // (`watchPanel`): a review handed in by Claude Code through wb, an answer,
 // a to-do ticked, a new day.
-import { answers, dayKey, shown, versions, type Block, type Store } from '@wastebook/core';
-import { foundUnder } from './page.ts';
-import type { Found, Panel, PanelItem } from './rows.ts';
+import { ANSWERS, answers, dayKey, respond, RespondError, shown, versions, type Block, type Store } from '@wastebook/core';
+import { foundUnder, toRow } from './page.ts';
+import type { AnswerRequest, AnswerResult, Found, Panel, PanelItem } from './rows.ts';
 
 const DAY = 86_400_000;
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / DAY); // YYYY-MM-DD parse as UTC midnight
@@ -73,9 +73,11 @@ export function readPanel(store: Store, now = Date.now()): Panel {
       const day = dayKey(madeAt.get(at) ?? 0, zone);
       if (daysBetween(day, today) >= CLOSED_DAYS) continue;
       const res = held.get(id)?.results ?? [];
+      const from = held.get(id)?.start;
+      const can = row.state === 'done' && from && see(store.get(from)) ? ['not_done' as const] : [];
       const results = res.map((b) => see(store.get(b), new Set(res))).filter((f) => f !== null).sort((a, b) => a.createdAt - b.createdAt);
       // Done with: no longer due, and only the blocks that say so.
-      closed.push({ id, title: row.title, progress: row.progress, due: null, start: null, after: results, quiet: 0, closed: { state: row.state, day } });
+      closed.push({ id, title: row.title, progress: row.progress, due: null, start: null, after: results, quiet: 0, closed: { state: row.state, day }, can });
       continue;
     }
     if (row.state !== 'open') continue;
@@ -88,7 +90,10 @@ export function readPanel(store: Store, now = Date.now()): Panel {
     for (const b of ids) onPanel.add(b);
     const last = (store.db.prepare(LAST_SQL).get(store.spaceId, JSON.stringify(ids)) as { last: number | null }).last
       ?? Math.max(0, ...ids.map((b) => store.get(b)?.createdAt ?? 0));
-    const item: PanelItem = { id, title: row.title, progress: row.progress, due: row.due, start, after, quiet: last ? Math.max(0, daysBetween(dayKey(last, zone), today)) : 0 };
+    const item: PanelItem = {
+      id, title: row.title, progress: row.progress, due: row.due, start, after, quiet: last ? Math.max(0, daysBetween(dayKey(last, zone), today)) : 0,
+      can: start && !('gone' in start) ? ['done', 'later', 'drop', 'not_item'] : [],
+    };
     const a = said.get(id);
     if (a?.answer === 'later' && a.day !== null && a.day > today) later.push({ ...item, back: a.day });
     else open.push(item);
@@ -105,6 +110,39 @@ export function readPanel(store: Store, now = Date.now()): Panel {
     if (f) todos.push(f);
   }
   return { version: n, open, later, closed, todos };
+}
+
+/**
+ * Each of these items' titles as the panel has them now (step 23): what
+ * their item blocks' words copy. An item off the panel keeps the title it
+ * had last; one the panel never had is left out.
+ */
+export function itemTitles(store: Store, ids: string[]): [string, string][] {
+  const items = shown(store, versions(store)[0]?.n ?? 0).items;
+  return ids.flatMap((id) => { const t = items.get(id)?.title; return t ? [[id, t] as [string, string]] : []; });
+}
+
+/**
+ * Write the answer the page sent (step 23, core's `respond`): an item block
+ * at the bottom of the page with the response under it, or the response
+ * under the item block already there. Anything but an answer core knows, for
+ * an item id, with a day only for later, is refused before the store sees it.
+ */
+export function answerItem(store: Store, req: unknown, now = Date.now()): Omit<Extract<AnswerResult, { ok: true }>, 'panel'> | Extract<AnswerResult, { ok: false }> {
+  const r = req as { item?: unknown; answer?: unknown; day?: unknown } | null;
+  if (typeof r !== 'object' || r === null || typeof r.item !== 'string' || !(ANSWERS as readonly unknown[]).includes(r.answer)
+    || (r.answer === 'later' ? typeof r.day !== 'string' : r.day !== undefined) || Object.keys(r).some((k) => !['item', 'answer', 'day'].includes(k))) {
+    return { ok: false, reason: 'answer' };
+  }
+  try {
+    const { itemBlock, response, made } = respond(store, { item: r.item, answer: r.answer as AnswerRequest['answer'], ...(r.answer === 'later' ? { day: r.day as string } : {}) }, now);
+    return made
+      ? { ok: true, parent: null, rows: [toRow({ block: itemBlock, depth: 0 }), toRow({ block: response, depth: 1 })] }
+      : { ok: true, parent: itemBlock.id, rows: [toRow({ block: response, depth: 1 })] };
+  } catch (e) {
+    if (e instanceof RespondError) return { ok: false, reason: e.reason };
+    throw e;
+  }
 }
 
 /**

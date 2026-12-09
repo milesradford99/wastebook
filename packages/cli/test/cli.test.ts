@@ -95,6 +95,20 @@ test('move refuses to put a block inside itself', () => {
   assert.throws(() => wb('move', a.ref, '--under', a1.ref), (e: { stderr: string }) => /inside itself/.test(e.stderr));
 });
 
+test('move refuses to take a response out of its item block (step 23): to take an answer back, rm it', async () => {
+  const { Store, text, uuidv7 } = await import('@wastebook/core');
+  const db = join(mkdtempSync(join(tmpdir(), 'wb-')), 'cli.db');
+  const st = new Store(db);
+  const start = st.add(text('答应老王'));
+  const ib = st.add(text('给老王报价'), { kind: 'item', props: { item: uuidv7(), start: start.id } });
+  const r = st.add(text(''), { parent: ib.id, kind: 'response', props: { answer: 'done' } });
+  st.close();
+  const run = (...args: string[]) => execFileSync(process.execPath, [main, ...args], { env: { ...process.env, WASTEBOOK_DB: db }, encoding: 'utf8' });
+  assert.throws(() => run('move', r.id.slice(-6), '--top'), (e: { stderr: string; status: number }) => e.status === 2 && /stays under its item block.*Nothing was written/.test(e.stderr));
+  run('move', ib.id.slice(-6), '--under', start.id.slice(-6)); // its item block moves, the response with it
+  assert.match(run('tail'), /\{item from [0-9a-f]{6}\} 给老王报价\n.*\{done\}/);
+});
+
 test('search prints matching lines, newest first', () => {
   const wb = cli();
   wb('add', '登录页重构交给 Codex 了');

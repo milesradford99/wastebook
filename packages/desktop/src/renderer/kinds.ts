@@ -19,6 +19,7 @@ import type { Node as PMNode } from '@tiptap/pm/model';
 import type { Answer, BlockType } from '../rows.ts';
 import { sameType } from './doc.ts';
 import { selectedBlocks } from './outline.ts';
+import { LOADING } from './load.ts';
 
 /** The kind a line's start asks for, typed in full with the space after it; null if none. */
 export function typeFromMarker(marker: string): BlockType | null {
@@ -151,6 +152,67 @@ export const keepFixed = new Plugin({
   }),
 });
 
+/** Transaction meta: this change copies items' titles into their item blocks (step 23, titles.ts), the one edit of their words. */
+export const TITLE_COPY = 'wastebook-title-copy';
+
+// Item blocks and responses on the page, by block id: an item block's line,
+// and the block each response sits in.
+function fixedOf(doc: PMNode): { words: Map<string, { node: PMNode; pos: number }>; under: Map<string, string | null> } {
+  const words = new Map<string, { node: PMNode; pos: number }>();
+  const under = new Map<string, string | null>();
+  doc.descendants((n, pos, parent) => {
+    if (n.type.name === 'line') return false;
+    const id = n.attrs.blockId as string | null;
+    const type = n.attrs.blockType as BlockType | null | undefined;
+    if (id && type?.kind === 'item' && n.type.name === 'block') words.set(id, { node: n.firstChild!, pos: pos + 1 });
+    if (id && type?.kind === 'response') under.set(id, (parent?.attrs.blockId as string | null | undefined) ?? null);
+    return true;
+  });
+  return { words, under };
+}
+
+/**
+ * Step 23 (ADR 0004 decision 4): an item block's words are its item's
+ * title, copied; they are not yours to edit. Delete the whole block (that
+ * takes back what is under it), never part of its words: no typing, marks,
+ * Enter, joins or cuts in them, and nothing of them left in another block.
+ * Its words change only to follow the title (`TITLE_COPY`) or as the page
+ * loads and unloads. Refused here, whatever the command.
+ */
+export const keepItemWords = new Plugin({
+  filterTransaction: (tr) => {
+    if (!tr.docChanged || tr.getMeta(TITLE_COPY) || tr.getMeta(LOADING)) return true;
+    const before = fixedOf(tr.before).words;
+    if (before.size === 0) return true;
+    const after = fixedOf(tr.doc).words;
+    for (const [id, { node, pos }] of before) {
+      const now = after.get(id);
+      if (now) { if (!now.node.content.eq(node.content)) return false; continue; }
+      // Gone: all of its words with it.
+      const from = pos + 1, to = pos + 1 + node.content.size;
+      if (to > from && tr.mapping.map(to, -1) > tr.mapping.map(from, 1)) return false;
+    }
+    return true;
+  },
+});
+
+/**
+ * Step 23 (decided at its start): a response stays under the item block it
+ * answers. Out of it, it would stop answering without a word; so no move,
+ * indent, outdent or drag takes it out, and its item block is not deleted
+ * from around it. To take it back, delete it.
+ */
+export const keepAnswers = new Plugin({
+  filterTransaction: (tr) => {
+    if (!tr.docChanged || tr.getMeta(LOADING)) return true;
+    const before = fixedOf(tr.before).under;
+    if (before.size === 0) return true;
+    const after = fixedOf(tr.doc).under;
+    for (const [id, parent] of after) if (before.has(id) && before.get(id) !== parent) return false;
+    return true;
+  },
+});
+
 export const BlockKinds = Extension.create({
   name: 'blockKinds',
   addInputRules: () => [
@@ -176,6 +238,8 @@ export const BlockKinds = Extension.create({
   }),
   addProseMirrorPlugins: () => [
     keepFixed,
+    keepItemWords,
+    keepAnswers,
     // The box in front of a to-do's line. A decoration: never part of the
     // text, never saved. A press on it ticks or unticks the to-do, as an
     // ordinary edit (undo takes it back; autosave saves it).

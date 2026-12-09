@@ -131,6 +131,15 @@ const Block = Node.create({
           view.dispatch(tr.setSelection(TextSelection.create(tr.doc, at + 2)).scrollIntoView());
           return true;
         }
+        if ($from.parentOffset === lineNode.content.size && (blockNode.attrs.blockType as BlockType | null)?.kind === 'response') {
+          // Step 23: at the end of a response, empty or not: a new block right
+          // after it, under the same item block. The default would lift an
+          // empty one out of its item block, which keepAnswers refuses.
+          const at = $from.after(-1);
+          const tr = state.tr.insert(at, fresh());
+          view.dispatch(tr.setSelection(TextSelection.create(tr.doc, at + 2)).scrollIntoView());
+          return true;
+        }
         return split();
       },
       // A line break inside the block: the block's text holds a '\n' (shown

@@ -231,4 +231,21 @@ export type PanelItem = {
   id: string; title: string; progress: string; due: string | null;
   start: (Found & { gone?: true }) | null; after: Found[]; quiet: number; back?: string;
   closed?: { state: 'done' | 'dropped'; day: string };
+  // Step 23: the answers its buttons give, in order. Open (or put off):
+  // done, later, drop, not_item; done by a review: not_done; none when the
+  // block it started from was deleted (an item block holds it).
+  can: Answer[];
 };
+
+/** Step 23: an answer the page asks main to write (core's respond). `day` only, and always, for later. */
+export type AnswerRequest = { item: string; answer: Answer; day?: string };
+
+/**
+ * What an answer did. Written: the rows it put on the page, under `parent`
+ * (null: a new item block, at the bottom of the page, with its response;
+ * else the item block at the bottom it went under), and the panel now.
+ * Not written (core's RespondError): why.
+ */
+export type AnswerResult =
+  | { ok: true; parent: string | null; rows: PageRow[]; panel: Panel }
+  | { ok: false; reason: 'gone' | 'changed' | 'day' | 'start' | 'answer' };

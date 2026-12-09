@@ -480,6 +480,7 @@ if (cmd === 'add') {
     console.log(`moved  ${line(b)}`);
   } catch (e) {
     if (e instanceof NotFoundError) fail(`wb move: ${e.message}`);
+    if (e instanceof KindError) fail(`wb move: ${e.message}. Nothing was written.`); // a response out of its item block (step 23)
     if (e instanceof CycleError) {
       const why = e.target === id ? `${code} cannot go under itself` : `${ref(e.target)} sits inside ${code}`;
       fail(`wb move: that would put ${code} inside itself (${why}). Nothing was written.`);

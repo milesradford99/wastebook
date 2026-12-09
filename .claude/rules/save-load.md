@@ -26,6 +26,7 @@ paths:
 - `insertChunk` inserts before what the page holds (a stub that gets its line becomes a block by `ReplaceAroundStep`). `withChunk` adds the chunk to what is known saved. An opened stub is never folded.
 - Unloading is not deleting: trim only when clean, and `forget` the blocks that left, or the next save deletes them. Unloading above turns the blocks the first kept row sits in into stubs; below deletes after the last kept row. Undo items whose rows left are dropped by mapping (the accepted limit, ADR 0002). While dragging, the window loads but never trims.
 - While rows below are unloaded (`BOTTOM_OPEN`), `insertBelow` appends at the ends of the blocks along the bottom edge.
+- Rows written at the bottom by someone else (step 23: an answer's item block and response) go in through `takeIn` (`insertAtEnd`): only while the page holds its bottom, under a block on the page that is not folded (or at the end), as a loading transaction; autosave learns them as saved (`tookBelow`), or the next save adds them again.
 - When the caret's row leaves the page, the editor lets go of it (blur, clear the DOM selection) and `steady` remembers where it was (`lost`, only if the editor had the focus). A key that types (a character, or `Process` for an input method) while nothing has the focus jumps back there (`jump(id, offset)`); Enter, Backspace and Delete jump back and do nothing else.
 - `body[data-top]` / `[data-bottom]` say whether the window holds the top / bottom; `body[data-loading]` is set while a chunk loads; `data-ready` once the first screen is in.
 

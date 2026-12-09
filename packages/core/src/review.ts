@@ -6,11 +6,11 @@
 // earlier version did, as one more version. The tables and their triggers are
 // migration 12 (store.ts); the triggers keep versions whole and unchanged,
 // and this file keeps them meaningful.
-import { BLOCK_ID, refsOf } from './content.ts';
+import { BLOCK_ID, refsOf, text } from './content.ts';
 import { uuidv7 } from './ids.ts';
-import type { Answer } from './kind.ts';
+import { ANSWERS, type Answer } from './kind.ts';
 import { PANEL_BLOCKS_SQL, PANEL_ITEMS_SQL, type Block, type Store } from './store.ts';
-import { dayOk } from './time.ts';
+import { dayKey, dayOk } from './time.ts';
 
 export const STATES = ['open', 'done', 'dropped', 'gone'] as const;
 export type State = (typeof STATES)[number];
@@ -406,4 +406,51 @@ export function sinceSeen(store: Store, seen: number, n: number): { changed: Map
     if (changed.get(id) !== 'deleted' && !referred.has(id)) for (const a of store.ancestors(id)) touch(a); // something new under it
   }
   return { changed, referred: [...referred], touched };
+}
+
+/**
+ * An answer that cannot be written; nothing was. `reason`: `gone`, the item
+ * is not on the panel; `changed`, it cannot take this answer now (it is
+ * closed, or not done); `day`, a later answer's day is missing or not after
+ * today; `start`, the block it started from was deleted; `answer`, no such answer.
+ */
+export class RespondError extends Error {
+  readonly reason: 'gone' | 'changed' | 'day' | 'start' | 'answer';
+  constructor(reason: RespondError['reason'], message: string) { super(message); this.reason = reason; }
+}
+
+/**
+ * The user answers an item on the panel (step 23, ADR 0004 decisions 4, 5
+ * and 7): their words go into the notes, never onto the panel. Right under
+ * an item block at the bottom of the page: the one already there for this
+ * item (`made: false`), or a new one, its words a copy of the item's title
+ * and holding the item and the block it started from. The item must be on
+ * the panel as the user sees it (`shown` at the newest version); `not_done`
+ * answers only an item done; `later` needs a day after today (in the notes'
+ * zone); any other only an open item. One transaction: both, or neither.
+ */
+export function respond(store: Store, r: { item: string; answer: Answer; day?: string }, now: number = Date.now()): { itemBlock: Block; response: Block; made: boolean } {
+  if (!(ANSWERS as readonly string[]).includes(r.answer)) throw new RespondError('answer', `no such answer: ${r.answer}`);
+  return store.transaction(() => {
+    const n = versions(store)[0]?.n ?? 0;
+    const p = shown(store, n);
+    const row = p.items.get(r.item);
+    if (!row || row.state === 'gone') throw new RespondError('gone', 'this item is not on the panel');
+    if (r.answer === 'not_done' ? row.state !== 'done' : row.state !== 'open') {
+      throw new RespondError('changed', r.answer === 'not_done' ? 'only an item done can be answered not done' : `this item is already ${row.state}`);
+    }
+    if (r.answer === 'later') {
+      if (r.day === undefined || !dayOk(r.day)) throw new RespondError('day', 'later needs its day, YYYY-MM-DD');
+      if (r.day <= dayKey(now, store.timeZone() ?? 'UTC')) throw new RespondError('day', 'later needs a day after today');
+    }
+    let start: string | null = null;
+    for (const [k, role] of p.blocks) if (role === 'start' && k.startsWith(`${r.item} `)) start = k.slice(r.item.length + 1);
+    const from = start === null ? undefined : store.get(start);
+    if (!from || from.deletedAt !== null || store.ancestors(from.id).some((b) => b.deletedAt !== null)) throw new RespondError('start', 'the block this item started from was deleted');
+    const bottom = store.tail(1)[0];
+    const same = bottom?.kind === 'item' && bottom.props.item === r.item;
+    const itemBlock = same ? bottom : store.add(text(row.title), { kind: 'item', props: { item: r.item, start: from.id }, now });
+    const response = store.add(text(''), { parent: itemBlock.id, kind: 'response', props: r.answer === 'later' ? { answer: 'later', day: r.day! } : { answer: r.answer }, now });
+    return { itemBlock, response, made: !same };
+  });
 }

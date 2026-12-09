@@ -5,7 +5,7 @@
 import { app, clipboard, ClipboardItem, Menu, nativeImage, nativeTheme, type MenuItem } from 'electron';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { Store, handIn, text, type HandIn } from '@wastebook/core';
+import { Store, handIn, lastLseq, text, type HandIn } from '@wastebook/core';
 import { openWindow } from '../src/app.ts';
 import { parseDevUrl } from '../src/dev-url.ts';
 import { pageBefore } from '../src/page.ts';
@@ -87,7 +87,12 @@ type Action =
   | { grip: number }
   | { handIn: HandIn }
   | { panelSays: string }
-  | { peek: true };
+  | { peek: true }
+  // Step 23: point at the panel's row for item `title`, note which answers
+  // show at its right and whether the row moved, then click `act`; for 晚点,
+  // note the days it offers and click the `day`-th (or Escape, with null).
+  | { answer: { title: string; act: string; day?: number | null } }
+  | { point: string }; // step 23: rest the pointer on the panel's row for this item (no click)
 
 // A block's kind as Markdown would start its line (step 16c): '## ', '[ ] ', '[x] ', '> ', or nothing for text.
 const mark = (r: { type?: { kind: string; level?: number; done?: boolean; answer?: string; day?: string } }): string =>
@@ -153,6 +158,7 @@ app.whenReady().then(async () => {
   // Step 18c: what the page shows of the settings, as of a `look` action.
   const looks: unknown[] = [];
   const panels: unknown[] = []; // step 22: per peek action
+  const answered: unknown[] = []; // step 23: per answer action
   const look = async () => ({
     pinned: win.isAlwaysOnTop(),
     themeSource: nativeTheme.themeSource,
@@ -254,7 +260,7 @@ app.whenReady().then(async () => {
     }
     if ('handIn' in a) {
       const st = new Store(process.env.WASTEBOOK_DB!);
-      try { handIn(st, a.handIn); } finally { st.close(); }
+      try { handIn(st, a.handIn.seen < 0 ? { ...a.handIn, seen: lastLseq(st) } : a.handIn); } finally { st.close(); } // seen -1: what the notes hold now
       continue;
     }
     if ('panelSays' in a) {
@@ -264,6 +270,60 @@ app.whenReady().then(async () => {
         if (Date.now() - t > 3000) throw new Error(`the panel's button says "${await says()}", not "${a.panelSays}"`);
         await sleep(25);
       }
+      continue;
+    }
+    if ('point' in a) {
+      const at = await js(`(() => { const r = [...document.querySelectorAll('.pane .row[data-item]')].find((x) => x.querySelector('.title')?.textContent === ${JSON.stringify(a.point)});
+        const b = r.getBoundingClientRect(); return { x: Math.round(b.left + 80), y: Math.round(b.top + b.height / 2) }; })()`);
+      wc.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
+      await sleep(80);
+      continue;
+    }
+    if ('answer' in a) {
+      const { title, act, day } = a.answer;
+      const row = `[...document.querySelectorAll('.pane .row[data-item]')].find((r) => r.querySelector('.title')?.textContent === ${JSON.stringify(title)})`;
+      const at = await js(`(() => { const r = ${row}; if (!r) throw new Error('no item ${title.replaceAll("'", '')} on the panel');
+        r.scrollIntoView({ block: 'nearest' }); const b = r.getBoundingClientRect(); return { x: Math.round(b.left + 80), y: Math.round(b.top + b.height / 2), h: Math.round(b.height) }; })()`);
+      wc.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
+      await sleep(60);
+      const hover = await js(`(() => { const r = ${row}; const shown = (e) => e && e.getBoundingClientRect().width > 0;
+        const b = [...r.querySelectorAll('.act')].find((x) => x.dataset.answer === ${JSON.stringify(act)});
+        const c = b && b.getBoundingClientRect();
+        const last = [...r.querySelectorAll('.act')].filter(shown).at(-1); const g = document.createRange(); if (last) g.selectNodeContents(last);
+        const top = [...document.querySelectorAll('.block:not(.stub)')].find((x) => !x.parentElement.closest('.block'));
+        return { acts: [...r.querySelectorAll('.act')].filter(shown).map((x) => x.textContent), side: shown(r.querySelector('.side')), h: Math.round(r.getBoundingClientRect().height),
+          wordsRight: last ? Math.round(g.getBoundingClientRect().right) : null, pageTimeRight: top ? Math.round(top.getBoundingClientRect().right) : null,
+          at: shown(b) ? { x: Math.round(c.left + c.width / 2), y: Math.round(c.top + c.height / 2) } : null }; })()`);
+      const rec: Record<string, unknown> = { acts: hover.acts, side: hover.side, moved: hover.h !== at.h, wordsRight: hover.wordsRight, pageTimeRight: hover.pageTimeRight };
+      answered.push(rec);
+      if (!hover.at) throw new Error(`no ${act} shown on ${title}`);
+      wc.sendInputEvent({ type: 'mouseMove', x: hover.at.x, y: hover.at.y });
+      wc.sendInputEvent({ type: 'mouseDown', x: hover.at.x, y: hover.at.y, button: 'left', clickCount: 1 });
+      wc.sendInputEvent({ type: 'mouseUp', x: hover.at.x, y: hover.at.y, button: 'left', clickCount: 1 });
+      await sleep(80);
+      if (day !== undefined) {
+        const days = await js(`(() => { const d = document.querySelector('.pane .days'); if (d.hidden) return null;
+          const box = d.getBoundingClientRect();
+          return { words: [...d.querySelectorAll('.day')].map((x) => [...x.querySelectorAll('.word, .date')].map((y) => y.textContent).join(' ')), top: Math.round(box.top),
+            at: [...d.querySelectorAll('.day')].map((x) => { const r = x.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; }) }; })()`);
+        rec.days = days?.words ?? null;
+        rec.daysBelow = days ? days.top >= hover.at.y : null;
+        if (days && day !== null) {
+          const p = days.at[day]!;
+          wc.sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y });
+          wc.sendInputEvent({ type: 'mouseDown', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+          wc.sendInputEvent({ type: 'mouseUp', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+        } else if (days) {
+          wc.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+          wc.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+        }
+        await sleep(80);
+        rec.daysOpen = await js(`!document.querySelector('.pane .days').hidden`);
+      }
+      rec.focused = await js(`document.activeElement?.classList.contains('ProseMirror') ?? false`);
+      rec.caretLine = await js(`(() => { const n = getSelection()?.anchorNode; return (n?.nodeType === 1 ? n : n?.parentElement)?.closest('.line')?.textContent ?? null; })()`);
+      wc.sendInputEvent({ type: 'mouseMove', x: 5, y: 600 }); // away
+      await settled();
       continue;
     }
     if ('peek' in a) {
@@ -319,6 +379,7 @@ app.whenReady().then(async () => {
           caretTop: (() => { const n = getSelection()?.anchorNode; const l = (n?.nodeType === 1 ? n : n?.parentElement)?.closest('.line'); return l ? Math.round(l.getBoundingClientRect().top) : null; })(),
           focused: document.activeElement?.classList.contains('ProseMirror') ?? false,
           caretLine: (() => { const n = getSelection()?.anchorNode; return (n?.nodeType === 1 ? n : n?.parentElement)?.closest('.line')?.textContent ?? null; })(),
+          actsShown: [...pane.querySelectorAll('.act')].filter((x) => x.getBoundingClientRect().width > 0).length, // step 23: answers showing
         };
       })()`));
       continue;
@@ -858,7 +919,7 @@ app.whenReady().then(async () => {
   const files = existsSync(join(dbDir, 'files')) ? readdirSync(join(dbDir, 'files')) : [];
   const settingsFile = existsSync(join(dbDir, 'settings.json')) ? JSON.parse(readFileSync(join(dbDir, 'settings.json'), 'utf8')) : null;
   const zone = (() => { const st = new Store(process.env.WASTEBOOK_DB!); try { return st.timeZone(); } finally { st.close(); } })();
-  console.log('SMOKE ' + JSON.stringify({ ...seen, looks, panels, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
+  console.log('SMOKE ' + JSON.stringify({ ...seen, looks, panels, answered, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
   app.quit();
 }).catch((e: Error) => {
   console.error(`SMOKE-FAILED ${e.message}`);

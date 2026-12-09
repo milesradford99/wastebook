@@ -12,7 +12,7 @@ import { loadLocal, parsePatch, saveLocal, type LocalSettings } from './settings
 import { appOf, defaultSkills, installSkill, skillStatus, type SkillSource } from './skill.ts';
 import { CHUNK_ROWS, dayStarts, foldRequest, openLink, pageAfter, pageAround, pageBefore, parseAnchor, parseFold, parseId, parseIds, refCounts, referrersOf, refTargets, searchBlocks } from './page.ts';
 import { applySave, parseBatch } from './save.ts';
-import { watchPanel } from './panel.ts';
+import { answerItem, itemTitles, watchPanel } from './panel.ts';
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
@@ -235,6 +235,20 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
   // wb from another process, an answer, a to-do ticked on the page).
   const panel = watchPanel(store, (p) => win?.webContents.send('panel:changed', p), opts.panelEvery);
   ipcMain.handle('panel:get', () => panel.read());
+  // Step 23: what the item blocks on the page copy, their items' titles now.
+  ipcMain.handle('panel:titles', (_e, ids: unknown) => itemTitles(store, parseIds(ids)));
+  // Step 23: an answer pressed on the panel. Synchronous, like save: the page
+  // saved what it had just before, and puts the rows this writes on itself
+  // right after, so nothing may be typed between. The panel comes back with
+  // them, read now: the item leaves it at once.
+  ipcMain.on('panel:answer', (e, req: unknown) => {
+    try {
+      const r = answerItem(store, req);
+      e.returnValue = r.ok ? { ...r, panel: panel.read() } : r;
+    } catch (err) {
+      e.returnValue = { ok: false, reason: 'gone', error: (err as Error).message };
+    }
+  });
 
   win = new BrowserWindow({
     width: 760,
