@@ -247,9 +247,11 @@ export function checkReview(store: Store, h: HandIn, naming: Naming = {}): Revie
     if (seenBlocks.has(k)) return problem(at, `${nameBlock(c.block)} on ${nameItem(c.item)} twice; say it once`);
     seenBlocks.add(k);
     const before = base.blocks.get(k) ?? null;
-    if (before === c.role) return problem(at, c.role === null ? `${nameBlock(c.block)} is not on ${nameItem(c.item)}` : `changes nothing; leave it out`);
+    // Step 25: a review may say again what the user's button says (its row is then written too).
+    const tied = (c.role === 'start' && base.ties.started.get(c.item) === c.block) || (c.role === 'mention' && !!base.ties.added.get(c.item)?.has(c.block));
+    if (before === c.role && !tied) return problem(at, c.role === null ? `${nameBlock(c.block)} is not on ${nameItem(c.item)}` : `changes nothing; leave it out`);
     // Step 25: what the user said with a button stays (ties.ts).
-    if (base.ties.started.get(c.item) === c.block) return problem(at, `the user started ${nameItem(c.item)} from ${nameBlock(c.block)} (New item): it stays its start`);
+    if (base.ties.started.get(c.item) === c.block && c.role !== 'start') return problem(at, `the user started ${nameItem(c.item)} from ${nameBlock(c.block)} (New item): it stays its start`);
     if (c.role === null && base.ties.added.get(c.item)?.has(c.block)) return problem(at, `the user put ${nameBlock(c.block)} on ${nameItem(c.item)} (Add to item): it stays on it`);
     if (c.role !== null && base.ties.notPart.get(c.item)?.has(c.block)) return problem(at, `the user said ${nameBlock(c.block)} is not part of ${nameItem(c.item)}: it stays off it`);
     resultBlocks.set(k, c.role);

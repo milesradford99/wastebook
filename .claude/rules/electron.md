@@ -16,7 +16,7 @@ paths:
 - No top-level `await` in an Electron entry file (`ready` fires only after it loads): use `app.whenReady().then(...)`.
 - The built page loads from `file://`: its paths stay relative (`base: './'`). The CSP in `index.html` allows only the app's scripts and styles, and images only from `wb-file:`. Never add `file:`, `'unsafe-inline'` or `'unsafe-eval'`.
 - The window never navigates (`will-navigate` refused; in dev, only a reload of the dev URL). Links open only through `openLink` (page.ts), which checks `linkOk` again; `shell.openExternal` is called nowhere else.
-- `save`, `page:fold`, `page:around`, `panel:answer` and `panel:withdraw` (step 23) are synchronous IPC (`sendSync`) on purpose. Their handlers must always set `returnValue`, or the page hangs. `panel:answer` takes only `{ item, answer, day?, words? }` (words ≤ `WORDS_MAX`), `panel:withdraw` only `{ item, response }` (`answerItem` / `withdrawItem` check them before core sees them).
+- `save`, `page:fold`, `page:around`, `panel:answer` and `panel:withdraw` (step 23) are synchronous IPC (`sendSync`) on purpose. Their handlers must always set `returnValue`, or the page hangs. `panel:answer` takes only `{ item, answer, day?, words? }` (words ≤ `WORDS_MAX`), `panel:withdraw` only `{ item, response }` (`answerItem` / `withdrawItem` check them before core sees them). `panel:act` (steps 24 and 25) is synchronous too and takes only `{ act: 'comment', item, words }`, `{ act: 'add' | 'not_part', item, block }` or `{ act: 'new', block }` (`actOn`, panel.ts). `page:items`, `page:stories`, `page:followUps` only read.
 
 ## Dev server
 

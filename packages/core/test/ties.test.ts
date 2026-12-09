@@ -95,6 +95,7 @@ test('另起事项: an item the panel shows at once, untitled, from that block; 
   assert.match(review(s, { items: [{ id: item, title: '要数', why: '…' }], blocks: [{ item, block: lunch.id, role: 'start', why: '…' }] }).join(), /2 start blocks/);
   assert.match(review(s, { items: [{ id: item, state: 'gone', title: '要数', why: '不是事' }] }).join(), /not gone unless/);
   assert.deepEqual(review(s, { items: [{ id: item, title: '问财务要数', why: '你起的' }] }), []);
+  assert.deepEqual(review(s, { items: [{ id: item, title: '问财务要数', why: '你起的' }], blocks: [{ item, block: money.id, role: 'start', why: '你起的' }] }), [], 'saying its start again is fine');
   handIn(s, { basedOn: top(s), seen: lastLseq(s), items: [{ id: item, title: '问财务要数', why: '你起的' }] }, { now: day(3, 12) });
   assert.equal(shown(s, top(s)).items.get(item)?.title, '问财务要数');
   assert.equal(role(s, item, money.id), 'start', 'still started there, read from the notes');

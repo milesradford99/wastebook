@@ -4,9 +4,9 @@
 // with what the page needs to show where it came from. The page asks once, then gets it again whenever it changes
 // (`watchPanel`): a review handed in by Claude Code through wb, an answer,
 // a to-do ticked, a new day.
-import { ANSWER_STATE, ANSWERS, answers, dayKey, respond, RespondError, shown, versions, withdraw, type Block, type Store } from '@wastebook/core';
+import { addToItem, ANSWER_STATE, ANSWERS, answers, BLOCK_ID, comment, dayKey, inSight, newItem, notPart, plainText, respond, RespondError, shown, versions, withdraw, type Answer, type Block, type Store } from '@wastebook/core';
 import { foundUnder, toRow } from './page.ts';
-import { WORDS_MAX, type AnswerRequest, type AnswerResult, type Found, type Panel, type PanelItem, type WithdrawResult } from './rows.ts';
+import { WORDS_MAX, type ActResult, type AnswerRequest, type AnswerResult, type FollowUp, type Found, type ItemTag, type Panel, type PanelItem, type Story, type WithdrawResult } from './rows.ts';
 
 const DAY = 86_400_000;
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / DAY); // YYYY-MM-DD parse as UTC midnight
@@ -95,6 +95,7 @@ export function readPanel(store: Store, now = Date.now()): Panel {
       closed.push({
         id, title: row.title, progress: row.progress, due: null, start: null, after: results, quiet: 0,
         closed: { state: row.state, day, by: yours ? 'you' : 'review', ...(yours ? { at: a.blockId } : {}) }, can, mine: ruling ? a.blockId : null,
+        say: row.state !== 'gone' && !!from && see(store.get(from)) !== null,
       });
       continue;
     }
@@ -112,6 +113,7 @@ export function readPanel(store: Store, now = Date.now()): Panel {
       id, title: row.title, progress: row.progress, due: row.due, start, after, quiet: last ? Math.max(0, daysBetween(dayKey(last, zone), today)) : 0,
       can: start && !('gone' in start) ? ['done', 'later', 'drop', 'not_item'] : [],
       mine: ruling ? a.blockId : null, // a not done no review has read yet
+      say: !!start && !('gone' in start),
     };
     if (a?.answer === 'later' && a.day !== null && a.day > today) later.push({ ...item, back: a.day, mine: a.blockId });
     else open.push(item);
@@ -224,4 +226,102 @@ export function watchPanel(store: Store, send: (p: Panel) => void, every = 2000)
   const timer = setInterval(() => { try { tick(); } catch { /* the database is closing; the next tick tries again */ } }, every);
   timer.unref();
   return { read, stop: () => clearInterval(timer) };
+}
+
+/**
+ * Write what the page sent besides an answer (steps 24 and 25): 写一句, or a
+ * block's 算进… / 不属于这件 / 另起事项 (core's comment, addToItem, notPart,
+ * newItem). Only those four shapes, with ids that look like ids and words of
+ * at most WORDS_MAX, reach core. The rows it put at the bottom of the page,
+ * as an answer's.
+ */
+export function actOn(store: Store, req: unknown, now = Date.now()): Omit<Extract<ActResult, { ok: true }>, 'panel'> | Extract<ActResult, { ok: false }> {
+  const r = req as Record<string, unknown> | null;
+  const id = (v: unknown): v is string => typeof v === 'string' && BLOCK_ID.test(v);
+  const keys = (...k: string[]) => Object.keys(r!).length === k.length && k.every((x) => x in r!);
+  const ok = typeof r === 'object' && r !== null && (
+    (r.act === 'comment' && keys('act', 'item', 'words') && id(r.item) && typeof r.words === 'string' && r.words.length <= WORDS_MAX)
+    || ((r.act === 'add' || r.act === 'not_part') && keys('act', 'item', 'block') && id(r.item) && id(r.block))
+    || (r.act === 'new' && keys('act', 'block') && id(r.block)));
+  if (!ok) return { ok: false, reason: 'answer' };
+  try {
+    if (r.act === 'new') return { ok: true, parent: null, rows: [toRow({ block: newItem(store, { block: r.block as string }, now).itemBlock, depth: 0 })] };
+    const w = r.act === 'comment' ? comment(store, { item: r.item as string, words: r.words as string }, now)
+      : (r.act === 'add' ? addToItem : notPart)(store, { item: r.item as string, block: r.block as string }, now);
+    return w.made
+      ? { ok: true, parent: null, rows: [toRow({ block: w.itemBlock, depth: 0 }), toRow({ block: w.block, depth: 1 })] }
+      : { ok: true, parent: w.itemBlock.id, rows: [toRow({ block: w.block, depth: 1 })] };
+  } catch (e) {
+    if (e instanceof RespondError) return { ok: false, reason: e.reason };
+    throw e;
+  }
+}
+
+// The panel as the page shows it, and how many item blocks each item has (live, in sight).
+function now_(store: Store) {
+  const p = shown(store, versions(store)[0]?.n ?? 0);
+  const follow = new Map<string, number>();
+  for (const r of store.db.prepare(`SELECT id, json_extract(props, '$.item') AS item FROM blocks WHERE space_id = ? AND kind = 'item' AND deleted_at IS NULL`).all(store.spaceId) as { id: string; item: string }[]) {
+    if (inSight(store, store.get(r.id))) follow.set(r.item, (follow.get(r.item) ?? 0) + 1);
+  }
+  return { p, follow };
+}
+
+/**
+ * Step 24, the way back (ADR 0004 decision 4: 往回): for each of these
+ * blocks that an item on the panel holds, the items, as its tag shows them.
+ * Worked out when asked, never stored. Blocks no item holds are left out.
+ */
+export function itemsOf(store: Store, ids: string[]): [string, ItemTag[]][] {
+  const want = new Set(ids);
+  const { p, follow } = now_(store);
+  const out = new Map<string, ItemTag[]>();
+  for (const [k, role] of p.blocks) {
+    if (role === null) continue;
+    const [item, block] = k.split(' ') as [string, string];
+    const row = p.items.get(item);
+    if (!want.has(block) || !row || row.state === 'gone') continue;
+    (out.get(block) ?? out.set(block, []).get(block)!).push({ item, title: row.title, follow: follow.get(item) ?? 0, ...(row.state === 'open' ? {} : { closed: true as const }) });
+  }
+  return [...out];
+}
+
+/**
+ * Step 24, the way forward (ADR 0004 decision 4: 往前): each of these items'
+ * blocks, as its item blocks' second line and what it opens show them: where
+ * it started first (gone: deleted since, its last words), then the rest,
+ * oldest first. An item the panel no longer has (gone) is left out.
+ */
+export function stories(store: Store, items: string[]): Story[] {
+  const want = new Set(items);
+  const { p } = now_(store);
+  const look = foundUnder(store);
+  const by = new Map<string, Story['blocks']>();
+  for (const [k, role] of p.blocks) {
+    if (role === null) continue;
+    const [item, block] = k.split(' ') as [string, string];
+    if (!want.has(item) || p.items.get(item)?.state === 'gone') continue;
+    const b = store.get(block);
+    if (!b) continue;
+    const f = { ...look(b, store.ancestors(b.id)), role, ...(inSight(store, b) ? {} : { gone: true as const }) };
+    (by.get(item) ?? by.set(item, []).get(item)!).push(f);
+  }
+  return [...by].map(([item, blocks]) => ({ item, blocks: blocks.sort((a, b) => (a.role === 'start' ? -1 : b.role === 'start' ? 1 : a.createdAt - b.createdAt)) }));
+}
+
+/**
+ * Step 24: an item's item blocks, newest first, each with what was said
+ * under it (answers by their kind, struck ones marked; comments and the
+ * buttons' blocks by their words): what its tag lists when pressed.
+ */
+export function followUps(store: Store, item: string): FollowUp[] {
+  const ibs = (store.db.prepare(`SELECT id FROM blocks WHERE space_id = ? AND kind = 'item' AND deleted_at IS NULL AND json_extract(props, '$.item') = ?
+    ORDER BY created_at DESC, rid DESC`).all(store.spaceId, item) as { id: string }[]).map((r) => store.get(r.id)!).filter((b) => inSight(store, b));
+  const kids = store.children(ibs.map((b) => b.id));
+  return ibs.map((b) => ({
+    id: b.id, createdAt: b.createdAt,
+    said: (kids.get(b.id) ?? []).map((c: Block) => ({
+      ...(c.kind === 'response' ? { answer: c.props.answer as Answer } : {}), ...(c.props.withdrawn ? { withdrawn: true as const } : {}), text: plainText(c.content),
+    })),
+  }));
 }

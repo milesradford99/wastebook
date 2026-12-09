@@ -12,7 +12,7 @@ import { loadLocal, parsePatch, saveLocal, type LocalSettings } from './settings
 import { appOf, defaultSkills, installSkill, skillStatus, type SkillSource } from './skill.ts';
 import { CHUNK_ROWS, dayStarts, foldRequest, openLink, pageAfter, pageAround, pageBefore, parseAnchor, parseFold, parseId, parseIds, refCounts, referrersOf, refTargets, searchBlocks } from './page.ts';
 import { applySave, parseBatch } from './save.ts';
-import { answerItem, withdrawItem, itemTitles, watchPanel } from './panel.ts';
+import { answerItem, withdrawItem, itemTitles, watchPanel, actOn, itemsOf, stories, followUps } from './panel.ts';
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
@@ -258,6 +258,23 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
       e.returnValue = { ok: false, reason: 'changed', error: (err as Error).message };
     }
   });
+
+  // Steps 24 and 25: 写一句, and a block's 算进… / 不属于这件 / 另起事项.
+  // Synchronous, as an answer is, for the same reason.
+  ipcMain.on('panel:act', (e, req: unknown) => {
+    try {
+      const r = actOn(store, req);
+      e.returnValue = r.ok ? { ...r, panel: panel.read() } : r;
+    } catch (err) {
+      e.returnValue = { ok: false, reason: 'gone', error: (err as Error).message };
+    }
+  });
+  // Step 24: both ends of an item, read when shown: the items blocks on the
+  // page are on (their tags), what item blocks on the page open onto, and an
+  // item's item blocks (what a tag lists).
+  ipcMain.handle('page:items', (_e, ids: unknown) => itemsOf(store, parseIds(ids)));
+  ipcMain.handle('page:stories', (_e, ids: unknown) => stories(store, parseIds(ids)));
+  ipcMain.handle('page:followUps', (_e, id: unknown) => followUps(store, parseId(id)));
 
   win = new BrowserWindow({
     width: 760,

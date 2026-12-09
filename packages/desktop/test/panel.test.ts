@@ -194,7 +194,7 @@ test('while ops keep coming in (typing), the panel is not read again; it is once
 
 test('the button\'s words, and the panel\'s height: its share of the window, leaving the page its room', async () => {
   const { buttonWords, paneHeight, PAGE_MIN, PANE_MIN } = await import('../src/renderer/panel.ts');
-  const item = { id: 'i', title: 't', progress: '', due: null, start: null, after: [], quiet: 0, can: [], mine: null };
+  const item = { id: 'i', title: 't', progress: '', due: null, start: null, after: [], quiet: 0, can: [], mine: null, say: false };
   const todo = { id: 'b', text: 'x', createdAt: 0 };
   assert.deepEqual(buttonWords({ version: 1, open: [item, item], later: [item], closed: [], todos: [todo] }), ['事项 2', '待办 1'], 'what is put off is not counted');
   assert.deepEqual(buttonWords({ version: 1, open: [], later: [], closed: [], todos: [todo] }), ['待办 1']);

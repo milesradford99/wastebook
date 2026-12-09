@@ -246,6 +246,8 @@ export type PanelItem = {
   // item's newest answer, while it still decides how the item shows (no
   // review has read it yet; a later one, while put off); else null.
   mine: string | null;
+  // Step 24: whether 写一句 is offered (its start block is still there; an item block holds it).
+  say: boolean;
 };
 
 /** The most a reason typed on the panel may hold (step 23); main refuses more. */
@@ -262,7 +264,36 @@ export type AnswerRequest = { item: string; answer: Answer; day?: string; words?
  */
 export type AnswerResult =
   | { ok: true; parent: string | null; rows: PageRow[]; panel: Panel }
-  | { ok: false; reason: 'gone' | 'changed' | 'day' | 'start' | 'answer' };
+  | { ok: false; reason: 'gone' | 'changed' | 'day' | 'start' | 'answer' | 'words' | 'block' };
+
+/**
+ * Steps 24 and 25: what the page asks main to write besides an answer
+ * (core's comment, addToItem, notPart, newItem): 写一句 on an item; and,
+ * from a block's menu, 算进… (put it on an item), 不属于这件 (take it off
+ * one), 另起事项 (start a new item from it).
+ */
+export type ActRequest =
+  | { act: 'comment'; item: string; words: string }
+  | { act: 'add'; item: string; block: string }
+  | { act: 'not_part'; item: string; block: string }
+  | { act: 'new'; block: string };
+
+/** What it did: as an answer's (rows at the bottom of the page, under `parent` or not; the panel now), or why not. */
+export type ActResult = AnswerResult;
+
+/**
+ * Step 24: an item a block is on, as the tag at the end of its line shows
+ * it: the item's title ('' before a review titles one the user started) and
+ * how many item blocks follow it up (each a time the user said something on it);
+ * `closed` when it is done or dropped (the tag is grey then).
+ */
+export type ItemTag = { item: string; title: string; follow: number; closed?: true }; // closed: done or dropped
+
+/** Step 24: an item, as its item blocks' second line shows it: its blocks, where it started first, then the rest, oldest first. */
+export type Story = { item: string; blocks: (Found & { role: 'start' | 'mention' | 'result'; gone?: true })[] };
+
+/** Step 24: one item block of an item, when it was written, and what was said under it (answers, by their kind; comments). */
+export type FollowUp = { id: string; createdAt: number; said: { answer?: Answer; withdrawn?: true; text: string }[] };
 
 /** Step 23: an answer to take back: the item, and its response (`PanelItem.mine`). */
 export type WithdrawRequest = { item: string; response: string };

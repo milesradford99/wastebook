@@ -95,7 +95,17 @@ type Action =
   // step's review): note what it says, type `words` into its field and press
   // Enter (撤回: click its button), or Escape with `cancel`.
   | { answer: { title: string; act: string; day?: number | null; words?: string; cancel?: true; hold?: true; by?: 'blur' | 'again' } } // hold: leave the block being written, `words` typed (for a screenshot); by: written by the field losing the focus (a press on the page), or the same button again, not Enter
-  | { point: string }; // step 23: rest the pointer on the panel's row for this item (no click)
+  | { point: string } // step 23: rest the pointer on the panel's row for this item (no click)
+  // Step 24: a real click on the number on the second line of the item
+  // block whose words are these (it opens or closes the rest of its thread); on the k-th item tag at the
+  // end of the row with these words (it lists the item's item blocks).
+  // Step 25: a real right click on the row with these words (its menu).
+  // Then a real click on the open menu's entry with these words. Each menu
+  // opened is noted (`menus`: its title, its entries).
+  | { story: string }
+  | { itag: { row: string; k?: number } }
+  | { rightClick: string }
+  | { pickMenu: string };
 
 // A block's kind as Markdown would start its line (step 16c): '## ', '[ ] ', '[x] ', '> ', or nothing for text.
 const mark = (r: { type?: { kind: string; level?: number; done?: boolean; answer?: string; day?: string } }): string =>
@@ -163,6 +173,7 @@ app.whenReady().then(async () => {
   const looks: unknown[] = [];
   const panels: unknown[] = []; // step 22: per peek action
   const answered: unknown[] = []; // step 23: per answer action
+  const menus: unknown[] = []; // step 24 and 25: per menu opened
   const look = async () => ({
     pinned: win.isAlwaysOnTop(),
     themeSource: nativeTheme.themeSource,
@@ -290,6 +301,27 @@ app.whenReady().then(async () => {
       }
       continue;
     }
+    if ('story' in a || 'itag' in a || 'rightClick' in a || 'pickMenu' in a) {
+      const lt = `(l) => { const c = l.cloneNode(true); c.querySelectorAll('.itags').forEach((x) => x.remove()); return c.textContent; }`;
+      const rowOf = (words: string) => `[...document.querySelectorAll('.block:not(.stub)')].find((b) => (${lt})(b.querySelector(':scope > .line')) === ${JSON.stringify(words)})`;
+      const target = 'story' in a ? `${rowOf(a.story)}?.querySelector(':scope > .story > .lead .n')`
+        : 'itag' in a ? `${rowOf(a.itag.row)}?.querySelectorAll(':scope > .line .itag')[${a.itag.k ?? 0}]`
+        : 'rightClick' in a ? `${rowOf(a.rightClick)}?.querySelector(':scope > .line')`
+        : `[...document.querySelectorAll('.follow-menu .item')].find((i) => i.querySelector('.words').textContent === ${JSON.stringify(a.pickMenu)})`;
+      const p = await js(`(() => { const e = ${target}; if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect();
+        return { x: Math.round(r.left + Math.min(20, r.width / 2)), y: Math.round(r.top + r.height / 2) }; })()`);
+      if (!p) throw new Error(`nothing to press for ${JSON.stringify(a)}`);
+      const button = 'rightClick' in a ? 'right' : 'left';
+      wc.sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y });
+      wc.sendInputEvent({ type: 'mouseDown', x: p.x, y: p.y, button, clickCount: 1 });
+      wc.sendInputEvent({ type: 'mouseUp', x: p.x, y: p.y, button, clickCount: 1 });
+      await sleep('pickMenu' in a ? 400 : 250); // a menu's entry writes, and the page reads both ends again (200 ms after)
+      if ('itag' in a || 'rightClick' in a) {
+        menus.push(await js(`(() => { const m = document.querySelector('.follow-menu'); return m ? { head: m.querySelector('.head')?.textContent ?? null,
+          entries: [...m.querySelectorAll('.item')].map((i) => [...i.querySelectorAll('.words, .where')].map((x) => x.textContent).join(' ')) } : null; })()`));
+      }
+      continue;
+    }
     if ('point' in a) {
       const at = await js(`(() => { const r = [...document.querySelectorAll('.pane .row[data-item]')].find((x) => x.querySelector('.title')?.textContent === ${JSON.stringify(a.point)});
         const b = r.getBoundingClientRect(); return { x: Math.round(b.left + 80), y: Math.round(b.top + b.height / 2) }; })()`);
@@ -363,7 +395,7 @@ app.whenReady().then(async () => {
       rec.draftOpen = await js(`!!document.querySelector('.pane .draft')`);
       rec.notice = await js(`document.querySelector('.notice')?.textContent ?? ''`); // a refusal shows here for a few seconds
       rec.focused = await js(`document.activeElement?.classList.contains('ProseMirror') ?? false`);
-      rec.caretLine = await js(`(() => { const n = getSelection()?.anchorNode; return (n?.nodeType === 1 ? n : n?.parentElement)?.closest('.line')?.textContent ?? null; })()`);
+      rec.caretLine = await js(`(() => { const n = getSelection()?.anchorNode; const l = (n?.nodeType === 1 ? n : n?.parentElement)?.closest('.line'); if (!l) return null; const c = l.cloneNode(true); c.querySelectorAll('.itags').forEach((x) => x.remove()); return c.textContent; })()`);
       wc.sendInputEvent({ type: 'mouseMove', x: 5, y: 600 }); // away
       await settled();
       continue;
@@ -872,7 +904,8 @@ app.whenReady().then(async () => {
     await sleep(60); // let the editor read the selection / handle the key
   }
 
-  const seen = await js(`({
+  // Step 24: a line's words without the item tags drawn at its end (follow.ts): those are read apart (ends).
+  const seen = await js(`(() => { const lt = (l) => { if (!l) return l; const c = l.cloneNode(true); c.querySelectorAll('.itags').forEach((x) => x.remove()); return c.textContent; }; return ({
     days: [...document.querySelectorAll('h2')].map((h) => h.dataset.day), // YYYY-MM-DD; the header reads 12月5日 周六 (step 18c)
     rows: [...document.querySelectorAll('.block:not(.stub)')].map((b) => {
       let depth = 0;
@@ -880,7 +913,7 @@ app.whenReady().then(async () => {
       const struck = (e) => e && getComputedStyle(e).textDecorationLine.includes('line-through');
       const line = b.querySelector(':scope > .line');
       // Step 23: an answer taken back: its words and its tag struck through, as drawn (only said when so).
-      return { depth, id: b.dataset.blockId || null, time: b.dataset.time || '', text: line.textContent, unsaved: b.classList.contains('unsaved'),
+      return { depth, id: b.dataset.blockId || null, time: b.dataset.time || '', text: lt(line), unsaved: b.classList.contains('unsaved'),
         ...(struck(line) && struck(line.querySelector('.tag')) ? { struck: true } : {}) };
     }),
     stubs: [...document.querySelectorAll('.stub')].map((b) => b.dataset.blockId),
@@ -888,7 +921,7 @@ app.whenReady().then(async () => {
     marked: [...document.querySelectorAll('.block:not(.stub) > .line')].map((line) => {
       const wrap = { STRONG: '**', EM: '*', S: '~~', CODE: '\u0060' };
       const walk = (n) => n.nodeType === 3 ? n.textContent : [...n.childNodes].map(walk).join('');
-      const out = (n) => n.nodeType === 3 ? n.textContent : (wrap[n.tagName] ?? '') + [...n.childNodes].map(out).join('') + (wrap[n.tagName] ?? '');
+      const out = (n) => n.nodeType === 3 ? n.textContent : n.classList?.contains('itags') ? '' : (wrap[n.tagName] ?? '') + [...n.childNodes].map(out).join('') + (wrap[n.tagName] ?? '');
       return [...line.childNodes].map(out).join('');
     }),
     // Each row's kind as Markdown would start it (step 16c), from what the page draws: the block's data-kind, and the box in front of a to-do.
@@ -901,7 +934,7 @@ app.whenReady().then(async () => {
     }),
     // Each row's line height in px (step 19: a tag in front must not make a line taller).
     lineHeights: [...document.querySelectorAll('.block:not(.stub) > .line')].map((l) => Math.round(l.getBoundingClientRect().height)),
-    editing: [...document.querySelectorAll('.line.editing')].map((l) => l.textContent), // the lines drawn as being edited
+    editing: [...document.querySelectorAll('.line.editing')].map((l) => lt(l)), // the lines drawn as being edited
     // Where each row's line starts, in em, from where a top-level line starts:
     // every level is 1.5em further in (drag.ts draws its drop line by that).
     indents: (() => {
@@ -912,12 +945,12 @@ app.whenReady().then(async () => {
     })(),
     folded: [...document.querySelectorAll('.block[data-folded]')].map((b) => {
       const line = b.querySelector(':scope > .line');
-      return { text: line.textContent, holds: b.querySelectorAll('.block').length };
+      return { text: lt(line), holds: b.querySelectorAll('.block').length };
     }),
     // Every bullet on the page: what it is (folded; open: holds blocks; leaf)
     // and whether it has a ring (folded, or the pointer is on it).
     bullets: [...document.querySelectorAll('.block:not(.stub)')].map((b) => ({
-      text: b.querySelector(':scope > .line').textContent,
+      text: lt(b.querySelector(':scope > .line')),
       kind: b.hasAttribute('data-folded') ? 'folded' : b.querySelector(':scope > .block') ? 'open' : 'leaf',
       ring: getComputedStyle(b, '::before').boxShadow !== 'none',
     })),
@@ -927,13 +960,13 @@ app.whenReady().then(async () => {
     toggles: [...document.querySelectorAll('.block > .toggle')].map((t) => {
       const line = t.parentElement.querySelector(':scope > .line').getBoundingClientRect();
       const r = t.getBoundingClientRect();
-      return { text: t.parentElement.querySelector(':scope > .line').textContent, state: t.dataset.state, shown: getComputedStyle(t).opacity === '1', left: r.right < line.left - 0.75 * parseFloat(getComputedStyle(t).fontSize) };
+      return { text: lt(t.parentElement.querySelector(':scope > .line')), state: t.dataset.state, shown: getComputedStyle(t).opacity === '1', left: r.right < line.left - 0.75 * parseFloat(getComputedStyle(t).fontSize) };
     }),
     path: [...document.querySelectorAll('.path > .crumb')].map((c) => ({ depth: Number(c.dataset.depth), time: c.dataset.time, text: c.textContent })),
     pathBottom: document.querySelector('.path')?.getBoundingClientRect().bottom ?? 0,
     // The first line whose bottom is below the path: the row you are reading at the top of the window.
     topRow: (() => { const y = document.querySelector('.path')?.getBoundingClientRect().bottom ?? 0;
-      return [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => l.getBoundingClientRect().bottom > y)?.textContent ?? null; })(),
+      return lt([...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => l.getBoundingClientRect().bottom > y)) ?? null; })(),
     images: document.querySelectorAll('img').length,
     // Step 17: per row, the words each reference shows (struck: '~~' around
     // them), the address of each link, and how many blocks refer to it; the
@@ -960,13 +993,21 @@ app.whenReady().then(async () => {
     atBottom: Math.abs(window.scrollY + window.innerHeight - document.documentElement.scrollHeight) < 2,
     notice: document.querySelector('.notice')?.textContent ?? '',
     page: { require: typeof require, process: typeof process, api: Object.keys(window.wastebook) },
-  })`);
+    // Step 24: each block's item tags (the way back) and an item block's second line, and its thread if open (the way forward).
+    ends: [...document.querySelectorAll('.block:not(.stub)')].flatMap((b) => {
+      const line = b.querySelector(':scope > .line');
+      const tags = [...line.querySelectorAll('.itag')].map((t) => t.textContent);
+      const story = b.querySelector(':scope > .story');
+      if (!tags.length && !story) return [];
+      return [{ text: lt(line), ...(tags.length ? { tags } : {}), ...(story ? { story: [...story.querySelector('.lead').children].map((x) => x.textContent).filter(Boolean).join(' | '), thread: [...story.querySelectorAll('.trow')].map((r) => (r.querySelector('.dot.start') ? '○ ' : '● ') + r.querySelector('.text').textContent) } : {}) }];
+    }),
+  }); })()`);
   // Step 18c: the settings file, the image files, and the time zone in the database.
   const dbDir = dirname(process.env.WASTEBOOK_DB!);
   const files = existsSync(join(dbDir, 'files')) ? readdirSync(join(dbDir, 'files')) : [];
   const settingsFile = existsSync(join(dbDir, 'settings.json')) ? JSON.parse(readFileSync(join(dbDir, 'settings.json'), 'utf8')) : null;
   const zone = (() => { const st = new Store(process.env.WASTEBOOK_DB!); try { return st.timeZone(); } finally { st.close(); } })();
-  console.log('SMOKE ' + JSON.stringify({ ...seen, looks, panels, answered, slides, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
+  console.log('SMOKE ' + JSON.stringify({ ...seen, looks, panels, answered, menus, slides, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
   app.quit();
 }).catch((e: Error) => {
   console.error(`SMOKE-FAILED ${e.message}`);

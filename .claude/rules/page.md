@@ -11,7 +11,7 @@ paths:
 - Shapes shared with the main process live in `rows.ts`, which imports nothing. `doc.ts` (rows ↔ document) is pure and tested in Node; keep DOM code out. Node tests build the schema with `getSchema(extensions)`.
 - Show block text with `textContent`, never `innerHTML`. Tiptap's `injectCSS` stays off (the CSP blocks inline styles); ProseMirror's CSS is in `page.css`. Position things with CSSOM (`el.style.left`), which the CSP allows.
 - Name our Tiptap extensions so they never clash with Tiptap's built-ins (`paste`, `keymap`, `commands`...): a clash is only a warning and which wins is undefined. The window tests fail on page warnings.
-- Day headers, times, fold toggles, to-do boxes, pictures and reference text are decorations or node views, never document content: never saved.
+- Day headers, times, fold toggles, to-do boxes, pictures and reference text are decorations or node views, never document content: never saved. So are the marks of steps 24 and 25 (follow.ts): the tags at a block's line end (`.itags`, which items it is on) and an item block's story line (`.story`). Tests read a line's words without `.itags` (`lt`, smoke-main.ts).
 
 ## Guards: never weaken
 

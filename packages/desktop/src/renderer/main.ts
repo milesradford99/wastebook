@@ -4,7 +4,7 @@
 // shows the blocks the top row sits in at the top of the window, and floats
 // the format bar over selected words.
 import type { EditorView } from '@tiptap/pm/view';
-import type { AnswerRequest, AnswerResult, Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus, WithdrawRequest, WithdrawResult } from '../rows.ts';
+import type { ActRequest, ActResult, AnswerRequest, AnswerResult, FollowUp, ItemTag, Story, Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus, WithdrawRequest, WithdrawResult } from '../rows.ts';
 import { SAVED, startAutosave, Unsaved } from './autosave.ts';
 import { rowsToDoc } from './doc.ts';
 import { createEditor, redrawTimes } from './editor.ts';
@@ -21,6 +21,7 @@ import { startRail } from './rail.ts';
 import { startPanel } from './panel.ts';
 import { startTitles } from './titles.ts';
 import { setType, WITHDRAWN } from './kinds.ts';
+import { follow, Follow, startFollow } from './follow.ts';
 
 declare global {
   interface Window {
@@ -54,6 +55,11 @@ declare global {
       answer(req: AnswerRequest): AnswerResult;
       titles(ids: string[]): Promise<[string, string][]>;
       withdraw(req: WithdrawRequest): WithdrawResult;
+      // Steps 24 and 25: 写一句 and a block's buttons (synchronous); both ends of an item.
+      act(req: ActRequest): ActResult;
+      items(ids: string[]): Promise<[string, ItemTag[]][]>;
+      stories(ids: string[]): Promise<Story[]>;
+      followUps(id: string): Promise<FollowUp[]>;
     };
   }
 }
@@ -71,6 +77,8 @@ const NOT_ANSWERED: Record<Extract<AnswerResult, { ok: false }>['reason'], strin
   day: '日子要在今天之后',
   start: '这件事项开头那块已删掉',
   answer: '没写成',
+  words: '没有字', // step 24: 写一句 with nothing in it (the panel never sends one)
+  block: '这一块不能这样算', // step 25: deleted meanwhile, or not on the item any more
 };
 // An answer not taken back: it is no longer the item's newest (a newer one, or a review, meanwhile).
 const NOT_WITHDRAWN = '这条回应已不是最新的';
@@ -87,10 +95,12 @@ async function start(): Promise<void> {
     // Step 23: an answer is written once the page is up (`answering`, below).
     let answering: ((req: AnswerRequest) => void) | null = null;
     let withdrawing: ((req: WithdrawRequest) => void) | null = null;
+    let acting: ((req: ActRequest) => void) | null = null;
     let editorView: EditorView | null = null;
     const panel = startPanel(api, await api.panel(), settings, (id) => refs.jump?.(id) ?? false, {
       answer: (req) => answering?.(req),
       withdraw: (req) => withdrawing?.(req),
+      comment: (req) => acting?.({ act: 'comment', ...req }),
       editorHasFocus: () => editorView?.hasFocus() ?? false,
       refocus: () => editorView?.focus(),
       // Where the caret's line ends on screen, while the editor has the focus: the panel never pushes it out of sight.
@@ -106,7 +116,7 @@ async function start(): Promise<void> {
       },
     });
     const chunk = await api.before(null);
-    const editor = createEditor(page, rowsToDoc(chunk.rows, chunk.context), [Unsaved]);
+    const editor = createEditor(page, rowsToDoc(chunk.rows, chunk.context), [Unsaved, Follow]);
     editorView = editor.view;
     const autosave = startAutosave(editor, chunk, window.wastebook, notice);
     const path = document.querySelector<HTMLElement>('.path')!;
@@ -136,14 +146,27 @@ async function start(): Promise<void> {
     // has it), then main writes the answer; its rows go on the page if the
     // page holds its bottom, and the panel is shown as it is now. Not while
     // an input method is composing: once it is done.
-    answering = (req) => {
-      if (editor.view.composing) { editor.view.dom.addEventListener('compositionend', () => setTimeout(() => answering!(req)), { once: true }); return; }
-      autosave.flush();
-      const r = api.answer(req);
-      if (!r.ok) { warn(NOT_ANSWERED[r.reason]); void api.panel().then((p) => panel.show(p)); return; } // what changed meanwhile, shown
-      panel.show(r.panel);
-      win.takeIn(r.parent, r.rows);
+    const writing = <R>(send: (req: R) => AnswerResult) => {
+      const go = (req: R): void => {
+        if (editor.view.composing) { editor.view.dom.addEventListener('compositionend', () => setTimeout(() => go(req)), { once: true }); return; }
+        autosave.flush();
+        const r = send(req);
+        if (!r.ok) { warn(NOT_ANSWERED[r.reason]); void api.panel().then((p) => panel.show(p)); return; } // what changed meanwhile, shown
+        panel.show(r.panel);
+        win.takeIn(r.parent, r.rows);
+        ends.check();
+      };
+      return go;
     };
+    answering = writing((req: AnswerRequest) => api.answer(req));
+    // Steps 24 and 25: 写一句, and a block's 算进… / 不属于这件 / 另起事项: written as an answer is.
+    acting = writing((req: ActRequest) => api.act(req));
+    follow.api = api;
+    follow.act = (req) => acting?.(req);
+    follow.jump = (id) => refs.jump?.(id) ?? false;
+    follow.panel = () => panel.current();
+    follow.flush = () => autosave.flush();
+    const ends = startFollow(editor, SAVED);
     // Step 23 (decided at its review): an answer taken back. Saved first, as
     // for an answer; main marks it withdrawn; on the page it is struck
     // through where it is (if loaded), outside undo, and autosave knows it as saved.
@@ -165,7 +188,7 @@ async function start(): Promise<void> {
     };
     // Step 23: item blocks' words follow their items' titles: now, after loads, and when the panel changes.
     const titles = startTitles(editor, api);
-    api.onPanel(() => titles.check());
+    api.onPanel(() => { titles.check(); ends.check(); });
     startRefs(editor, SAVED); // how many blocks refer to each block on the page; references' copies kept up to date
     await win.ready; // more, if that is not a screenful
   } catch (e) {

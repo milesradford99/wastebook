@@ -1303,3 +1303,66 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
 .tool.count .n { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .tool.count[aria-pressed="true"] { background: var(--hover); color: var(--muted); }
 .tool.count[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+
+/* Step 24: an item's two ends on the page (follow.ts). */
+/* The way back: after the words of a block an item holds, a small tag, always
+   there and faint: the item's title, and how many times it was followed up.
+   Inline, so it follows the words and the line keeps its height. */
+.itags { user-select: none; white-space: nowrap; }
+.itag {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  max-width: 12em;
+  margin-left: 0.6em;
+  padding: 0 0.5em;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  color: color-mix(in srgb, var(--accent) 55%, var(--muted));
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 18px;
+  vertical-align: 1px;
+  cursor: pointer;
+  opacity: 0.8;
+  transition: background-color 0.12s, color 0.12s, opacity 0.12s;
+}
+.itag .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.itag .n { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+.itag.closed { background: color-mix(in srgb, var(--muted) 10%, transparent); color: var(--muted); } /* done or dropped: grey, as the panel's closed tags */
+.itag:hover { opacity: 1; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+
+/* The way forward: an item block's second line, under its title: where the
+   item started (a hollow dot, as on the panel's thread; a press on its words
+   jumps there) and, when it has more, how many blocks it has in all: a press
+   on that opens the rest here, each a row on the thread, oldest first, its
+   time at the right where the page's times end. */
+.story { color: var(--muted); font-size: 13px; line-height: 24px; user-select: none; }
+.story .lead, .story .trow { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.story .dot { flex: none; position: relative; z-index: 1; width: var(--bullet-size); height: var(--bullet-size); border-radius: 50%; background: var(--bullet); }
+.story .dot.start { box-sizing: border-box; background: var(--bg); border: 1.25px solid var(--bullet); }
+.story .text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.story .text:hover { color: var(--ink); }
+.story .gone .text { text-decoration: line-through; cursor: default; }
+.story .gone .text:hover { color: var(--muted); }
+.story .words.empty { font-style: italic; }
+.story .above { font-size: 12px; opacity: 0.8; }
+.story .trow { color: var(--ink); }
+.story .n { flex: none; padding: 0 5px; border-radius: var(--radius); font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.story .n:hover { background: var(--hover); color: var(--ink); }
+.story.open .n { color: var(--accent); }
+.story .when { flex: none; margin-left: auto; color: var(--muted); opacity: var(--time-opacity); font-size: 12px; font-variant-numeric: tabular-nums; }
+.story .lead:hover .when, .story .trow:hover .when { opacity: 1; }
+.story .thread { position: relative; padding-bottom: 4px; }
+/* The thread runs from the second line's dot down to the last row's. */
+.story.open .lead::before, .story .thread::before { content: ''; position: absolute; left: calc(var(--bullet-size) / 2 - 0.5px); width: 1px; background: var(--rule); }
+.story.open .lead::before { top: 12px; bottom: 0; }
+.story .thread::before { top: 0; bottom: 16px; }
+
+/* Step 25: a block's menu (a right click) and what a tag lists: the box of
+   blocks to choose from (.picker), its rows plain words. */
+.follow-menu { width: auto; min-width: 180px; max-width: 400px; }
+.follow-menu.block-menu .item, .follow-menu.pick-item .item { padding: 5px 10px; }
+.follow-menu .item.quiet .words { color: var(--muted); }
+.follow-menu .item.chosen { background: color-mix(in srgb, var(--accent) 11%, transparent); }
+.pane .title.untitled { color: var(--muted); font-weight: 400; } /* step 25: started by the user, not titled yet: the words it started from */

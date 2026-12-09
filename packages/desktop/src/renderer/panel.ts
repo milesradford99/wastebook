@@ -28,6 +28,13 @@
 // the page, the response under it); taken back, it stays there, struck
 // through. The user's own done, 不办了 and 非事项 stay on the panel three
 // days, grey, as a review's do.
+//
+// Step 24 (decided at its start): 写一句, the first of an item's buttons,
+// grows the same block with no answer's tag: the user's words on the item,
+// written under its item block (core's comment). Enter or the field losing
+// the focus with words in it writes them; empty, nothing is written. Step
+// 25: an item the user started (另起事项) has no title until a review gives
+// it one; its row shows the words it started from, grey, in the title's place.
 import { PANEL_SHARE, WORDS_MAX, type Answer, type AnswerRequest, type Found, type Panel, type PanelItem, type Settings, type SettingsPatch, type WithdrawRequest } from '../rows.ts';
 import { dayOf, weekdayOf, whenOf } from './clock.ts';
 import { ANSWER_TAGS } from './kinds.ts';
@@ -60,6 +67,8 @@ export function paneHeight(share: number, height: number, bar: number): number {
 /** What an answer's button says: the page's tags (three characters each); and 撤回, which takes the user's newest back. */
 export const ANSWER_WORDS: Record<Answer, string> = ANSWER_TAGS;
 export const WITHDRAW_WORDS = '撤回';
+/** Step 24: the button that writes the user's own words on an item. */
+export const SAY_WORDS = '写一句';
 /** A closed item's tag (two characters, as every tag on the panel): how it was closed. */
 export const CLOSED_TAGS: Record<'done' | 'dropped' | 'gone', string> = { done: '办完', dropped: '不办', gone: '不算' };
 
@@ -130,12 +139,21 @@ function itemRows(item: PanelItem): HTMLElement[] {
   // Closed (by a review, or the user's own answer): grey, its tag how; a press goes to the block that says so.
   const [cls, tag] = item.closed ? ['item closed', CLOSED_TAGS[item.closed.state]] : item.back ? ['item later', '晚点'] : ['item', '事项'];
   const to = item.closed ? item.closed.at ?? item.after[0]?.id ?? null : item.start && !item.start.gone ? item.start.id : null;
+  // Step 25: not titled yet (the user started it): the words it started from, in the title's place; not again below.
+  const untitled = item.title === '' && item.start !== null;
+  const title = untitled ? el('span', 'title untitled', flat(item.start!.text)) : el('span', 'title', item.title);
   const head = row(cls, { tag },
-    [el('span', 'title', item.title), ...(now ? [el('span', 'now', now)] : [])],
+    [title, ...(now ? [el('span', 'now', now)] : [])],
     item.quiet > 0 ? `${item.quiet} 天没动静` : '', to);
   head.dataset.item = item.id;
-  if (item.can.length || item.mine) {
+  if (item.can.length || item.mine || item.say) {
     const acts = el('span', 'acts');
+    if (item.say) {
+      const b = el('button', 'act', SAY_WORDS);
+      b.type = 'button';
+      b.dataset.answer = 'comment';
+      acts.append(b);
+    }
     for (const a of item.can) {
       const b = el('button', 'act', ANSWER_WORDS[a]);
       b.type = 'button';
@@ -152,12 +170,12 @@ function itemRows(item: PanelItem): HTMLElement[] {
     head.append(acts);
   }
   const g = el('div', 'group');
-  g.append(head, ...(item.start ? [blockRow({ dot: 'start' }, 'start', item.start)] : []), ...item.after.map((f) => blockRow({ dot: 'after' }, 'after', f)));
+  g.append(head, ...(item.start && !untitled ? [blockRow({ dot: 'start' }, 'start', item.start)] : []), ...item.after.map((f) => blockRow({ dot: 'after' }, 'after', f)));
   return [g];
 }
 
 /** What the panel's answers need from the page (main.ts): write one, take one back, and the editor's focus (the box's field takes it, and gives it back). */
-export type PanelActs = { answer(req: AnswerRequest): void; withdraw(req: WithdrawRequest): void; editorHasFocus(): boolean; refocus(): void; caretBottom(): number | null };
+export type PanelActs = { answer(req: AnswerRequest): void; withdraw(req: WithdrawRequest): void; comment(req: { item: string; words: string }): void; editorHasFocus(): boolean; refocus(): void; caretBottom(): number | null };
 
 /**
  * How far along a slide of the panel's edge is, at `u` (0 to 1) of
@@ -174,7 +192,7 @@ export function spring(u: number): number {
 export const SLIDE_MS = 600;
 const CARET_ROOM = 24; // px kept under the caret's line when the panel pushes the page down
 
-export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: (id: string) => boolean, acts: PanelActs): { button: HTMLButtonElement; redraw(): void; update(s: Settings): void; show(p: Panel): void } {
+export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: (id: string) => boolean, acts: PanelActs): { button: HTMLButtonElement; redraw(): void; update(s: Settings): void; show(p: Panel): void; current(): Panel } {
   const top = document.querySelector<HTMLElement>('.topbar')!;
   const bar = top.querySelector<HTMLElement>('.bar')!;
   const root = document.documentElement;
@@ -309,7 +327,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
   // nothing (fourth round: a second press was not a thing anyone would
   // guess): the block it takes back is struck through where the panel shows
   // it, and taken back.
-  type Draft = { id: string; answer: Answer | 'withdraw'; response?: string; day?: string; refocus: boolean; row: HTMLElement; inPlace?: true; why: HTMLInputElement | null; button: HTMLElement; sent?: true };
+  type Draft = { id: string; answer: Answer | 'withdraw' | 'comment'; response?: string; day?: string; refocus: boolean; row: HTMLElement; inPlace?: true; why: HTMLInputElement | null; button: HTMLElement; sent?: true };
   const filled = (d: Draft) => (d.why?.value.trim() ?? '') !== '';
   let draft: Draft | null = null;
   let stale = false; // a panel came while drafting: drawn once it ends, so the field is never pulled from under the caret
@@ -328,6 +346,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
   const write = (d: Draft, back: boolean, now = false) => {
     if (d.sent || draft !== d) return;
     if (d.answer === 'later' && !d.day) { closeDraft(back); return; }
+    if (d.answer === 'comment' && !filled(d)) { closeDraft(back); return; } // step 24: no words, nothing to write
     d.sent = true;
     const words = d.why?.value.trim() ?? '';
     const { id, answer, response, day } = d;
@@ -337,6 +356,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
       gone = true;
       if (draft === d) closeDraft(back);
       if (answer === 'withdraw') acts.withdraw({ item: id, response: response! });
+      else if (answer === 'comment') acts.comment({ item: id, words });
       else acts.answer({ item: id, answer, ...(day !== undefined ? { day } : {}), ...(words ? { words } : {}) });
     };
     // It drops away, toward the page it goes to.
@@ -344,7 +364,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     d.row.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateY(10px)', opacity: 0 }], { duration: 160, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' }).finished.then(send, send);
     setTimeout(send, 200); // where frames do not come (a window not on screen), all the same
   };
-  const openDraft = (id: string, answer: Answer | 'withdraw', button: HTMLElement, response?: string) => {
+  const openDraft = (id: string, answer: Answer | 'withdraw' | 'comment', button: HTMLElement, response?: string) => {
     const head = button.closest<HTMLElement>('.row')!;
     const refocus = draft ? draft.refocus : acts.editorHasFocus();
     const words = draft && draft.id === id ? draft.why?.value ?? '' : '';
@@ -363,13 +383,15 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     const text = el('div', 'text');
     const tag = el('span', 'atag');
     let why: HTMLInputElement;
-    tag.textContent = ANSWER_WORDS[answer];
     why = el('input', 'why');
     why.type = 'text';
     why.maxLength = WORDS_MAX;
     why.value = words;
-    why.placeholder = '理由'; // what goes there, asked for at step 23's fourth round (an empty field otherwise reads as nothing to fill)
-    text.append(tag);
+    if (answer !== 'comment') {
+      tag.textContent = ANSWER_WORDS[answer];
+      why.placeholder = '理由'; // what goes there, asked for at step 23's fourth round (an empty field otherwise reads as nothing to fill)
+      text.append(tag);
+    } // step 24: 写一句 writes a block of the user's own words: no tag, and its field empty as the page's are
     if (answer === 'later') text.append(...dayChips(r, tag));
     text.append(why);
     const dot = el('span', 'dot after');
@@ -469,7 +491,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     const id = b?.closest<HTMLElement>('.row')?.dataset.item;
     if (!b || !id) return;
     if (draft && draft.button === b) { (draft.why ?? draft.row).focus({ preventScroll: true }); return; } // pressed again: nothing new, the caret stays in its words
-    openDraft(id, b.dataset.answer as Answer | 'withdraw', b, b.dataset.response);
+    openDraft(id, b.dataset.answer as Answer | 'withdraw' | 'comment', b, b.dataset.response);
   });
 
   // Its bottom edge, dragged, sets its height; kept when let go.
@@ -498,6 +520,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     button,
     redraw: draw,
     show: (p) => { shown = p; draw(); },
+    current: () => shown,
     update: (next) => {
       if (document.body.dataset.resizing) return; // the drag's own value wins until it is let go
       s = next;

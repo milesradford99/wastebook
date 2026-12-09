@@ -50,6 +50,15 @@ contextBridge.exposeInMainWorld('wastebook', {
   titles: (ids) => ipcRenderer.invoke('panel:titles', ids),
   /** Take an answer back ({ item, response }): the response as it is now, and the panel now (rows.ts, WithdrawResult). Waits for the answer. */
   withdraw: (req) => ipcRenderer.sendSync('panel:withdraw', req),
+  // Steps 24 and 25.
+  /** Write 写一句 ({ act: 'comment', item, words }) or a block's 算进… / 不属于这件 / 另起事项 ({ act: 'add' | 'not_part', item, block }, { act: 'new', block }): as an answer's result. Waits for the answer. */
+  act: (req) => ipcRenderer.sendSync('panel:act', req),
+  /** The items on the panel each of these blocks is on: [[block, [{ item, title, follow }]]]; blocks on none left out. */
+  items: (ids) => ipcRenderer.invoke('page:items', ids),
+  /** Each of these items' blocks, its start first: [{ item, blocks }]. */
+  stories: (ids) => ipcRenderer.invoke('page:stories', ids),
+  /** An item's item blocks, newest first, with what was said under each: [{ id, createdAt, said }]. */
+  followUps: (id) => ipcRenderer.invoke('page:followUps', id),
   /** Call `fn` with the settings whenever they change (from the menu, say). Only the value crosses, never the event. */
   onSettings: (fn) => { ipcRenderer.on('settings:changed', (_e, s) => fn(s)); },
   /** Call `fn` when the menu asks the page to do something: 'settings' (open them). */

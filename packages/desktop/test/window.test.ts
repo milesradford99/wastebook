@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { mkdtempSync, readlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { Store, handIn, lastLseq, text, uuidv7, type HandIn } from '@wastebook/core';
+import { Store, handIn, lastLseq, text, uuidv7, respond, comment, type HandIn } from '@wastebook/core';
 
 // These open the real Electron window on a scratch database and act on it
 // like a person: real key events, real typed text. Electron needs a screen:
@@ -79,7 +79,7 @@ test('the window shows the bottom of the page in an editor, nested, and the page
   assert.equal(seen.atBottom, true, 'opens at the bottom, where you left off');
   assert.equal(seen.focusedAtOpen, true, 'ready to type at once');
   assert.equal(seen.notice, '', 'nothing to warn about');
-  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'onSettings', 'onCommand', 'onInsertImage'] });
+  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'onSettings', 'onCommand', 'onInsertImage'] });
 });
 
 test('typing goes into the line; Enter at the end starts a new block below', { skip }, async () => {
@@ -423,7 +423,7 @@ test('in development the window loads the page from Vite\'s server; when the pag
     assert.equal(seen.urlAtEnd, url, 'and went nowhere else, not even elsewhere on the dev server');
     assert.equal(seen.rows.at(-1)!.text, '第 4 句，刷新前刚打的', 'after the reload, it is on the page: it was saved as the page went');
     assert.equal(seen.db.at(-1), '第 4 句，刷新前刚打的');
-    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
+    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
     assert.deepEqual(seen.logs.filter((l) => /Content.Security.Policy|Refused/i.test(l)), [], 'nothing the CSP had to refuse');
   } finally {
     await server.close();
@@ -1416,7 +1416,7 @@ test('step 23: pointing at an item shows its answers; one pressed grows the bloc
   type Answered = { acts: string[]; side: boolean; moved: boolean; wordsRight: number; pageTimeRight: number; draft: Draft | null; dayTaken?: { tag: string; days: string[]; focus: string | null }; draftOpen: boolean; again?: { open: boolean; focus: string | null }; notice: string; focused: boolean; caretLine: string | null };
   const [first, second, third, closedByReview, reopened, mine, cancelled, blurredEmpty, held, other] = seen.answered as Answered[];
   const four = ['办完了', '晚点办', '不办了', '非事项'];
-  assert.deepEqual(first!.acts, four, 'pointed at: its answers, three characters each');
+  assert.deepEqual(first!.acts, ['写一句', ...four], 'pointed at: its answers, three characters each (step 24: 写一句 first)');
   assert.equal(first!.side, false, 'in place of how long it has been quiet');
   assert.equal(first!.moved, false, 'the row keeps its height');
   assert.equal(first!.wordsRight, first!.pageTimeRight, 'the last one\'s words end where the page\'s times end');
@@ -1433,15 +1433,15 @@ test('step 23: pointing at an item shows its answers; one pressed grows the bloc
   assert.equal(second!.draftOpen, false, 'Enter writes it');
   assert.equal(second!.focused, true, 'the caret is given back to the page');
   assert.equal(second!.caretLine, '最后一句，还有一句', 'where it was: a press on an answer never moves the caret (no jump)');
-  assert.deepEqual(third!.acts, [...four, '撤回'], 'put off: still answerable, and the put-off can be taken back');
+  assert.deepEqual(third!.acts, ['写一句', ...four, '撤回'], 'put off: still answerable, and the put-off can be taken back');
   assert.deepEqual([third!.draft!.tag, third!.draft!.focus], ['办完了', 'why']);
   assert.equal(third!.draftOpen, false, 'the field losing the focus writes it too');
-  assert.deepEqual(closedByReview!.acts, ['还没完'], 'done by a review: only still open');
+  assert.deepEqual(closedByReview!.acts, ['写一句', '还没完'], 'done by a review: only still open (and words, step 24)');
   assert.equal(closedByReview!.draft!.tag, '还没完');
   assert.deepEqual(closedByReview!.again, { open: true, focus: 'why' }, 'its button again: nothing new, the caret still in its words (a second press writing it was not a thing anyone would guess)');
   assert.equal(closedByReview!.draftOpen, false, 'Enter writes it, with no words');
-  assert.deepEqual(reopened!.acts, [...four, '撤回'], 'said still open: answerable, and that can be taken back');
-  assert.deepEqual(mine!.acts, ['撤回'], 'closed by your own done: only 撤回');
+  assert.deepEqual(reopened!.acts, ['写一句', ...four, '撤回'], 'said still open: answerable, and that can be taken back');
+  assert.deepEqual(mine!.acts, ['写一句', '撤回'], 'closed by your own done: only 撤回 (and words, step 24)');
   const d6 = mine!.draft!;
   assert.deepEqual([d6.inPlace, d6.words, d6.struck], [true, '财务给了数', true], '撤回: the block it takes back, struck through where the panel shows it');
   assert.equal(mine!.draftOpen, false, 'and taken back at once: nothing to confirm (step 23\'s fourth round)');
@@ -1479,6 +1479,88 @@ test('step 23: pointing at an item shows its answers; one pressed grows the bloc
     '再跑一次',
     '{item} 旧库升级（第二轮）', `  {later ${ymd2}} `,
   ], 'the typing saved before the answer, then taken back by undo; the answers written once, the one taken back marked so; the copies saved');
+  assert.deepEqual(seen.rows.map((r) => r.unsaved), seen.rows.map(() => false));
+  assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
+});
+
+test('steps 24 and 25: an item\'s two ends on the page, 写一句 on the panel, and a block\'s menu (算进…, 另起事项, 不属于这件)', { skip }, async () => {
+  const { db, store } = scratch();
+  const DAY = 86_400_000;
+  const now = Date.now();
+  const quote = store.add(text('跟老王说了，周五前给他报价'), { now: now - 4 * DAY });
+  const money = store.add(text('财务那边先要一个大概的数'), { now: now - 3 * DAY });
+  const lease = store.add(text('房东问续租的事'), { now: now - 2 * DAY });
+  const mail = store.add(text('合同下周寄来'), { now: now - 2 * DAY + 60_000 });
+  store.add(text('晚上和小周吃饭，他说老王那边其实不急'), { now: now - DAY });
+  store.add(text('下午去取快递'), { now: now - DAY + 60_000 });
+  const ids = { quote: uuidv7(), lease: uuidv7() };
+  handIn(store, {
+    basedOn: 0, seen: lastLseq(store),
+    items: [{ id: ids.quote, title: '给老王报价', progress: '等财务给数', why: '答应了' }, { id: ids.lease, title: '回房东续租', progress: '要回他', why: '问了' }],
+    blocks: [
+      { item: ids.quote, block: quote.id, role: 'start', why: '原话' }, { item: ids.quote, block: money.id, role: 'mention', why: '财务' },
+      { item: ids.lease, block: lease.id, role: 'start', why: '原话' }, { item: ids.lease, block: mail.id, role: 'mention', why: '合同' },
+    ],
+  }, { now: now - DAY + 120_000 });
+  const b4 = new Date(now + 4 * DAY);
+  respond(store, { item: ids.lease, answer: 'later', day: `${b4.getFullYear()}-${String(b4.getMonth() + 1).padStart(2, '0')}-${String(b4.getDate()).padStart(2, '0')}`, words: '等合同' }, now - 3_600_000);
+  comment(store, { item: ids.lease, words: '中介说下周一寄' }, now - 3_000_000);
+  store.add(text('最后一句'), { now: now - 60_000 });
+  store.close();
+
+  const back = new Date(now + 4 * DAY);
+  const shots = process.env.WASTEBOOK_SHOTS; // a folder: pictures for the build log
+  const seen = await open(db, [
+    { story: '事项回房东续租' }, // the number on its second line pressed: the rest of its thread opens in place
+    { answer: { title: '给老王报价', act: 'comment', words: '老王说下周也行' } }, // 写一句: Enter writes it
+    { answer: { title: '给老王报价', act: 'comment', by: 'blur' } }, // nothing typed, a press on the page: nothing written
+    { rightClick: '晚上和小周吃饭，他说老王那边其实不急' }, { pickMenu: '算进…' }, { pickMenu: '给老王报价' },
+    { rightClick: '下午去取快递' }, { pickMenu: '另起事项' },
+    { itag: { row: '财务那边先要一个大概的数' } }, { pickMenu: '不属于这件' },
+    { rightClick: '跟老王说了，周五前给他报价' }, { key: 'Escape' }, // where it started: no 不属于, that is 非事项
+    { wait: 600 }, { peek: true },
+    ...(shots ? [{ shot: join(shots, '24-light.png'), theme: 'light' }, { shot: join(shots, '24-dark.png'), theme: 'dark' }] : []),
+  ]);
+  type Ends = { text: string; tags?: string[]; story?: string; thread?: string[] }[];
+  const x = seen as unknown as { ends: Ends; menus: ({ head: string | null; entries: string[] } | null)[] };
+  const [quoteMenu, , collectMenu] = x.menus;
+  assert.deepEqual(quoteMenu, { head: null, entries: ['算进…', '另起事项'] }, 'a block on no item: put it on one, or start one from it');
+  assert.equal(collectMenu!.head, '给老王报价', 'a tag pressed: its item');
+  assert.deepEqual(collectMenu!.entries, ['老王说下周也行 · 晚上和小周吃饭，他说老王那边其实不急', '不属于这件'], 'its follow-ups, newest first, with what was said; then 不属于这件');
+  assert.deepEqual(x.menus.at(-1), { head: null, entries: ['算进…', '另起事项'] }, 'where an item started: no 不属于 (that is 非事项, on the panel)');
+
+  assert.deepEqual(view(seen.rows), [
+    '跟老王说了，周五前给他报价', '财务那边先要一个大概的数', '房东问续租的事', '合同下周寄来', '晚上和小周吃饭，他说老王那边其实不急', '下午去取快递',
+    '事项回房东续租', `  晚点办 · ${back.getMonth() + 1}月${back.getDate()}日等合同`, '  中介说下周一寄',
+    '最后一句',
+    '事项给老王报价', '  老王说下周也行', '  晚上和小周吃饭，他说老王那边其实不急',
+    '事项', // 另起事项: no title until a review gives one
+    '事项给老王报价', '  财务那边先要一个大概的数 跟这事无关', // the bottom is another item's now: a new item block
+  ], 'each written at the bottom of the page: the comment and the buttons\' blocks under the item\'s item block while it is the bottom, the new item on its own');
+  assert.deepEqual(seen.db.slice(10), [
+    '{item} 给老王报价', '  老王说下周也行', '  ((晚上和小周吃饭，他说老王那边其实不急))', '{item} ', '{item} 给老王报价', '  ((财务那边先要一个大概的数)) 跟这事无关',
+  ], 'references, as the page makes them; nothing more: the empty 写一句 wrote nothing');
+  const ends = new Map(x.ends.map((e) => [e.text, e]));
+  assert.deepEqual(ends.get('跟老王说了，周五前给他报价')?.tags, ['给老王报价2'], 'the way back: its item, followed up twice (two item blocks)');
+  assert.equal(ends.get('财务那边先要一个大概的数')?.tags, undefined, 'taken off with 不属于这件: no tag');
+  assert.deepEqual(ends.get('晚上和小周吃饭，他说老王那边其实不急')?.tags, ['给老王报价2'], '算进: on the item at once');
+  assert.deepEqual(ends.get('下午去取快递')?.tags, ['事项1'], '另起事项: an item, not titled yet');
+  const lease_ = ends.get('事项回房东续租')!;
+  assert.match(lease_.story!, /^房东问续租的事 \| 2 块 \| \S/, 'the way forward: where it started, how many blocks in all; open, with its time');
+  assert.deepEqual(lease_.thread, ['● 合同下周寄来'], 'open: the rest, on its thread');
+  assert.deepEqual(ends.get('合同下周寄来')?.tags, ['回房东续租1']);
+  assert.deepEqual(ends.get('事项给老王报价')?.story, '跟老王说了，周五前给他报价 | 2 块', 'its start and the block put on it (the one taken off is not counted); closed');
+  assert.equal(ends.get('事项')?.story, '下午去取快递', 'one block: nothing to open, no number');
+
+  const [p] = seen.panels;
+  const heads = p!.rows.filter((r) => !/^[○●]/.test(r)).map((r) => r.split(' | ').slice(0, 2).join(' | '));
+  assert.deepEqual(heads, ['事项 | 给老王报价', '事项 | 下午去取快递', '晚点 | 回房东续租'], 'the panel at once: the new item shows the words it started from in its title\'s place');
+  assert.ok(p!.rows.includes('● | 晚上和小周吃饭，他说老王那边其实不急 | 刚刚') || p!.rows.some((r) => r.startsWith('● | 晚上和小周吃饭')), 'the block put on it, on its thread');
+  assert.ok(!p!.rows.some((r) => r.startsWith('● | 财务那边先要')), 'the one taken off, off');
+  const said = seen.answered as { acts: string[]; draft: { tag: string | null; placeholder: string | null; focus: string | null } | null; draftOpen: boolean }[];
+  assert.deepEqual(said[0]!.acts, ['写一句', '办完了', '晚点办', '不办了', '非事项'], '写一句 first among the buttons');
+  assert.deepEqual([said[0]!.draft!.tag, said[0]!.draft!.placeholder, said[0]!.draft!.focus], [null, '', 'why'], 'the block it will write: no tag, an empty field, the caret in it');
+  assert.equal(said[1]!.draftOpen, false);
   assert.deepEqual(seen.rows.map((r) => r.unsaved), seen.rows.map(() => false));
   assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
 });
