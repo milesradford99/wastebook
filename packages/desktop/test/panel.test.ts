@@ -2,8 +2,10 @@
 // open, as the newest review wrote them with the user's newest answers laid
 // over them; those the user put off to a day still ahead, apart; each with
 // its start block and the blocks it attached later, where they sit, and how
-// many days since anything was written there; and the to-dos not ticked
-// that no item on the panel holds. Sent again only when it changes.
+// many days since anything was written there; those the review judged done
+// or dropped, for three days, with the blocks that say so (the user's own
+// answer takes one off at once); and the to-dos not ticked that no item on
+// the panel holds. Sent again only when it changes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Store, text, uuidv7, handIn, lastLseq, type Answer } from '@wastebook/core';
@@ -46,12 +48,13 @@ function notes() {
       { item: ids.quote, block: quote.id, role: 'start', why: '原话' },
       { item: ids.quote, block: money.id, role: 'mention', why: '财务' },
       { item: ids.quote, block: reply.id, role: 'mention', why: '老王' },
+      { item: ids.quote, block: under.id, role: 'mention', why: '数' }, // under money, which it holds too
       { item: ids.lease, block: lease.id, role: 'start', why: '原话' },
       { item: ids.lease, block: replyTodo.id, role: 'mention', why: '待办' },
       { item: ids.run, block: run.id, role: 'start', why: '原话' },
       { item: ids.hike, block: stand.id, role: 'start', why: '…' },
     ],
-  });
+  }, { now: day(6, 20) });
   return { s, ids, meet, quote, money, under, lease, run, stand, ticked, reply: replyTodo };
 }
 
@@ -62,14 +65,15 @@ test('the panel: open items with where they started, what came later and how qui
   assert.deepEqual(p.open.map((i) => i.title), ['旧库升级', '给老王报价', '回房东续租'], 'the soonest due first, then the order they came onto the panel; dropped ones are off');
   const quote = p.open[1]!;
   assert.deepEqual(quote.start, { id: n.quote.id, text: '跟老王说了，周五前给他报价', createdAt: day(1, 10), path: ['周会'] }, 'its start, and the blocks it sits in');
-  assert.deepEqual(quote.after.map((b) => [b.text, b.path]), [['老王说周五可以', undefined], ['财务那边先要一个大概的数', undefined]],
-    'oldest first; a block under its start leaves out the start and what that sits in (shown just above it)');
+  assert.deepEqual(quote.after.map((b) => [b.text, b.path]), [['老王说周五可以', undefined], ['财务那边先要一个大概的数', undefined], ['数下周一给', undefined]],
+    'oldest first; a block under one the item shows (its start, or another it holds) leaves that and what it sits in out of its path: shown above it');
   assert.equal(quote.due, '2026-12-11');
   assert.equal(quote.progress, '等财务给数');
   assert.equal(quote.quiet, 3, 'a block written under one it holds counts: 12-05 to 12-08');
   assert.equal(p.open[0]!.quiet, 7, 'nothing since its start on 12-01');
   assert.deepEqual(p.todos.map((t) => t.text), ['买显示器支架'], 'not ticked, not deleted, not held by an item on the panel');
   assert.deepEqual(p.later, []);
+  assert.deepEqual(p.closed.map((i) => [i.title, i.closed]), [['爬山', { state: 'dropped', day: '2026-12-06' }]], 'dropped by the review two days ago: still shown');
 });
 
 test('the user\'s newest answers: done is off at once; later waits for its day; a deleted start shows as gone', () => {
@@ -96,8 +100,42 @@ test('before any review: no items, the to-dos all the same', () => {
   const s = new Store(':memory:');
   s.setTimeZone(ZONE);
   s.add(text('买菜'), { kind: 'todo', props: { done: false }, now: day(1) });
-  assert.deepEqual(readPanel(s, day(1)), { version: 0, open: [], later: [], todos: [readPanel(s, day(1)).todos[0]!] });
+  assert.deepEqual(readPanel(s, day(1)), { version: 0, open: [], later: [], closed: [], todos: [readPanel(s, day(1)).todos[0]!] });
   assert.equal(readPanel(s, day(1)).todos[0]!.text, '买菜');
+});
+
+test('judged done or dropped by a review: shown three days (that day and two more), with the blocks that say so; the user\'s own answer takes it off at once', () => {
+  const n = notes();
+  const ran = n.s.add(text('Codex 跑完了，没报错'), { now: day(8, 9) });
+  handIn(n.s, { basedOn: 1, seen: lastLseq(n.s), items: [{ id: n.ids.run, state: 'done', progress: '跑完了', nextStep: '', why: '跑完了' }],
+    blocks: [{ item: n.ids.run, block: ran.id, role: 'result', why: '…' }] }, { now: day(8, 10) });
+  let p = readPanel(n.s, day(8, 12));
+  assert.deepEqual(p.open.map((i) => i.title), ['给老王报价', '回房东续租'], 'not among the open ones');
+  assert.deepEqual(p.closed.map((i) => [i.title, i.closed?.state, i.closed?.day]), [['旧库升级', 'done', '2026-12-08'], ['爬山', 'dropped', '2026-12-06']], 'the newest first');
+  const run = p.closed[0]!;
+  assert.equal(run.progress, '跑完了');
+  assert.deepEqual(run.after.map((b) => b.text), ['Codex 跑完了，没报错'], 'the block that says it is done: only that');
+  assert.equal(run.start, null, 'where it started is not shown again');
+  assert.equal(run.due, null, 'nor when it was due');
+
+  // A later review changes what it says, not when it was closed.
+  handIn(n.s, { basedOn: 2, seen: lastLseq(n.s), items: [{ id: n.ids.run, progress: '跑完了，旧库都能开', why: '…' }] }, { now: day(9, 10) });
+  p = readPanel(n.s, day(10, 23));
+  assert.deepEqual(p.closed.map((i) => [i.title, i.closed?.day, i.progress]), [['旧库升级', '2026-12-08', '跑完了，旧库都能开']], 'dropped on 12-06: off on 12-09');
+  assert.deepEqual(readPanel(n.s, day(11, 0)).closed, [], 'done on 12-08: off on 12-11');
+
+  // The user's own word: off at once, never among the closed.
+  answer(n.s, n.ids.lease, n.lease.id, 'done', day(8, 11));
+  p = readPanel(n.s, day(8, 12));
+  assert.deepEqual(p.open.map((i) => i.title), ['给老王报价']);
+  assert.ok(!p.closed.some((i) => i.title === '回房东续租'), 'the user said done: off the panel at once');
+  // Even when a review wrote it done after reading that answer.
+  handIn(n.s, { basedOn: 3, seen: lastLseq(n.s), items: [{ id: n.ids.lease, state: 'done', progress: '续租谈好了', nextStep: '', why: '你按了办完了' }] }, { now: day(8, 13) });
+  assert.ok(!readPanel(n.s, day(8, 14)).closed.some((i) => i.title === '回房东续租'));
+  // Said not done: open again.
+  answer(n.s, n.ids.run, n.run.id, 'not_done', day(8, 15));
+  p = readPanel(n.s, day(8, 16));
+  assert.ok(p.open.some((i) => i.title === '旧库升级') && !p.closed.some((i) => i.title === '旧库升级'), 'not done: back among the open ones');
 });
 
 test('sent again when a review comes in or a to-do is ticked, and only when it changed', async () => {
@@ -154,10 +192,13 @@ test('the button\'s words, and the panel\'s height: its share of the window, lea
   const { buttonWords, paneHeight, PAGE_MIN, PANE_MIN } = await import('../src/renderer/panel.ts');
   const item = { id: 'i', title: 't', progress: '', due: null, start: null, after: [], quiet: 0 };
   const todo = { id: 'b', text: 'x', createdAt: 0 };
-  assert.deepEqual(buttonWords({ version: 1, open: [item, item], later: [item], todos: [todo] }), ['事项 2', '待办 1'], 'what is put off is not counted');
-  assert.deepEqual(buttonWords({ version: 1, open: [], later: [], todos: [todo] }), ['待办 1']);
-  assert.deepEqual(buttonWords({ version: 1, open: [], later: [item], todos: [] }), ['晚点 1'], 'only what is put off: said so');
-  assert.deepEqual(buttonWords({ version: 0, open: [], later: [], todos: [] }), [], 'nothing: no button');
+  assert.deepEqual(buttonWords({ version: 1, open: [item, item], later: [item], closed: [], todos: [todo] }), ['事项 2', '待办 1'], 'what is put off is not counted');
+  assert.deepEqual(buttonWords({ version: 1, open: [], later: [], closed: [], todos: [todo] }), ['待办 1']);
+  assert.deepEqual(buttonWords({ version: 1, open: [], later: [item], closed: [], todos: [] }), ['晚点 1'], 'only what is put off: said so');
+  assert.deepEqual(buttonWords({ version: 0, open: [], later: [], closed: [], todos: [] }), [], 'nothing: no button');
+  const done = { ...item, closed: { state: 'done' as const, day: '2026-12-08' } }, dropped = { ...item, closed: { state: 'dropped' as const, day: '2026-12-08' } };
+  assert.deepEqual(buttonWords({ version: 1, open: [item], later: [], closed: [done], todos: [] }), ['事项 1'], 'what was just closed is not counted');
+  assert.deepEqual(buttonWords({ version: 1, open: [], later: [], closed: [done, done, dropped], todos: [] }), ['办完 2', '放下 1'], 'only what was just closed: said so');
   assert.equal(paneHeight(0.5, 900, 38), 450);
   assert.equal(paneHeight(0.85, 900, 38), 900 - 38 - PAGE_MIN, 'the page keeps its room');
   assert.equal(paneHeight(0.15, 300, 38), Math.min(PANE_MIN, 300 - 38 - PAGE_MIN), 'never under its least, unless the window is too short for both');

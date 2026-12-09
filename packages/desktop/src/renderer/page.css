@@ -1175,6 +1175,8 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   user-select: none;
 }
 .pane .row.item .label { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 600; }
+.pane .row.closed .label { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); font-weight: 600; } /* done with: the page's grey tag */
+.pane .row.closed .title { color: var(--muted); }
 .pane .row.later .label { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); font-weight: 600; }
 /* An item's blocks hang from its tag on a thread, as blocks inside a block
    hang from its bullet on the page (the guide line, --rule): a dot of the

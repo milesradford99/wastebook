@@ -1314,7 +1314,12 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.ok(typed!.caretTop! >= typed!.topBottom, `a block moved up is brought out from under the panel (its top at ${typed!.caretTop}, the panel's bottom at ${typed!.topBottom})`);
   assert.ok(Math.abs(middle!.caretTop! + 12 - mid) <= 2, `a jump puts its block in the middle of the page's part, below the panel (its line's middle at ${middle!.caretTop! + 12}, the part's at ${mid})`);
 
-  assert.deepEqual(after!.rows.map((r) => r.split(' | ')[1]), ['给老王报价', '跟老王说了，周五前给他报价', '财务又说' + '这个数要等下周一才能给，'.repeat(12), '财务那边先要一个大概的数', '买显示器支架'], 'done: off the panel');
+  assert.deepEqual(after!.rows.map((r) => r.split(' | ').slice(0, 2).join(' | ')), [
+    '事项 | 给老王报价', '○ | 跟老王说了，周五前给他报价', `● | ${'财务又说' + '这个数要等下周一才能给，'.repeat(12)}`, '● | 财务那边先要一个大概的数',
+    '办完 | 旧库升级', '● | Codex 跑完了',
+    '待办 | 买显示器支架',
+  ], 'judged done by the review: after the open ones, its tag says so, with the block that says so, for a few days');
+  assert.equal(after!.button, '事项 1 待办 1', 'and not counted');
   assert.equal((seen as unknown as { settingsFile: { panel: boolean; panelShare: number } }).settingsFile.panel, true, 'shown, as left');
   assert.equal((seen as unknown as { settingsFile: { panelShare: number } }).settingsFile.panelShare, Math.round(((300 - 38) / before!.height) * 1000) / 1000, 'the height as dragged, kept');
 

@@ -1,7 +1,7 @@
 // The panel in the window (step 22, ADR 0004): read only. What the newest
 // review wrote, with the user's newest answers laid over it (core's `shown`),
-// and the to-dos not ticked, each with what the page needs to show where it
-// came from. The page asks once, then gets it again whenever it changes
+// those a review closed, for three days; and the to-dos not ticked, each
+// with what the page needs to show where it came from. The page asks once, then gets it again whenever it changes
 // (`watchPanel`): a review handed in by Claude Code through wb, an answer,
 // a to-do ticked, a new day.
 import { answers, dayKey, shown, versions, type Block, type Store } from '@wastebook/core';
@@ -19,6 +19,10 @@ const LAST_SQL = `WITH RECURSIVE t(id, created_at) AS (
   SELECT b.id, b.created_at FROM json_each(?2) j CROSS JOIN blocks b ON b.id = j.value WHERE +b.space_id = ?1 AND b.deleted_at IS NULL
   UNION ALL SELECT b.id, b.created_at FROM t CROSS JOIN blocks b ON b.space_id = ?1 AND b.parent_id = t.id WHERE b.deleted_at IS NULL
 ) SELECT max(created_at) AS last FROM t`;
+// How an item's state went, version by version: when a review closed it.
+const STATES_SQL = `SELECT n, state FROM items WHERE space_id = ? AND id = ? AND n <= ? ORDER BY n`;
+/** Days a review's done or dropped stays on the panel: the day it judged so, and two more (ADR 0004: "刚办完的，留几天"). */
+export const CLOSED_DAYS = 3;
 const TODOS_SQL = `SELECT id FROM blocks WHERE space_id = ? AND kind = 'todo' AND deleted_at IS NULL
   AND json_extract(props, '$.done') = 0 ORDER BY created_at DESC, rid DESC`;
 
@@ -30,38 +34,57 @@ export function readPanel(store: Store, now = Date.now()): Panel {
   const said = answers(store);
   const look = foundUnder(store);
   // A block as search shows it, or null when it or a block it sits in is
-  // deleted: its ancestors read once for both. `from`: a block the panel
-  // already shows just above (an item's start): the path leaves out it and
-  // what it sits in, so the same words are not shown twice.
-  const see = (b: Block | undefined, from?: string | null): Found | null => {
+  // deleted: its ancestors read once for both. `shownToo`: the blocks the
+  // panel shows with it (an item's): its path starts under the deepest of
+  // them it sits in, so the same words are not shown twice.
+  const see = (b: Block | undefined, shownToo?: ReadonlySet<string>): Found | null => {
     if (b === undefined || b.deletedAt !== null) return null;
     const above = store.ancestors(b.id);
     if (!above.every((a) => a.deletedAt === null)) return null;
-    const cut = from ? above.findIndex((a) => a.id === from) : -1;
+    const cut = shownToo ? above.findLastIndex((a) => shownToo.has(a.id)) : -1;
     return look(b, above.slice(cut + 1));
   };
 
   // Each item's blocks, by role.
-  const held = new Map<string, { start: string | null; after: string[] }>();
+  const held = new Map<string, { start: string | null; after: string[]; results: string[] }>();
   for (const [k, role] of p.blocks) {
     if (role === null) continue;
     const [item, block] = k.split(' ') as [string, string];
-    const h = held.get(item) ?? { start: null, after: [] };
+    const h = held.get(item) ?? { start: null, after: [], results: [] };
     if (role === 'start') h.start = block;
     else h.after.push(block);
+    if (role === 'result') h.results.push(block);
     held.set(item, h);
   }
+  const madeAt = new Map(versions(store).map((v) => [v.n, v.createdAt]));
 
   const open: PanelItem[] = [];
   const later: PanelItem[] = [];
+  const closed: PanelItem[] = [];
   const onPanel = new Set<string>(); // blocks an item on the panel holds
   for (const [id, row] of p.items) {
+    if (row.state === 'done' || row.state === 'dropped') {
+      // Closed by a review, not by the user: their own done or drop, newest, is theirs, and off at once.
+      const a = said.get(id);
+      if (p.ruling.has(id) || a?.answer === 'done' || a?.answer === 'drop') continue;
+      // The version that closed it: the first of the closed run its state ends in.
+      let at = 0;
+      for (const r of store.db.prepare(STATES_SQL).all(store.spaceId, id, n) as { n: number; state: string }[]) at = r.state === row.state ? (at || r.n) : 0;
+      const day = dayKey(madeAt.get(at) ?? 0, zone);
+      if (daysBetween(day, today) >= CLOSED_DAYS) continue;
+      const res = held.get(id)?.results ?? [];
+      const results = res.map((b) => see(store.get(b), new Set(res))).filter((f) => f !== null).sort((a, b) => a.createdAt - b.createdAt);
+      // Done with: no longer due, and only the blocks that say so.
+      closed.push({ id, title: row.title, progress: row.progress, due: null, start: null, after: results, quiet: 0, closed: { state: row.state, day } });
+      continue;
+    }
     if (row.state !== 'open') continue;
-    const h = held.get(id) ?? { start: null, after: [] };
+    const h = held.get(id) ?? { start: null, after: [], results: [] };
     const startBlock = h.start === null ? undefined : store.get(h.start);
     const start = startBlock === undefined ? null : see(startBlock) ?? { ...look(startBlock, store.ancestors(startBlock.id)), gone: true as const };
-    const after = h.after.map((b) => see(store.get(b), h.start)).filter((f) => f !== null).sort((a, b) => a.createdAt - b.createdAt);
     const ids = [h.start, ...h.after].filter((b): b is string => b !== null);
+    const mine = new Set(ids);
+    const after = h.after.map((b) => see(store.get(b), mine)).filter((f) => f !== null).sort((a, b) => a.createdAt - b.createdAt);
     for (const b of ids) onPanel.add(b);
     const last = (store.db.prepare(LAST_SQL).get(store.spaceId, JSON.stringify(ids)) as { last: number | null }).last
       ?? Math.max(0, ...ids.map((b) => store.get(b)?.createdAt ?? 0));
@@ -73,6 +96,7 @@ export function readPanel(store: Store, now = Date.now()): Panel {
   // Due first, soonest first; then in the order they came onto the panel (ids are time-ordered).
   open.sort((a, b) => (a.due ?? '9') < (b.due ?? '9') ? -1 : (a.due ?? '9') > (b.due ?? '9') ? 1 : a.id < b.id ? -1 : 1);
   later.sort((a, b) => (a.back! < b.back! ? -1 : a.back! > b.back! ? 1 : a.id < b.id ? -1 : 1));
+  closed.sort((a, b) => (a.closed!.day > b.closed!.day ? -1 : a.closed!.day < b.closed!.day ? 1 : a.id < b.id ? -1 : 1));
 
   const todos: Found[] = [];
   for (const { id } of store.db.prepare(TODOS_SQL).all(store.spaceId) as { id: string }[]) {
@@ -80,7 +104,7 @@ export function readPanel(store: Store, now = Date.now()): Panel {
     const f = see(store.get(id));
     if (f) todos.push(f);
   }
-  return { version: n, open, later, todos };
+  return { version: n, open, later, closed, todos };
 }
 
 /**

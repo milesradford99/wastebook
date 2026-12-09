@@ -210,19 +210,25 @@ export type DayStart = { day: string; id: string };
  * The panel (step 22, ADR 0004): what the newest review made of the notes,
  * with the user's newest answers laid over it. `open`: the items still open;
  * `later`: those the user said to come back to on a day still ahead (`back`);
- * `todos`: the to-dos not ticked, newest first, except those an item on the
- * panel holds. `version`: 0 before the first review.
+ * `closed`: those a review judged done or dropped, for three days (the day
+ * it did and two more), newest first (ADR 0004: so the user sees what it
+ * judged, and can say not done); never one the user closed with their own
+ * answer, which is off at once. `todos`: the to-dos not ticked, newest
+ * first, except those an item on the panel holds. `version`: 0 before the
+ * first review.
  */
-export type Panel = { version: number; open: PanelItem[]; later: PanelItem[]; todos: Found[] };
+export type Panel = { version: number; open: PanelItem[]; later: PanelItem[]; closed: PanelItem[]; todos: Found[] };
 
 /**
  * One item on the panel: what the review wrote (title, progress, due), where
  * it started (`start`: the block, as search shows one; `gone` when it was
  * deleted since), the blocks it attached later, oldest first, and how many
  * days since the newest of them, or anything written under them (`quiet`; 0:
- * today).
+ * today). A closed one (`closed`: how, and the day a review judged it) holds
+ * in `after` only the blocks that say so (results), and no start.
  */
 export type PanelItem = {
   id: string; title: string; progress: string; due: string | null;
   start: (Found & { gone?: true }) | null; after: Found[]; quiet: number; back?: string;
+  closed?: { state: 'done' | 'dropped'; day: string };
 };

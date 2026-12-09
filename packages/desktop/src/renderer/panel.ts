@@ -2,12 +2,14 @@
 // of its own that grows down out of the top bar, half the window's height
 // until dragged (its bottom edge), the page below it; not a box over the
 // page. Its button ('事项 10  待办 2') sits in the bar, right before the
-// bar's other buttons, and shows or hides it. Compact, a line a row, each
-// row led by a tag of one width: 事项 (or 晚点, put off to a day still
-// ahead) with the title, where it stands, when it is due and how many days
-// nothing was written about it; under it 开头, the block it started from,
-// and 后来, the blocks attached later, each with where it sits and when;
-// then 待办, the to-dos not ticked. A press on a row jumps there (the jump of
+// bar's other buttons, and shows or hides it. Compact, a line a row, on
+// the page's grid. An item's row is led by its tag: 事项, 晚点 (put off to a
+// day still ahead), or, grey, 办完 / 放下 (a review closed it, shown three
+// days); with its title, where it stands, when it is due and how many days
+// nothing was written about it. Its blocks hang from the tag on a thread:
+// where it started a hollow dot, what came later solid (a closed one, only
+// the blocks that say so); each with where it sits and when. Then 待办, the
+// to-dos not ticked. A press on a row jumps there (the jump of
 // step 17). It changes by itself when the main process sends a new panel (a
 // review handed in by Claude Code, a to-do ticked). Everything is text,
 // never HTML.
@@ -20,6 +22,11 @@ export type PanelApi = { panel(): Promise<Panel>; onPanel(fn: (p: Panel) => void
 export function buttonWords(p: Panel): string[] {
   const parts = [p.open.length ? `事项 ${p.open.length}` : '', p.todos.length ? `待办 ${p.todos.length}` : ''].filter(Boolean);
   if (parts.length === 0 && p.later.length) parts.push(`晚点 ${p.later.length}`);
+  if (parts.length === 0) { // only what was just closed: say how many each way
+    const done = p.closed.filter((i) => i.closed?.state === 'done').length;
+    if (done) parts.push(`办完 ${done}`);
+    if (p.closed.length - done) parts.push(`放下 ${p.closed.length - done}`);
+  }
   return parts;
 }
 
@@ -79,9 +86,12 @@ function blockRow(mark: Mark, cls: string, f: Found & { gone?: true }): HTMLElem
 // the tag (page.css): where it started a hollow dot, what came later solid.
 function itemRows(item: PanelItem): HTMLElement[] {
   const now = [item.progress, item.due ? `${shortDay(item.due)} 要` : '', item.back ? `${shortDay(item.back)} 回来` : ''].filter(Boolean).join(' · ');
-  const head = row(item.back ? 'item later' : 'item', { tag: item.back ? '晚点' : '事项' },
+  // Closed by a review: grey, its tag how; a press goes to the block that says so.
+  const [cls, tag] = item.closed ? ['item closed', item.closed.state === 'done' ? '办完' : '放下'] : item.back ? ['item later', '晚点'] : ['item', '事项'];
+  const to = item.closed ? item.after[0]?.id ?? null : item.start && !item.start.gone ? item.start.id : null;
+  const head = row(cls, { tag },
     [el('span', 'title', item.title), ...(now ? [el('span', 'now', now)] : [])],
-    item.quiet > 0 ? `${item.quiet} 天没动静` : '', item.start && !item.start.gone ? item.start.id : null);
+    item.quiet > 0 ? `${item.quiet} 天没动静` : '', to);
   head.dataset.item = item.id;
   const g = el('div', 'group');
   g.append(head, ...(item.start ? [blockRow({ dot: 'start' }, 'start', item.start)] : []), ...item.after.map((f) => blockRow({ dot: 'after' }, 'after', f)));
@@ -144,6 +154,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     rows.replaceChildren(
       ...shown.open.flatMap(itemRows),
       ...shown.later.flatMap(itemRows),
+      ...shown.closed.flatMap(itemRows),
       ...(shown.todos.length ? [el('div', 'group todos')] : []),
     );
     rows.querySelector('.todos')?.append(...shown.todos.map((f) => blockRow({ tag: '待办' }, 'todo', f)));
