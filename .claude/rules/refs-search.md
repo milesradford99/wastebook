@@ -28,3 +28,4 @@ paths:
 
 - Lists days from `page:days` (`dayStarts`: the first top-level block of each day, by the day headers' rule, in the space's zone; `Store.topTimes`). A day on the page is scrolled to; another goes through `refs.jump`.
 - The quarter-hour cache in `dayStarts` is right only because every zone's offset is a whole number of quarter hours; `test/rail.test.ts` checks +5:45 and +5:30.
+- A box that lists things over the page (the list a block's reference count opens, the item mark's list) closes on a press anywhere else, Escape, scrolling and the window losing the focus, as well as on a pick (found in 0.18.3: the reference list closed only on a pick). A new one does the same; refs.ts listens from the first time it opens (the file loads in Node's tests, which have no `window`).

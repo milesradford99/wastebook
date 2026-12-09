@@ -26,6 +26,26 @@ export const CLOSED_DAYS = 3;
 const TODOS_SQL = `SELECT id FROM blocks WHERE space_id = ? AND kind = 'todo' AND deleted_at IS NULL
   AND json_extract(props, '$.done') = 0 ORDER BY created_at DESC, rid DESC`;
 
+// The blocks each item holds, as the panel, the page's marks and an item
+// block's second line show them: never one that sits under one of the item's
+// own item blocks (its answers, 写一句 and the buttons' blocks), nor such an
+// item block. Those are the item's already, shown where they are; a review
+// may still name one (as the result of a done the user said), and it was
+// then listed twice (found in 0.18.3, steps 24 and 25).
+type Role = NonNullable<ReturnType<typeof shown>['blocks'] extends Map<string, infer R> ? R : never>;
+function heldBlocks(store: Store, blocks: ReturnType<typeof shown>['blocks']): [item: string, block: string, role: Role][] {
+  const out: [string, string, Role][] = [];
+  for (const [k, role] of blocks) {
+    if (role === null) continue;
+    const [item, block] = k.split(' ') as [string, string];
+    const b = store.get(block);
+    const own = (x: Block | undefined) => x?.kind === 'item' && x.props.item === item;
+    if (b && (own(b) || store.ancestors(b.id).some(own))) continue;
+    out.push([item, block, role]);
+  }
+  return out;
+}
+
 export function readPanel(store: Store, now = Date.now()): Panel {
   const zone = store.timeZone()!;
   const today = dayKey(now, zone);
@@ -47,9 +67,7 @@ export function readPanel(store: Store, now = Date.now()): Panel {
 
   // Each item's blocks, by role.
   const held = new Map<string, { start: string | null; after: string[]; results: string[] }>();
-  for (const [k, role] of p.blocks) {
-    if (role === null) continue;
-    const [item, block] = k.split(' ') as [string, string];
+  for (const [item, block, role] of heldBlocks(store, p.blocks)) {
     const h = held.get(item) ?? { start: null, after: [], results: [] };
     if (role === 'start') h.start = block;
     else h.after.push(block);
@@ -276,9 +294,7 @@ export function itemsOf(store: Store, ids: string[]): [string, ItemTag[]][] {
   const want = new Set(ids);
   const { p, follow } = now_(store);
   const out = new Map<string, ItemTag[]>();
-  for (const [k, role] of p.blocks) {
-    if (role === null) continue;
-    const [item, block] = k.split(' ') as [string, string];
+  for (const [item, block] of heldBlocks(store, p.blocks)) {
     const row = p.items.get(item);
     if (!want.has(block) || !row || row.state === 'gone') continue;
     (out.get(block) ?? out.set(block, []).get(block)!).push({ item, title: row.title, follow: follow.get(item) ?? 0, ...(row.state === 'open' ? {} : { closed: true as const }) });
@@ -297,9 +313,7 @@ export function stories(store: Store, items: string[]): Story[] {
   const { p } = now_(store);
   const look = foundUnder(store);
   const by = new Map<string, Story['blocks']>();
-  for (const [k, role] of p.blocks) {
-    if (role === null) continue;
-    const [item, block] = k.split(' ') as [string, string];
+  for (const [item, block, role] of heldBlocks(store, p.blocks)) {
     if (!want.has(item) || p.items.get(item)?.state === 'gone') continue;
     const b = store.get(block);
     if (!b) continue;

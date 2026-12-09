@@ -980,7 +980,12 @@ test('clicking a reference to a block far up the page jumps there, unfolding wha
   assert.deepEqual(list.picker, ['见 周五前给王总回复报价']);
   const picked = await open(db, [{ wait: 300 }, { clickRef: { row: '见 周五前给王总回复报价' } }, { wait: 500 }, { clickCited: '周五前给王总回复报价' }, { wait: 200 }, { pick: 0 }]);
   assert.deepEqual(picked.editing, ['见 周五前给王总回复报价']);
-  for (const s of [there, back, list, picked]) assert.deepEqual(s.logs.filter((l) => /^(error|warning)/.test(l)), []);
+  // Found in 0.18.3: the list stayed open whatever you did. It closes as the item mark's list does.
+  const pressed = await open(db, [{ wait: 300 }, { clickRef: { row: '见 周五前给王总回复报价' } }, { wait: 500 }, { clickCited: '周五前给王总回复报价' }, { wait: 200 }, { caret: 0, at: 'start' }, { wait: 100 }]);
+  assert.equal(pressed.picker, null, 'a press on the page closes it');
+  const escaped = await open(db, [{ wait: 300 }, { clickRef: { row: '见 周五前给王总回复报价' } }, { wait: 500 }, { clickCited: '周五前给王总回复报价' }, { wait: 200 }, { key: 'Escape' }, { wait: 100 }]);
+  assert.deepEqual([escaped.picker, escaped.editing], [null, ['周五前给王总回复报价']], 'Escape closes it; the caret stays');
+  for (const s of [there, back, list, picked, pressed, escaped]) assert.deepEqual(s.logs.filter((l) => /^(error|warning)/.test(l)), []);
 });
 
 test('a block not saved (changed elsewhere, marked 未存) stops a jump: the window would be replaced, and your change in it lost', { skip }, async () => {
@@ -1508,8 +1513,10 @@ test('steps 24 and 25: an item\'s two ends on the page, 写一句 on the panel, 
     ],
   }, { now: now - DAY + 120_000 });
   const b4 = new Date(now + 4 * DAY);
-  respond(store, { item: ids.lease, answer: 'later', day: `${b4.getFullYear()}-${String(b4.getMonth() + 1).padStart(2, '0')}-${String(b4.getDate()).padStart(2, '0')}`, words: '等合同' }, now - 3_600_000);
+  const put = respond(store, { item: ids.lease, answer: 'later', day: `${b4.getFullYear()}-${String(b4.getMonth() + 1).padStart(2, '0')}-${String(b4.getDate()).padStart(2, '0')}`, words: '等合同' }, now - 3_600_000);
   comment(store, { item: ids.lease, words: '中介说下周一寄' }, now - 3_000_000);
+  // A review that takes the answer itself onto the item (found in 0.18.3: it then got a mark, under its own item block).
+  handIn(store, { basedOn: 1, seen: lastLseq(store), items: [], blocks: [{ item: ids.lease, block: put.response.id, role: 'mention', why: '你说的' }] }, { now: now - 2_000_000 });
   store.add(text('最后一句'), { now: now - 60_000 });
   store.close();
 
@@ -1561,6 +1568,7 @@ test('steps 24 and 25: an item\'s two ends on the page, 写一句 on the panel, 
   assert.match(lease_.story!, /^房东问续租的事 \| 2 块 \| \S/, 'the way forward: where it started, how many blocks in all; open, with its time');
   assert.deepEqual(lease_.thread, ['● 合同下周寄来'], 'open: the rest, on its thread');
   assert.deepEqual(ends.get('合同下周寄来')?.mark, mark('1', '回房东续租，跟进 1 次'));
+  assert.deepEqual(x.ends.filter((e) => e.mark && /等合同|中介说/.test(e.text)), [], 'nothing under an item block is marked for its own item: it is that item\'s already');
   assert.deepEqual(ends.get('事项给老王报价')?.story, '跟老王说了，周五前给他报价 | 3 块', 'its start, the block under it and the block put on it (the one taken off is not counted); closed');
   assert.equal(ends.get('事项')?.story, '下午去取快递', 'one block: nothing to open, no number');
 

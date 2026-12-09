@@ -142,6 +142,16 @@ test('judged done or dropped by a review: shown three days (that day and two mor
   assert.ok(p.open.some((i) => i.title === '旧库升级') && !p.closed.some((i) => i.title === '旧库升级'), 'not done: back among the open ones');
 });
 
+test('the user said done with words and a review then took that answer as the result: the block is listed once (found in 0.18.3, steps 24 and 25)', () => {
+  const n = notes();
+  const ib = n.s.add(text('…'), { kind: 'item', props: { item: n.ids.lease, start: n.lease.id }, now: day(8, 11) });
+  const said = n.s.add(text('续租谈好了，押金不变'), { parent: ib.id, kind: 'response', props: { answer: 'done' }, now: day(8, 11) });
+  handIn(n.s, { basedOn: 1, seen: lastLseq(n.s), items: [{ id: n.ids.lease, state: 'done', progress: '谈好了', nextStep: '', why: '你按了办完了' }],
+    blocks: [{ item: n.ids.lease, block: said.id, role: 'result', why: '你说的' }] }, { now: day(9, 10) });
+  const lease = readPanel(n.s, day(9, 12)).closed.find((i) => i.title === '回房东续租')!;
+  assert.deepEqual(lease.after.map((b) => b.text), ['续租谈好了，押金不变'], 'the answer\'s words once, not again as the result');
+});
+
 test('sent again when a review comes in or a to-do is ticked, and only when it changed', async () => {
   const n = notes();
   const sent: Panel[] = [];

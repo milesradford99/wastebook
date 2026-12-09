@@ -431,6 +431,18 @@ export const RefSearch = Extension.create({
 
 const citedKey = new PluginKey<{ counts: Map<string, number>; set: DecorationSet }>('cited');
 let listPicker: Picker | null = null;
+// It closes as the item mark's list does (follow.ts): a press anywhere else,
+// Escape, scrolling, the window losing the focus. Until steps 24 and 25 only a pick
+// closed it, and it stayed over the page.
+// Listened for from the first time it opens (this file also loads in Node's tests, which have no window).
+const closeList = () => { if (listPicker?.open) listPicker.close(); };
+function makeList(): Picker {
+  window.addEventListener('mousedown', (e) => { if (listPicker?.open && !listPicker.el.contains(e.target as globalThis.Node)) closeList(); }, true);
+  window.addEventListener('keydown', (e) => { if (listPicker?.open && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeList(); } }, true);
+  window.addEventListener('scroll', closeList, { passive: true });
+  window.addEventListener('blur', closeList);
+  return Object.assign(new Picker('referrers'), { onPick: (f: Found) => { listPicker!.close(); refs.jump?.(f.id); } });
+}
 
 function citedWidget(id: string, n: number): HTMLElement {
   const el = document.createElement('span');
@@ -444,7 +456,7 @@ function citedWidget(id: string, n: number): HTMLElement {
     if (!refs.api) return;
     const r = el.getBoundingClientRect();
     void refs.api.referrers(id).then((list) => {
-      listPicker ??= Object.assign(new Picker('referrers'), { onPick: (f: Found) => { listPicker!.close(); refs.jump?.(f.id); } });
+      listPicker ??= makeList();
       listPicker.show(r.right - 400, r.bottom, list, '没有引用', { head: list.length ? `${list.length} 处引用` : '引用' });
     });
   });
