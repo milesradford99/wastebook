@@ -221,7 +221,13 @@ export type DayStart = { day: string; id: string };
  * first, except those an item on the panel holds. `version`: 0 before the
  * first review.
  */
-export type Panel = { version: number; open: PanelItem[]; later: PanelItem[]; closed: PanelItem[]; todos: Found[] };
+/**
+ * `review` (steps 24 and 25, asked for after trying 0.18.3): when the newest
+ * version was handed in, and how many blocks were written or changed since
+ * the notes it read (what the next review must account for: core's
+ * `toAccount`). Null before any review.
+ */
+export type Panel = { version: number; review: { at: number; changed: number } | null; open: PanelItem[]; later: PanelItem[]; closed: PanelItem[]; todos: Found[] };
 
 /**
  * One item on the panel: what the review wrote (title, progress, due), where

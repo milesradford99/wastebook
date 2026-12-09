@@ -4,7 +4,7 @@
 // with what the page needs to show where it came from. The page asks once, then gets it again whenever it changes
 // (`watchPanel`): a review handed in by Claude Code through wb, an answer,
 // a to-do ticked, a new day.
-import { addToItem, ANSWER_STATE, ANSWERS, answers, BLOCK_ID, comment, dayKey, inSight, newItem, notPart, plainText, respond, RespondError, shown, versions, withdraw, type Answer, type Block, type Store } from '@wastebook/core';
+import { addToItem, ANSWER_STATE, ANSWERS, answers, BLOCK_ID, comment, dayKey, inSight, lastLseq, newItem, notPart, plainText, respond, RespondError, shown, toAccount, versions, withdraw, type Answer, type Block, type Store } from '@wastebook/core';
 import { foundUnder, toRow } from './page.ts';
 import { WORDS_MAX, type ActResult, type AnswerRequest, type AnswerResult, type FollowUp, type Found, type ItemTag, type Panel, type PanelItem, type Story, type WithdrawResult } from './rows.ts';
 
@@ -147,7 +147,9 @@ export function readPanel(store: Store, now = Date.now()): Panel {
     const f = see(store.get(id));
     if (f) todos.push(f);
   }
-  return { version: n, open, later, closed, todos };
+  const v = versions(store)[0];
+  const review = v ? { at: v.createdAt, changed: toAccount(store, v.seen, lastLseq(store)).length } : null;
+  return { version: n, review, open, later, closed, todos };
 }
 
 /**

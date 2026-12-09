@@ -36,12 +36,33 @@
 // 25: an item the user started (另起事项) has no title until a review gives
 // it one; its row shows the words it started from, grey, in the title's place.
 import { PANEL_SHARE, WORDS_MAX, type Answer, type AnswerRequest, type Found, type Panel, type PanelItem, type Settings, type SettingsPatch, type WithdrawRequest } from '../rows.ts';
-import { dayOf, weekdayOf, whenOf } from './clock.ts';
+import { dayOf, timeOf, weekdayOf, whenOf } from './clock.ts';
 import { ANSWER_TAGS } from './kinds.ts';
 
 export type PanelApi = { panel(): Promise<Panel>; onPanel(fn: (p: Panel) => void): void; setSettings(patch: SettingsPatch): Promise<Settings> };
 
 /** What the button says: ['事项 10', '待办 2']; ['晚点 1'] when only those; [] when there is nothing. */
+/** How long ago `at` was, in the largest whole unit: 刚刚, n 分钟前, n 小时前, n 天前. */
+export function agoOf(at: number, now = Date.now()): string {
+  const min = Math.floor((now - at) / 60_000);
+  if (min < 1) return '刚刚';
+  if (min < 60) return `${min} 分钟前`;
+  if (min < 24 * 60) return `${Math.floor(min / 60)} 小时前`;
+  return `${Math.floor(min / (24 * 60))} 天前`;
+}
+
+/**
+ * The line at the top of the panel (steps 24 and 25, asked for after trying
+ * 0.18.3): when the newest review was handed in, how long ago, and how many
+ * blocks were written or changed since. Null before any review.
+ */
+export function reviewWords(r: Panel['review'], now = Date.now()): string | null {
+  if (!r) return null;
+  const when = whenOf(r.at, now);
+  const at = when.includes(':') ? when : `${when} ${timeOf(r.at)}`; // whenOf gives the time only for today and yesterday
+  return `上次整理 ${at} · ${agoOf(r.at, now)} · ${r.changed ? `之后改了 ${r.changed} 块` : '之后没有改动'}`;
+}
+
 export function buttonWords(p: Panel): string[] {
   const parts = [p.open.length ? `事项 ${p.open.length}` : '', p.todos.length ? `待办 ${p.todos.length}` : ''].filter(Boolean);
   if (parts.length === 0 && p.later.length) parts.push(`晚点 ${p.later.length}`);
@@ -58,10 +79,16 @@ export function buttonWords(p: Panel): string[] {
 export const PAGE_MIN = 160;
 export const PANE_MIN = 72;
 
-/** The panel's height for a share of a window `height` tall under a bar `bar` tall: the share, kept within what leaves the page its room. */
-export function paneHeight(share: number, height: number, bar: number): number {
+/**
+ * The panel's height for a share of a window `height` tall under a bar `bar`
+ * tall: the share, or what it holds (`content`, px) if less (asked for after
+ * trying 0.18.3: half the window round three rows was mostly empty), kept
+ * within what leaves the page its room. The share is a ceiling: dragged past
+ * what it holds, it stops there.
+ */
+export function paneHeight(share: number, height: number, bar: number, content = Infinity): number {
   const most = height - bar - PAGE_MIN;
-  return Math.max(0, Math.min(Math.max(Math.round(share * height), PANE_MIN), most));
+  return Math.max(0, Math.min(Math.max(Math.round(share * height), PANE_MIN), Math.ceil(content), most));
 }
 
 /** What an answer's button says: the page's tags (three characters each); and 撤回, which takes the user's newest back. */
@@ -179,17 +206,17 @@ export type PanelActs = { answer(req: AnswerRequest): void; withdraw(req: Withdr
 
 /**
  * How far along a slide of the panel's edge is, at `u` (0 to 1) of
- * `SLIDE_MS`: a spring, a little damped (0.8), so the edge runs fast at first,
- * passes its place by about 1.5% and settles back (decided at step 23's third
- * round: the panel pushes the page, not a line drawn at a constant speed).
- * Within a pixel of 1 by u = 1, and exactly 1 there.
+ * `SLIDE_MS`: an ease-out (quartic), fast at first and slowing into its
+ * place, never past it. Found in 0.18.3 (steps 24 and 25): the spring of
+ * step 23's third round went 1.5% past its place, and since the panel keeps
+ * one height while it slides, going past opened a gap under the bar where
+ * the page showed through. Forward only, and exactly 1 at u = 1.
  */
-export function spring(u: number): number {
+export function ease(u: number): number {
   if (u >= 1) return 1;
-  const t = u * (SLIDE_MS / 1000), zw = 0.8 * 14, wd = 14 * 0.6;
-  return 1 - Math.exp(-zw * t) * (Math.cos(wd * t) + (zw / wd) * Math.sin(wd * t));
+  return 1 - (1 - u) ** 4;
 }
-export const SLIDE_MS = 600;
+export const SLIDE_MS = 420;
 const CARET_ROOM = 24; // px kept under the caret's line when the panel pushes the page down
 
 export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: (id: string) => boolean, acts: PanelActs): { button: HTMLButtonElement; redraw(): void; update(s: Settings): void; show(p: Panel): void; current(): Panel; reveal(item: string): boolean } {
@@ -256,7 +283,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     if (path) path.style.transform = to && to.path ? `translateY(${to.path}px)` : '';
     if (!to) pane.style.height = '';
   };
-  // From where it is to `goal` on the spring (step 23's fourth round: it
+  // From where it is to `goal` on the ease (step 23's fourth round: it
   // dropped frames). The layout jumps to the end at once, the one layout of
   // the slide; then each frame only moves what is seen with transforms, so a
   // frame is drawn without laying out or painting the page again. The page
@@ -282,7 +309,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     const step = () => {
       if (stopped) return;
       const u = Math.min(1, (performance.now() - t0) / SLIDE_MS);
-      const h = u >= 1 ? goal : Math.max(bar0, h0 + (goal - h0) * spring(u));
+      const h = u >= 1 ? goal : Math.max(bar0, h0 + (goal - h0) * ease(u));
       const so = Math.min(Math.max(h - h0, Math.min(0, moved)), Math.max(0, moved));
       at = h;
       if (u >= 1) { sliding = null; settle(show); return; }
@@ -297,14 +324,30 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     step();
   };
 
-  // Show or hide it, at its height: on the spring when it comes and goes
+  // How tall it is with nothing scrolled away: its rows, the list's padding
+  // round them, its border. Read from the rows, not the list's scrollHeight,
+  // which is never less than the list's own height.
+  const content = () => {
+    const was = pane.hidden;
+    pane.hidden = false; // measured, and put back, before anything is drawn
+    const l = getComputedStyle(list), p = getComputedStyle(pane);
+    const h = rows.offsetHeight + parseFloat(l.paddingTop) + parseFloat(l.paddingBottom) + parseFloat(p.borderTopWidth) + parseFloat(p.borderBottomWidth);
+    pane.hidden = was;
+    return h;
+  };
+  // Show or hide it, at its height: on the ease when it comes and goes
   // (`slide`), at once when its edge is dragged or the window resized.
+  let placing = false;
   const place = (slow = false) => {
+    placing = true;
+    try { placeNow(slow); } finally { placing = false; }
+  };
+  const placeNow = (slow: boolean) => {
     const words = buttonWords(shown);
     const show = s.panel && words.length > 0;
     button.hidden = words.length === 0;
     button.setAttribute('aria-pressed', String(show));
-    const next = bar.offsetHeight + (show ? paneHeight(s.panelShare, window.innerHeight, bar.offsetHeight) : 0);
+    const next = bar.offsetHeight + (show ? paneHeight(s.panelShare, window.innerHeight, bar.offsetHeight, content()) : 0);
     if (sliding?.goal === next) return; // on its way there already
     sliding?.stop();
     if (!show) closeDraft(false);
@@ -342,6 +385,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     d.button.closest('.row')?.classList.remove('choosing');
     if (back && d.refocus) acts.refocus();
     if (stale) { stale = false; draw(); }
+    else if (!placing) place(true); // the block it grew is gone: as tall as what it holds again
   };
   const write = (d: Draft, back: boolean, now = false) => {
     if (d.sent || draft !== d) return;
@@ -401,6 +445,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     button.classList.add('asking');
     if (!reduce.matches) r.animate([{ height: '0px', opacity: 0 }, { height: `${r.offsetHeight}px`, opacity: 1 }], { duration: 220, easing: 'cubic-bezier(0.2, 0.9, 0.1, 1)' });
     listen({ id, answer, ...(response ? { response } : {}), refocus, row: r, why, button });
+    place(true); // as tall as what it holds, now with the block it grew
   };
   const listen = (d: Draft) => {
     const r = d.row, why = d.why;
@@ -463,7 +508,9 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
       return part;
     }));
     const y = list.scrollTop;
+    const said = reviewWords(shown.review);
     rows.replaceChildren(
+      ...(said ? [el('div', 'review', said)] : []),
       ...shown.open.flatMap(itemRows),
       ...shown.later.flatMap(itemRows),
       ...shown.closed.flatMap(itemRows),
@@ -514,7 +561,18 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
   });
   window.addEventListener('resize', () => place());
 
-  api.onPanel((p) => { shown = p; draw(); });
+  // The line at the top, its words only: how long ago moves on with the
+  // clock, and the count with every pause in typing (main sends the panel
+  // again when it changes). Neither redraws the rows under the pointer.
+  const sayReview = () => { const r = rows.querySelector('.review'); const said = reviewWords(shown.review); if (r && said) r.textContent = said; };
+  const besides = (p: Panel) => JSON.stringify({ ...p, review: p.review && p.review.at });
+  api.onPanel((p) => {
+    const only = besides(p) === besides(shown);
+    shown = p;
+    if (only) sayReview();
+    else draw();
+  });
+  setInterval(sayReview, 60_000);
   draw();
   return {
     button,

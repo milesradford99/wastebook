@@ -14,3 +14,4 @@ paths:
 - The window tests fail on page warnings and errors; keep those checks.
 - Each `open()` run gets its own database when runs must not see each other's saves.
 - Node tests set `WASTEBOOK_DB` to a temp file; never touch the user's data.
+- The panel's height follows what it holds, so a panel that changes slides the page: every action starts once no `.pane.sliding` is left. A press that scrolls its target into view first waits for that scroll's event (it comes on a later frame, and would close a menu the press opens).

@@ -1163,7 +1163,10 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   flex-direction: column;
   background: var(--pane-bg);
   border-bottom: 1px solid var(--rule);
-  -webkit-app-region: no-drag;
+  /* No drag region of its own, drag or no-drag (found in 0.18.3: shown, the
+     window could not be dragged by its bar). It is under the bar, never in
+     it, so it needs none; and the property is inherited, so no-drag here was
+     one more region for every row, and while sliding it lay under the bar. */
 }
 .topbar > .pane[hidden] { display: none; }
 /* While its edge slides (panel.ts), the panel keeps one height out of the flow and is moved, rows and all, under the bar: transforms only, no layout (step 23's fourth round). */
@@ -1178,6 +1181,8 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 }
 .pane .rows { --tag-w: 34px; --tag-gap: 8px; box-sizing: border-box; max-width: calc(680px + 2 * 24px); margin: 0 auto; padding: 0 24px 12px; /* 12px above the hairline, as below it */ font-size: 14px; line-height: 24px; }
 .pane .group { margin-top: 10px; }
+/* The line at the top (steps 24 and 25): when the last review was, how long ago, how many blocks changed since. On the grid, where the titles start; small and quiet. */
+.pane .review { padding-left: calc(1.5 * var(--fs)); margin-top: 6px; color: var(--muted); font-size: 12px; line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .pane .row {
   position: relative;
   display: grid;
@@ -1193,7 +1198,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .pane .row.under { grid-template-areas: ". above above" "tag text side"; }
 .pane .row[data-id] { cursor: pointer; }
 .pane .row[data-id]:hover::before { content: ''; position: absolute; inset: 0 -6px; z-index: -1; border-radius: 6px; background: var(--hover); }
-.pane .rows { position: relative; z-index: 0; } /* the hover's ground stays under the rows, over the pane */
+.pane .rows { position: relative; z-index: 0; display: flow-root; } /* the hover's ground stays under the rows, over the pane; flow-root: the first group's margin is inside the rows, so their height is all the panel holds (panel.ts, content) */
 /* Its tag: the page's tags (step 19, .tag, .item-tag, .answer) in a box of one width: the same size, rounding and colours. */
 .pane .label {
   grid-area: tag;

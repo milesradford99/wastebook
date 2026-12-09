@@ -67,6 +67,7 @@ type Action =
   | { clipboardImage: { w: number; h: number } }
   | { clickImage: number }
   | { look: true }
+  | { regions: true } // the elements that set a drag or no-drag region (`-webkit-app-region`), with their boxes, in document order (in `regions`)
   // Step 18d: a real click on the settings' 安装 (the settings must be open).
   | { clickInstall: true }
   | { waitImages: number } // until this many pictures on the page have loaded
@@ -168,9 +169,10 @@ app.whenReady().then(async () => {
   const settled = async () => { // no loading now, nor 100ms later; the panel not sliding
     for (let quiet = 0; quiet < 2; quiet++) { await sleep(50); if (await js(`document.body.dataset.loading === '1' || !!document.querySelector('.pane.sliding')`)) quiet = -1; }
   };
-  const slides: { topBottom: number; topH: string; caretTop: number | null; rowsTop: number | null }[][] = []; // step 23's third round: per strip action with frames
+  const slides: { topBottom: number; topH: string; caretTop: number | null; rowsTop: number | null; gap: number }[][] = []; // step 23's third round: per strip action with frames
   // Step 18c: what the page shows of the settings, as of a `look` action.
   const looks: unknown[] = [];
+  const regions: unknown[] = [];
   const panels: unknown[] = []; // step 22: per peek action
   const answered: unknown[] = []; // step 23: per answer action
   const menus: unknown[] = []; // step 24 and 25: per menu opened
@@ -217,6 +219,10 @@ app.whenReady().then(async () => {
     })`)),
   });
   for (const a of JSON.parse(process.env.WASTEBOOK_ACTIONS ?? '[]') as Action[]) {
+    // The panel's height follows what it holds (asked for after trying
+    // 0.18.3), so a panel that changes slides the page: every action starts
+    // once it is still, as a person's would, never on a page on its way.
+    for (const t = Date.now(); Date.now() - t < 2000 && await js(`!!document.querySelector('.pane.sliding')`);) await new Promise((r) => setTimeout(r, 20));
     wc.focus();
     if ('menu' in a) {
       let items: MenuItem[] = Menu.getApplicationMenu()!.items;
@@ -249,6 +255,15 @@ app.whenReady().then(async () => {
       await sleep(150);
       continue;
     }
+    if ('regions' in a) {
+      regions.push(await js(`[...document.querySelectorAll('*')].flatMap((e) => {
+        const r = getComputedStyle(e).getPropertyValue('-webkit-app-region') || getComputedStyle(e).getPropertyValue('app-region');
+        if (!r || r === 'none') return [];
+        const b = e.getBoundingClientRect();
+        return [{ el: e.tagName.toLowerCase() + (e.className && typeof e.className === 'string' ? '.' + e.className.trim().split(/\\s+/).join('.') : ''), region: r, top: Math.round(b.top), bottom: Math.round(b.bottom), left: Math.round(b.left), right: Math.round(b.right), shown: b.width > 0 && b.height > 0 }];
+      })`));
+      continue;
+    }
     if ('look' in a) {
       looks.push(await look());
       continue;
@@ -262,15 +277,16 @@ app.whenReady().then(async () => {
       wc.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
       wc.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
       if ('strip' in a && a.frames) {
-        const frames: { topBottom: number; topH: string; caretTop: number | null; rowsTop: number | null }[] = [];
+        const frames: { topBottom: number; topH: string; caretTop: number | null; rowsTop: number | null; gap: number }[] = [];
         const t = Date.now();
         while (Date.now() - t < 2000) {
           const f = await js(`(() => { const n = getSelection()?.anchorNode; const l = (n?.nodeType === 1 ? n : n?.parentElement)?.closest('.line'); const r = l ? l.getBoundingClientRect() : null;
             const rows = document.querySelector('.pane .rows');
             return { sliding: !!document.querySelector('.pane.sliding'), topBottom: Math.max(document.querySelector('.topbar > .bar').getBoundingClientRect().bottom, document.querySelector('.pane.sliding')?.getBoundingClientRect().bottom ?? document.querySelector('.topbar').getBoundingClientRect().bottom), // the edge as seen (while it slides the panel is moved, not resized)
-              topH: getComputedStyle(document.documentElement).getPropertyValue('--top-h'), caretTop: r && r.height ? r.top : null, rowsTop: rows && !document.querySelector('.pane').hidden ? rows.getBoundingClientRect().top : null }; })()`);
+              topH: getComputedStyle(document.documentElement).getPropertyValue('--top-h'), caretTop: r && r.height ? r.top : null, rowsTop: rows && !document.querySelector('.pane').hidden ? rows.getBoundingClientRect().top : null,
+              gap: document.querySelector('.pane.sliding') ? document.querySelector('.pane.sliding').getBoundingClientRect().top - document.querySelector('.topbar > .bar').getBoundingClientRect().bottom : 0 }; })()`); // found in 0.18.3: between the bar and the panel's top, where the page showed
           if (!f.sliding && frames.length) break;
-          if (f.sliding) frames.push({ topBottom: f.topBottom, topH: f.topH, caretTop: f.caretTop, rowsTop: f.rowsTop });
+          if (f.sliding) frames.push({ topBottom: f.topBottom, topH: f.topH, caretTop: f.caretTop, rowsTop: f.rowsTop, gap: f.gap });
           await sleep(8);
         }
         slides.push(frames);
@@ -308,9 +324,13 @@ app.whenReady().then(async () => {
         : 'imark' in a ? `${rowOf(a.imark)}?.querySelector(':scope > .imark')`
         : 'rightClick' in a ? `${rowOf(a.rightClick)}?.querySelector(':scope > .line')`
         : `[...document.querySelectorAll('.follow-menu .item')].find((i) => i.querySelector('.words').textContent === ${JSON.stringify(a.pickMenu)})`;
-      const p = await js(`(() => { const e = ${target}; if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect();
-        return { x: Math.round(r.left + Math.min(20, r.width / 2)), y: Math.round(r.top + r.height / 2) }; })()`);
+      const p = await js(`(() => { const e = ${target}; if (!e) return null; const y = scrollY; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect();
+        return { x: Math.round(r.left + Math.min(20, r.width / 2)), y: Math.round(r.top + r.height / 2), moved: scrollY !== y }; })()`);
       if (!p) throw new Error(`nothing to press for ${JSON.stringify(a)}`);
+      // Scrolled to bring it in: the scroll event comes on a later frame and
+      // would close the menu this press opens (as a person's scroll would).
+      // Let it come first.
+      if (p.moved) await js(`new Promise((r) => { addEventListener('scroll', () => r(1), { once: true }); setTimeout(() => r(0), 300); })`);
       const button = 'rightClick' in a ? 'right' : 'left';
       wc.sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y });
       wc.sendInputEvent({ type: 'mouseDown', x: p.x, y: p.y, button, clickCount: 1 });
@@ -435,10 +455,14 @@ app.whenReady().then(async () => {
           barBottom: Math.round(document.querySelector('.topbar > .bar').getBoundingClientRect().bottom),
           height: window.innerHeight,
           open: !pane.hidden,
+          review: pane.querySelector('.review')?.textContent ?? null, // the line at the top (asked for after trying 0.18.3)
+          reviewOff: (() => { const r = pane.querySelector('.review'), t = pane.querySelector('.row.item .title'); if (!r || !t) return null; const g = document.createRange(); g.selectNodeContents(r); return Math.round((g.getBoundingClientRect().left - t.getBoundingClientRect().left) * 10) / 10; })(),
           found: pane.querySelector('.row.found .title')?.textContent ?? null, // second round of 24 and 25: the row a press on an item's name opened the panel at
           foundIn: (() => { const r = pane.querySelector('.row.found'), l = pane.querySelector('.list'); if (!r) return null; const a = r.getBoundingClientRect(), b = l.getBoundingClientRect(); return a.top >= b.top && a.bottom <= b.bottom; })(),
           paneBg: getComputedStyle(pane).backgroundColor, pageBg: getComputedStyle(document.body).backgroundColor, paneEdge: getComputedStyle(pane).borderBottomWidth, // step 23's third round: a shade apart, a hairline between
           paneBox: pane.hidden ? null : box(pane),
+          tail: (() => { const r = [...pane.querySelectorAll('.row')].pop(); return pane.hidden || !r ? null : Math.round((pane.getBoundingClientRect().bottom - r.getBoundingClientRect().bottom) * 10) / 10; })(), // under its last row, to its bottom edge (asked for after trying 0.18.3: as tall as what it holds)
+          scrolls: (() => { const l = pane.querySelector('.list'); return !pane.hidden && l.scrollHeight > l.clientHeight + 1; })(),
           rows: [...pane.querySelectorAll('.row')].map((r) => (r.classList.contains('gone') ? '~~' : '') + line(r)),
           aboves: [...pane.querySelectorAll('.row')].map((r) => r.querySelector('.above')?.textContent ?? ''),
           tagWidths: [...new Set([...pane.querySelectorAll('.label')].map((t) => Math.round(t.getBoundingClientRect().width * 10) / 10))],
@@ -1015,7 +1039,7 @@ app.whenReady().then(async () => {
   const files = existsSync(join(dbDir, 'files')) ? readdirSync(join(dbDir, 'files')) : [];
   const settingsFile = existsSync(join(dbDir, 'settings.json')) ? JSON.parse(readFileSync(join(dbDir, 'settings.json'), 'utf8')) : null;
   const zone = (() => { const st = new Store(process.env.WASTEBOOK_DB!); try { return st.timeZone(); } finally { st.close(); } })();
-  console.log('SMOKE ' + JSON.stringify({ ...seen, looks, panels, answered, menus, slides, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
+  console.log('SMOKE ' + JSON.stringify({ ...seen, regions, looks, panels, answered, menus, slides, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
   app.quit();
 }).catch((e: Error) => {
   console.error(`SMOKE-FAILED ${e.message}`);

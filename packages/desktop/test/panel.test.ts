@@ -101,7 +101,7 @@ test('before any review: no items, the to-dos all the same', () => {
   const s = new Store(':memory:');
   s.setTimeZone(ZONE);
   s.add(text('买菜'), { kind: 'todo', props: { done: false }, now: day(1) });
-  assert.deepEqual(readPanel(s, day(1)), { version: 0, open: [], later: [], closed: [], todos: [readPanel(s, day(1)).todos[0]!] });
+  assert.deepEqual(readPanel(s, day(1)), { version: 0, review: null, open: [], later: [], closed: [], todos: [readPanel(s, day(1)).todos[0]!] });
   assert.equal(readPanel(s, day(1)).todos[0]!.text, '买菜');
 });
 
@@ -152,6 +152,29 @@ test('the user said done with words and a review then took that answer as the re
   assert.deepEqual(lease.after.map((b) => b.text), ['续租谈好了，押金不变'], 'the answer\'s words once, not again as the result');
 });
 
+test('the line at the top: when the last review was, how long ago, how many blocks changed since (asked for after trying 0.18.3)', async () => {
+  const { reviewWords, agoOf } = await import('../src/renderer/panel.ts');
+  const s = new Store(':memory:');
+  s.setTimeZone(ZONE);
+  s.add(text('买菜'), { kind: 'todo', props: { done: false }, now: day(1) });
+  assert.equal(readPanel(s, day(1)).review, null, 'before any review: none');
+  const a = s.add(text('跟老王说了，周五前给他报价'), { now: day(1, 9) });
+  const item = uuidv7();
+  handIn(s, { basedOn: 0, seen: lastLseq(s), items: [{ id: item, title: '给老王报价', progress: '等', why: '答应了' }], blocks: [{ item, block: a.id, role: 'start', why: '原话' }] }, { now: day(2, 10) });
+  assert.deepEqual(readPanel(s, day(2, 11)).review, { at: day(2, 10), changed: 0 }, 'just handed in: nothing changed since');
+  const b = s.add(text('财务给了数'), { now: day(2, 12) });
+  s.add(text('下午去取快递'), { now: day(2, 13) });
+  s.update(a.id, a.rev, { content: text('跟老王说了，周五前给他报价（改过）') });
+  s.update(b.id, b.rev, { content: text('财务给了数，三万') });
+  assert.equal(readPanel(s, day(2, 14)).review!.changed, 3, 'two written and one changed since; one changed twice counts once');
+
+  const now = new Date(2026, 11, 9, 18, 0).getTime();
+  assert.deepEqual([agoOf(now - 30_000, now), agoOf(now - 5 * 60_000, now), agoOf(now - 3 * 3_600_000, now), agoOf(now - 50 * 3_600_000, now)], ['刚刚', '5 分钟前', '3 小时前', '2 天前']);
+  assert.equal(reviewWords(null, now), null);
+  assert.equal(reviewWords({ at: new Date(2026, 11, 9, 15, 27).getTime(), changed: 12 }, now), '上次整理 今天 15:27 · 2 小时前 · 之后改了 12 块');
+  assert.equal(reviewWords({ at: new Date(2026, 11, 6, 9, 5).getTime(), changed: 0 }, now), '上次整理 12月6日 09:05 · 3 天前 · 之后没有改动', 'an older day: its date and time');
+});
+
 test('sent again when a review comes in or a to-do is ticked, and only when it changed', async () => {
   const n = notes();
   const sent: Panel[] = [];
@@ -161,9 +184,13 @@ test('sent again when a review comes in or a to-do is ticked, and only when it c
     assert.equal(w.read().open.length, 3);
     await wait();
     assert.equal(sent.length, 0, 'nothing changed since it was read');
+    n.s.add(text(''), { now: Date.now() });
+    await wait();
+    assert.equal(sent.length, 0, 'a new op that changes nothing on the panel sends nothing (an empty block: nothing for a review to account for)');
+    const before = w.read().review!.changed;
     n.s.add(text('随便写一句'), { now: Date.now() });
     await wait();
-    assert.equal(sent.length, 0, 'a new op that changes nothing on the panel sends nothing');
+    assert.equal(sent.at(-1)?.review?.changed, before + 1, 'a block written: the count at the top goes up (asked for after trying 0.18.3)');
     n.s.update(n.stand.id, n.stand.rev, { kind: 'todo', props: { done: true } });
     await wait();
     assert.deepEqual(sent.at(-1)?.todos, [], 'a to-do ticked on the page');
@@ -172,7 +199,7 @@ test('sent again when a review comes in or a to-do is ticked, and only when it c
     handIn(n.s, { basedOn: 1, seen: lastLseq(n.s), items: [{ id: n.ids.run, state: 'done', why: '跑完了' }], blocks: [{ item: n.ids.run, block: ran.id, role: 'result', why: '…' }] });
     await wait();
     assert.deepEqual(sent.at(-1)?.open.map((i) => i.title), ['给老王报价', '回房东续租'], 'a review handed in');
-    assert.equal(sent.length, 2);
+    assert.equal(sent.length, 4, 'the block written, the to-do, the block that says it ran, the review');
   } finally {
     w.stop();
   }
@@ -206,20 +233,23 @@ test('the button\'s words, and the panel\'s height: its share of the window, lea
   const { buttonWords, paneHeight, PAGE_MIN, PANE_MIN } = await import('../src/renderer/panel.ts');
   const item = { id: 'i', title: 't', progress: '', due: null, start: null, after: [], quiet: 0, can: [], mine: null, say: false };
   const todo = { id: 'b', text: 'x', createdAt: 0 };
-  assert.deepEqual(buttonWords({ version: 1, open: [item, item], later: [item], closed: [], todos: [todo] }), ['事项 2', '待办 1'], 'what is put off is not counted');
-  assert.deepEqual(buttonWords({ version: 1, open: [], later: [], closed: [], todos: [todo] }), ['待办 1']);
-  assert.deepEqual(buttonWords({ version: 1, open: [], later: [item], closed: [], todos: [] }), ['晚点 1'], 'only what is put off: said so');
-  assert.deepEqual(buttonWords({ version: 0, open: [], later: [], closed: [], todos: [] }), [], 'nothing: no button');
+  assert.deepEqual(buttonWords({ version: 1, review: null, open: [item, item], later: [item], closed: [], todos: [todo] }), ['事项 2', '待办 1'], 'what is put off is not counted');
+  assert.deepEqual(buttonWords({ version: 1, review: null, open: [], later: [], closed: [], todos: [todo] }), ['待办 1']);
+  assert.deepEqual(buttonWords({ version: 1, review: null, open: [], later: [item], closed: [], todos: [] }), ['晚点 1'], 'only what is put off: said so');
+  assert.deepEqual(buttonWords({ version: 0, review: null, open: [], later: [], closed: [], todos: [] }), [], 'nothing: no button');
   const by = 'review' as const;
   const done = { ...item, closed: { state: 'done' as const, day: '2026-12-08', by } }, dropped = { ...item, closed: { state: 'dropped' as const, day: '2026-12-08', by } };
   const notItem = { ...item, closed: { state: 'gone' as const, day: '2026-12-08', by: 'you' as const } };
-  assert.deepEqual(buttonWords({ version: 1, open: [item], later: [], closed: [done], todos: [] }), ['事项 1'], 'what was just closed is not counted');
-  assert.deepEqual(buttonWords({ version: 1, open: [], later: [], closed: [done, done, dropped], todos: [] }), ['办完 2', '不办 1'], 'only what was just closed: said so');
-  assert.deepEqual(buttonWords({ version: 1, open: [], later: [], closed: [notItem, dropped], todos: [] }), ['不办 1', '不算 1'], 'each way, the panel\'s tags');
+  assert.deepEqual(buttonWords({ version: 1, review: null, open: [item], later: [], closed: [done], todos: [] }), ['事项 1'], 'what was just closed is not counted');
+  assert.deepEqual(buttonWords({ version: 1, review: null, open: [], later: [], closed: [done, done, dropped], todos: [] }), ['办完 2', '不办 1'], 'only what was just closed: said so');
+  assert.deepEqual(buttonWords({ version: 1, review: null, open: [], later: [], closed: [notItem, dropped], todos: [] }), ['不办 1', '不算 1'], 'each way, the panel\'s tags');
   assert.equal(paneHeight(0.5, 900, 38), 450);
   assert.equal(paneHeight(0.85, 900, 38), 900 - 38 - PAGE_MIN, 'the page keeps its room');
   assert.equal(paneHeight(0.15, 300, 38), Math.min(PANE_MIN, 300 - 38 - PAGE_MIN), 'never under its least, unless the window is too short for both');
   assert.equal(paneHeight(0.5, 180, 38), 0, 'a window too short: no panel at all');
+  assert.equal(paneHeight(0.5, 900, 38, 130.4), 131, 'less to show than its share: as tall as that (asked for after trying 0.18.3)');
+  assert.equal(paneHeight(0.5, 900, 38, 2000), 450, 'more: its share, the rest scrolls');
+  assert.equal(paneHeight(0.85, 900, 38, 800), 900 - 38 - PAGE_MIN, 'the page keeps its room all the same');
 });
 
 test('step 23: what each item can be answered with; an answer written from what the page sends, its rows for the page', async () => {
@@ -307,14 +337,12 @@ test('step 23: the days 晚点 offers: tomorrow, the day after, and next Monday 
   assert.deepEqual(Object.values(ANSWER_WORDS), ['办完了', '晚点办', '不办了', '非事项', '还没完']);
 });
 
-test('the panel comes and goes on a spring (step 23, third round): fast at first, a little past its place, settled at the end', async () => {
-  const { spring } = await import('../src/renderer/panel.ts');
-  const xs = Array.from({ length: 101 }, (_, i) => spring(i / 100));
+test('the panel comes and goes on an ease-out: fast at first, slowing into its place, never past it (found in 0.18.3: the spring went past and the page showed under the bar)', async () => {
+  const { ease } = await import('../src/renderer/panel.ts');
+  const xs = Array.from({ length: 101 }, (_, i) => ease(i / 100));
   assert.equal(xs[0], 0);
   assert.equal(xs[100], 1, 'exactly there at the end');
-  assert.ok(xs[25]! > 0.5, `half the way in the first quarter of the time (${xs[25]})`);
-  const most = Math.max(...xs);
-  assert.ok(most > 1.005 && most < 1.03, `past its place by a little (${most})`);
-  assert.ok(Math.abs(xs[99]! - 1) < 0.003, 'within a pixel of a 450px panel just before the end');
-  for (let i = 1; i <= 50; i++) assert.ok(xs[i]! > xs[i - 1]!, 'only forward until it passes its place');
+  assert.ok(xs[25]! > 0.6, `more than half the way in the first quarter of the time (${xs[25]})`);
+  for (let i = 1; i <= 100; i++) assert.ok(xs[i]! >= xs[i - 1]! && xs[i]! <= 1, 'only forward, never past its place');
+  assert.ok(xs[90]! > 0.999, 'all but settled well before the end');
 });

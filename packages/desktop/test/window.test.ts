@@ -1252,9 +1252,9 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
 
   const seen = await open(db, [
     { peek: true }, // 0: before any review: only the to-do
-    { handIn: first }, { panelSays: '事项 2 待办 1' }, { peek: true }, // 1
-    { strip: true, frames: true }, { peek: true }, // 2: hidden
-    { strip: true, frames: true }, { peek: true }, // 3: shown again
+    { handIn: first }, { panelSays: '事项 2 待办 1' }, { peek: true }, { regions: true }, // 1
+    { strip: true, frames: true }, { peek: true }, { regions: true }, // 2: hidden
+    { strip: true, frames: true }, { peek: true }, { regions: true }, // 3: shown again
     { grip: 300 }, { peek: true }, // 4: dragged up
     { panelLine: '跟老王说了，周五前给他报价' }, { peek: true }, // 5: jumped
     { panelLine: '后来的第 75 句' }, { peek: true }, // 5b: jumped to a block with room above and below
@@ -1263,6 +1263,20 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
     { shot: `${db}.dark.png`, theme: 'dark' }, { peek: true }, // 7: dark (the theme stays until the next shot)
   ]);
   const [before, reviewed, hidden, again, dragged, jumped, middle, typed, after, dark] = seen.panels;
+  // Found in 0.18.3: with the panel shown the window could not be dragged by
+  // its bar. The panel, under the bar, adds no drag or no-drag region of its
+  // own: the window is dragged by the same regions shown or hidden (the bar,
+  // less its buttons). Before, it and every row in it were no-drag (it is
+  // inherited), and while sliding it lay under the bar.
+  type Region = { el: string; region: string; top: number; bottom: number; left: number; right: number; shown: boolean };
+  const regions = (seen as unknown as { regions: Region[][] }).regions.map((r) => r.filter((x) => x.shown));
+  type Top = { review: string | null; reviewOff: number | null };
+  assert.equal((before as unknown as Top).review, null, 'before any review: no line at the top');
+  assert.match((reviewed as unknown as Top).review ?? '', /^上次整理 今天 \d\d:\d\d · 刚刚 · 之后改了 1 块$/, 'at the top: when the review was, how long ago, how many blocks changed since (asked for after trying 0.18.3)');
+  assert.equal((reviewed as unknown as Top).reviewOff, 0, 'its words start where the titles start');
+  assert.deepEqual(regions[0], regions[1], 'shown: the same regions as hidden');
+  assert.deepEqual(regions[2], regions[1], 'shown again: the same');
+  assert.deepEqual(regions[1]!.filter((x) => x.region === 'drag').map((x) => x.el), ['div.bar'], 'the bar is what drags the window');
 
   assert.equal(before!.button, '待办 1', 'no review yet: the to-dos all the same');
   assert.equal(before!.open, true, 'shown at first');
@@ -1281,7 +1295,11 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.equal(before!.paneEdge, '1px');
   const darkApart = rgb(dark!.paneBg).map((v, i) => v - rgb(dark!.pageBg)[i]!);
   assert.ok(Math.max(...darkApart.map(Math.abs)) >= 3 && Math.max(...darkApart.map(Math.abs)) <= 18 && darkApart[2]! > darkApart[0]! && !/\/ *0?\.\d|rgba/.test(dark!.paneBg), `dark too: a shade off, towards blue, solid (a see-through ink once let the page's words show through) (${dark!.paneBg} on ${dark!.pageBg})`);
-  assert.equal(before!.topBottom, 38 + Math.round(before!.height / 2), 'half the window');
+  // Asked for after trying 0.18.3: half the window, or what it holds if less (one to-do here): never empty space under its last row.
+  type Fit = { tail: number | null; scrolls: boolean };
+  assert.ok(before!.topBottom < 38 + Math.round(before!.height / 2), `less than half the window: as tall as what it holds (${before!.topBottom})`);
+  assert.equal((before as unknown as Fit).tail, 13, 'its last row, then 12px, then its edge');
+  assert.equal((before as unknown as Fit).scrolls, false);
   assert.equal(before!.rows.length, 1);
   assert.match(before!.rows[0]!, /^待办 \| 买显示器支架 \| \d+月\d+日$/);
   assert.ok(before!.caretTop! >= before!.topBottom, 'the line being written is in the page\'s part, below the panel');
@@ -1319,7 +1337,7 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.equal(hidden!.topBottom, 38, 'the page starts under the bar again');
   // It pushes the page (decided at step 23's third round): the page's part moves with its edge, as far as the page lets it.
   const pane = reviewed!.topBottom - 38, lowest = reviewed!.height - 24 - 24; // the lowest the caret's line goes: 24px of room under it (CARET_ROOM, measured to the caret's glyphs, a few px inside the line)
-  type Frame = { topBottom: number; topH: string; caretTop: number | null; rowsTop: number | null };
+  type Frame = { topBottom: number; topH: string; caretTop: number | null; rowsTop: number | null; gap: number };
   const [goes, comes] = (seen as unknown as { slides: Frame[][] }).slides;
   const spread = (xs: number[]) => Math.max(...xs) - Math.min(...xs);
   // Hidden with the page at its end: it comes up as far as the room under its last line lets it (that room grows as the page's part does).
@@ -1337,6 +1355,8 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
     assert.deepEqual([...new Set(frames.map((f) => f.topH))], [`${end}px`], `${name}: laid out once, at the end, not every frame`);
     assert.ok(frames.some((f) => f.topBottom > 38 + 2 && f.topBottom < 38 + pane - 2), `${name}: seen between its two heights`);
     assert.ok(spread(frames.filter((f) => f.rowsTop !== null).map((f) => f.rowsTop! - f.topBottom)) <= 1.5, `${name}: its rows ride on its edge, out of the bar and back in`);
+    // Found in 0.18.3: a spring went past its place, and the panel (one height while it slides) left a gap under the bar where the page showed.
+    assert.ok(frames.every((f) => f.gap <= 0.5), `${name}: nothing between the bar and the panel's top, ever (${frames.map((f) => Math.round(f.gap))})`);
   }
   // Not at one speed: half the way in the first part of the time.
   const half = comes!.findIndex((f) => f.topBottom - 38 >= pane / 2);
