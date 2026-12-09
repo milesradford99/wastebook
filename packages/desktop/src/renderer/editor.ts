@@ -17,7 +17,8 @@ import { FoldToggles, foldHere, indentOpening, keepFolded, outdentOpening, unfol
 import { moveDown, moveUp } from './outline.ts';
 import { selectMore } from './select.ts';
 import { PasteText } from './paste.ts';
-import { dayLabel, dayOf, timeOf } from './clock.ts';
+import { dayLabel, dayOf, timeOf, whenOf } from './clock.ts';
+import { mainline } from '../days.ts';
 import { Images } from './images.ts';
 
 // Either blocks, or a stub first (see Stub). block+ comes first: when the
@@ -227,39 +228,58 @@ const History = Extension.create({
 
 // When each block was written, in the zone the user set (step 18c): a date
 // header above the first top-level block of each day, and each block's time
-// at its right (data-time, drawn by page.css). Headers follow top-level
-// blocks; a child stays with its parent even if written later. Both are
-// decorations, never saved, worked out again when the page changes or the
-// zone does (a transaction with this key's meta: `redrawTimes`).
+// at its right (data-time, drawn by page.css). Headers follow the page's line
+// of days (`mainline`, days.ts: found in 0.18.3, a line written today in the
+// middle of yesterday split yesterday in two): only top-level blocks on that
+// line start a day. A block written on another day than the one it sits
+// under (off the line, or a child written later than its parent's day) shows
+// that day by its time (`whenOf`: 今天 09:05, 12月9日), and is marked
+// `data-dated` for the room it takes. Both are decorations, never saved,
+// worked out again when the page changes or the zone does (a transaction
+// with this key's meta: `redrawTimes`).
 export const daysKey = new PluginKey<DecorationSet>('days');
 
 function days(state: EditorState): DecorationSet {
   const decos: Decoration[] = [];
   const now = Date.now();
-  let day = '';
+  const tops: { node: PMNode; offset: number; day: string | null }[] = [];
   state.doc.forEach((node: PMNode, offset: number) => {
     const at = node.attrs.createdAt as number | null;
-    if (at === null || dayOf(at) === day) return;
-    day = dayOf(at);
-    const { date, near } = dayLabel(at, now);
-    const key = `${day} ${near ?? ''}`;
-    const d = day;
-    decos.push(Decoration.widget(offset, () => {
-      const h = document.createElement('h2');
-      h.contentEditable = 'false';
-      h.dataset.day = d; // YYYY-MM-DD, for tests and anyone reading the page
-      const s = document.createElement('span');
-      s.className = 'date';
-      s.textContent = date;
-      h.append(s);
-      if (near) { const n = document.createElement('span'); n.className = 'near'; n.textContent = near; h.append(n); }
-      return h;
-    }, { side: -1, key }));
+    tops.push({ node, offset, day: at === null ? null : dayOf(at) });
   });
-  state.doc.descendants((node, pos) => {
+  const on = mainline(tops.map((t) => t.day));
+  const under = new Map<number, string>(); // each top-level block's position: the day it sits under ('' above the first)
+  let day = '';
+  tops.forEach(({ node, offset, day: d }, i) => {
+    if (on[i] && d !== day) {
+      day = d!;
+      const at = node.attrs.createdAt as number;
+      const { date, near } = dayLabel(at, now);
+      const key = `${day} ${near ?? ''}`;
+      const shown = day;
+      decos.push(Decoration.widget(offset, () => {
+        const h = document.createElement('h2');
+        h.contentEditable = 'false';
+        h.dataset.day = shown; // YYYY-MM-DD, for tests and anyone reading the page
+        const s = document.createElement('span');
+        s.className = 'date';
+        s.textContent = date;
+        h.append(s);
+        if (near) { const n = document.createElement('span'); n.className = 'near'; n.textContent = near; h.append(n); }
+        return h;
+      }, { side: -1, key }));
+    }
+    under.set(offset, day);
+  });
+  let section = '';
+  state.doc.descendants((node, pos, parent) => {
     if (node.type.name === 'line') return false;
+    if (parent === state.doc) section = under.get(pos) ?? '';
     const at = node.attrs.createdAt as number | null;
-    if (node.type.name === 'block' && at !== null) decos.push(Decoration.node(pos, pos + node.nodeSize, { 'data-time': timeOf(at) }));
+    if (node.type.name === 'block' && at !== null) {
+      const own = dayOf(at) === section;
+      decos.push(Decoration.node(pos, pos + node.nodeSize, own ? { 'data-time': timeOf(at) } : { 'data-time': whenOf(at, now), 'data-dated': '' }));
+    }
     return true;
   });
   return DecorationSet.create(state.doc, decos);

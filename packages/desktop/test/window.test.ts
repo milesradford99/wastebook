@@ -1129,6 +1129,28 @@ test('images: a screenshot pasted with ⌘V is a block of its own, kept as a fil
   assert.deepEqual(seen.logs.filter((l) => /Content Security Policy|Refused|Failed to load/.test(l) && !/404/.test(l)), []);
 });
 
+test('a line written today into the middle of yesterday: yesterday stays one day, and that line says it was today (found in 0.18.3)', { skip }, async () => {
+  const { db, store } = scratch();
+  const y = new Date(); y.setDate(y.getDate() - 1); y.setHours(10, 0, 0, 0);
+  const yesterday = y.getTime(), now = Date.now();
+  const hm = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
+  const y1 = store.add(text('昨天上午'), { now: yesterday });
+  const y2 = store.add(text('昨天中午'), { now: yesterday + 3_600_000 });
+  const y3 = store.add(text('昨天下午'), { now: yesterday + 7_200_000 });
+  const ins = store.add(text('今天插进昨天中间的一行，' + '写得长一点，'.repeat(8)), { after: y2.id, now: now - 120_000 });
+  const child = store.add(text('今天在昨天那块下面补的一句'), { parent: y3.id, now: now - 60_000 });
+  store.add(text('今天的'), { now });
+  store.close();
+  const seen = await open(db, [{ look: true }]) as Seen18c;
+  const [look] = seen.looks as (Look & { timeRoom: { time: string; dated: boolean; clear: number }[] })[];
+  const dayOf = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  assert.deepEqual(look!.days, [dayOf(yesterday), dayOf(now)], 'one header for yesterday, one for today: yesterday is not split');
+  assert.deepEqual(look!.times, [hm(y1.createdAt), hm(y2.createdAt), `今天 ${hm(ins.createdAt)}`, hm(y3.createdAt), `今天 ${hm(child.createdAt)}`, hm(now)],
+    'the line put among yesterday\'s, and the child added today, say they were written today');
+  assert.deepEqual(look!.timeRoom.filter((t) => t.dated).map((t) => t.time), [`今天 ${hm(ins.createdAt)}`, `今天 ${hm(child.createdAt)}`]);
+  assert.ok(look!.timeRoom.every((t) => t.clear >= 2), `the words keep clear of every time, the longer ones too (${JSON.stringify(look!.timeRoom)})`);
+});
+
 test('the day rail: a mark per month, the month being read darker; hovering opens a calendar of the days with blocks; a click goes to the day, loaded or not', { skip }, async () => {
   const { db, store } = scratch();
   const days: [number, number][] = [[10, 3], [10, 20], [11, 5], [11, 6], [12, 1], [12, 7]];

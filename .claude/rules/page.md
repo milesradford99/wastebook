@@ -8,7 +8,7 @@ paths:
 
 - One Tiptap document. A `block` node is `line block*`, mirroring `parent_id`. The document (and a stub) is `block+ | (stub block*)`: `block+` first, because ProseMirror fills gaps with the first type listed.
 - `blockId` never copies: `keepOnSplit: false`, never read from pasted HTML or a slice. Blocks made by Enter or paste have none until saved. The Enter handler in `editor.ts` exists for this; do not replace it with the default split.
-- Shapes shared with the main process live in `rows.ts`, which imports nothing. `doc.ts` (rows ↔ document) is pure and tested in Node; keep DOM code out. Node tests build the schema with `getSchema(extensions)`.
+- Shapes shared with the main process live in `rows.ts`, which imports nothing; so does `days.ts` (the page's line of days, for the headers and the day rail). `doc.ts` (rows ↔ document) is pure and tested in Node; keep DOM code out. Node tests build the schema with `getSchema(extensions)`.
 - Show block text with `textContent`, never `innerHTML`. Tiptap's `injectCSS` stays off (the CSP blocks inline styles); ProseMirror's CSS is in `page.css`. Position things with CSSOM (`el.style.left`), which the CSP allows.
 - Name our Tiptap extensions so they never clash with Tiptap's built-ins (`paste`, `keymap`, `commands`...): a clash is only a warning and which wins is undefined. The window tests fail on page warnings.
 - Day headers, times, fold toggles, to-do boxes, pictures and reference text are decorations or node views, never document content: never saved. So are the marks of steps 24 and 25 (follow.ts): the item mark at a block's right end (`.imark`, outside the line, as `.cited` is) and an item block's story line (`.story`).

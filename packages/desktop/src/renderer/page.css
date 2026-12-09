@@ -346,7 +346,10 @@ h2 .near {
 }
 .block:has(> .line:hover)::after, .block:has(> .line.editing)::after { opacity: 1; }
 /* The line keeps clear of the time on its right. */
-.line { position: relative; z-index: 0; padding-right: 3.5em; } /* room for the time */
+/* A time with its day (data-dated, editor.ts: a block written on another day than the one it sits under shows 今天 09:05, 12月9日 or 2025年12月9日) takes up to 56px more. Each block sets its own, so a child never takes its parent's. */
+.block { --tx: 0px; }
+.block[data-dated] { --tx: 56px; }
+.line { position: relative; z-index: 0; padding-right: calc(3.5em + var(--tx)); } /* room for the time */
 /*
  * Block kinds (step 16c, kinds.ts). The block's data-kind says which; the
  * text holds only the words. --lh is the height of the block's first line:
@@ -660,7 +663,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 /* How many blocks refer to this one: a small chip left of the time. */
 .block > .cited {
   position: absolute;
-  right: 3.3em;
+  right: calc(3.3em + var(--tx));
   top: calc((var(--lh) - 18px) / 2);
   min-width: 18px;
   height: 18px;
@@ -681,7 +684,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 }
 .block > .cited:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
 /* The line keeps clear of the number too. */
-.block:has(> .cited) > .line { padding-right: 5.5em; }
+.block:has(> .cited) > .line { padding-right: calc(5.5em + var(--tx)); }
 
 /* A box of blocks to choose from (refs.ts): the (( search, and the blocks
    that refer to one. A title, each block as its words over when it was
@@ -1339,7 +1342,7 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
    Fixed width, so the number beside it knows where to stand. */
 .block > .imark {
   position: absolute;
-  right: 3.3em;
+  right: calc(3.3em + var(--tx));
   top: calc((var(--lh) - 18px) / 2);
   z-index: 1;
   display: inline-flex;
@@ -1363,9 +1366,9 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
 .block > .imark svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .block > .imark.closed { background: color-mix(in srgb, var(--muted) 10%, transparent); color: var(--muted); } /* done or dropped: grey, as the panel's closed tags */
 .block > .imark:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
-.block:has(> .imark) > .cited { right: calc(3.3em + 38px); }
-.block:has(> .imark) > .line { padding-right: calc(3.5em + 40px); }
-.block:has(> .imark):has(> .cited) > .line { padding-right: calc(5.5em + 40px); }
+.block:has(> .imark) > .cited { right: calc(3.3em + 38px + var(--tx)); }
+.block:has(> .imark) > .line { padding-right: calc(3.5em + 40px + var(--tx)); }
+.block:has(> .imark):has(> .cited) > .line { padding-right: calc(5.5em + 40px + var(--tx)); }
 
 /* The way forward: an item block's second line, under its title: where the
    item started (a hollow dot, as on the panel's thread; a press on its words

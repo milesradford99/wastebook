@@ -187,6 +187,12 @@ app.whenReady().then(async () => {
       headers: [...document.querySelectorAll('h2')].map((h) => h.textContent),
       days: [...document.querySelectorAll('h2')].map((h) => h.dataset.day),
       times: [...document.querySelectorAll('.block:not(.stub)')].map((b) => b.dataset.time || ''),
+      // Found in 0.18.3: a time with its day (data-dated) is wider. How far the line's words keep clear of the time, for each block.
+      timeRoom: (() => { const c = document.createElement('canvas').getContext('2d');
+        return [...document.querySelectorAll('.block:not(.stub)')].filter((b) => b.dataset.time).map((b) => {
+          const after = getComputedStyle(b, '::after'); c.font = after.fontSize + ' ' + after.fontFamily;
+          const line = b.querySelector(':scope > .line'), l = line.getBoundingClientRect(), r = b.getBoundingClientRect();
+          return { time: b.dataset.time, dated: b.hasAttribute('data-dated'), clear: Math.round((r.right - c.measureText(b.dataset.time).width) - (l.right - parseFloat(getComputedStyle(line).paddingRight))) }; }); })(),
       pinPressed: document.querySelector('.tool.pin')?.getAttribute('aria-pressed') ?? null,
       settingsOpen: !!document.querySelector('.settings-box:not([hidden])'),
       checkedTheme: document.querySelector('.theme-card[aria-checked="true"]')?.dataset.theme ?? null,

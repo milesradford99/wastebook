@@ -1,5 +1,6 @@
 // What the window is given to show: plain values only, so nothing but data
 // crosses from the main process to the page.
+import { mainline } from './days.ts';
 import { BLOCK_ID, NotFoundError, inSight, ownWords, shownWords, dayKey, linkOk, hasMarks, plainText, type Block, type Content, type Kind, type OutlineRow, type Props, type Store } from '@wastebook/core';
 import type { Around, BlockType, DayStart, FoldRequest, FoldResult, Found, PageBelow, PageChunk, PageRow, RefTarget } from './rows.ts';
 import { subtreeOf } from './renderer/doc.ts'; // pure, no imports at run time: shared with the page
@@ -216,24 +217,31 @@ export async function openLink(url: unknown, open: (url: string) => void | Promi
 }
 
 /**
- * The first top-level block of each day, top to bottom (step 18c, the day
- * rail): the same rule as the page's day headers, a new day wherever a
- * top-level block was written on another day than the one above it. A day
- * that comes back further down (a block moved there) is listed again, as
- * its header is drawn again. Days are read in `zone`, a quarter hour at a
- * time: every zone's offset is a whole number of quarter hours, so all the
- * moments in one quarter fall on one day.
+ * Where each day starts, top to bottom (step 18c, the day rail): the same
+ * rule as the page's day headers, the first block of each day on the page's
+ * line of days (`mainline`, days.ts: the longest run of top-level blocks that
+ * never goes back a day). A block written on another day and put among
+ * others (found in 0.18.3: today's line in the middle of yesterday) is off
+ * that line and starts no day; so each day is listed once. Days are read in
+ * `zone`, a quarter hour at a time: every zone's offset is a whole number of
+ * quarter hours, so all the moments in one quarter fall on one day.
  */
 export function dayStarts(store: Store, zone: string): DayStart[] {
-  const out: DayStart[] = [];
   const quarter = new Map<number, string>();
-  let last = '';
-  for (const b of store.topTimes()) {
+  const tops = store.topTimes();
+  const days = tops.map((b) => {
     const q = Math.floor(b.createdAt / 900_000);
     let day = quarter.get(q);
     if (day === undefined) { day = dayKey(b.createdAt, zone); quarter.set(q, day); }
-    if (day !== last) out.push({ day, id: b.id });
-    last = day;
-  }
+    return day;
+  });
+  const on = mainline(days);
+  const out: DayStart[] = [];
+  let last = '';
+  tops.forEach((b, i) => {
+    if (!on[i] || days[i] === last) return;
+    out.push({ day: days[i]!, id: b.id });
+    last = days[i]!;
+  });
   return out;
 }

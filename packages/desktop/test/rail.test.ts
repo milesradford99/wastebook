@@ -12,7 +12,7 @@ import { dayName, daysInMonth, weekdayOf } from '../src/renderer/clock.ts';
 
 const shanghai = (m: number, d: number, h: number, min = 0) => Date.UTC(2026, m - 1, d, h - 8, min);
 
-test('the days the page has: the first top-level block of each, top to bottom, by the day headers\' rule, in the zone set', () => {
+test('the days the page has: where each starts on the page\'s line of days, top to bottom, by the day headers\' rule, in the zone set', () => {
   const store = new Store(join(mkdtempSync(join(tmpdir(), 'wb-')), 'rail.db'));
   const a = store.add(text('五号上午'), { now: shanghai(12, 5, 9) });
   store.add(text('五号下午'), { now: shanghai(12, 5, 15) });
@@ -29,9 +29,17 @@ test('the days the page has: the first top-level block of each, top to bottom, b
   assert.deepEqual(dayStarts(store, 'Europe/London').map((d) => d.day), ['2026-12-05', '2026-12-06', '2026-12-07']);
   // In New York, everything written before 13:00 Shanghai falls on the day before.
   assert.deepEqual(dayStarts(store, 'America/New_York').map((d) => d.day), ['2026-12-04', '2026-12-05', '2026-12-06']);
-  // A block moved below a later day: its day comes back, as its header does on the page.
+  // A block moved below a later day: off the page's line of days, so its day
+  // is not listed again (it was, before 0.18.3's fix: a header split the day
+  // below in two). Its own day is still listed where that day starts.
   store.move(late.id, late.rev, { after: seven.id });
-  assert.deepEqual(dayStarts(store, 'Asia/Shanghai').map((d) => d.day), ['2026-12-05', '2026-12-06', '2026-12-07', '2026-12-05']);
+  assert.deepEqual(dayStarts(store, 'Asia/Shanghai'), [
+    { day: '2026-12-05', id: a.id }, { day: '2026-12-06', id: six.id }, { day: '2026-12-07', id: seven.id },
+  ]);
+  // Written on the 8th into the middle of the 6th: the 6th stays one day, and the 8th, with no block on the line, is not listed.
+  const eight = store.add(text('八号写的，插在六号中间'), { after: six.id, now: shanghai(12, 8, 9) });
+  store.add(text('六号下午'), { after: eight.id, now: shanghai(12, 6, 15) });
+  assert.deepEqual(dayStarts(store, 'Asia/Shanghai').map((d) => d.day), ['2026-12-05', '2026-12-06', '2026-12-07']);
   store.close();
 });
 

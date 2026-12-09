@@ -23,8 +23,9 @@ export type Month = { month: string; days: DayStart[] };
 export const MAX_TICKS = 24;
 
 /**
- * The days grouped by month (YYYY-MM), top to bottom. A day listed twice
- * (a block moved below a later day) keeps the first place it is listed.
+ * The days grouped by month (YYYY-MM), top to bottom. `dayStarts` lists each
+ * day once (the page's line of days); were one listed twice, it keeps the
+ * first place.
  */
 export function monthsOf(days: DayStart[]): Month[] {
   const out: Month[] = [];
