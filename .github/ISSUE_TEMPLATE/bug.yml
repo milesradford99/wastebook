@@ -1,21 +1,21 @@
 name: 问题 · Bug
-description: 哪里坏了 · Something is broken
+description: 报告使用中遇到的问题 · Report a bug
 labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: "issue 是公开的，别贴你的笔记。· Issues are public: leave your notes out."
+      value: "issue 是公开的，贴图和日志前请先去掉私人笔记。· Issues are public — please remove any personal notes before posting."
   - type: textarea
     id: what
     attributes:
       label: 发生了什么 · What happened
-      description: 本来以为会怎样？· What did you expect?
+      description: 实际表现是什么？你原本预期是什么？· What happened, and what did you expect?
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
-      label: 怎么重现 · Steps to reproduce
+      label: 重现步骤 · Steps to reproduce
       value: |
         1.
         2.
@@ -25,7 +25,7 @@ body:
     id: version
     attributes:
       label: 版本 · Version
-      description: Wastebook 和 macOS · Wastebook and macOS
+      description: Wastebook 和 macOS 版本 · Wastebook and macOS versions
       placeholder: Wastebook 0.18.5, macOS 26
     validations:
       required: true

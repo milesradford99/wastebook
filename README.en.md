@@ -4,7 +4,7 @@
 
 # Wastebook
 
-**One endless page for everything. AI keeps track of what is still open.**
+**One endless page for everything. AI keeps track of what's still open.**
 
 [![CI](https://github.com/milesradford99/wastebook/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/milesradford99/wastebook/actions/workflows/ci.yml)
 ![macOS](https://img.shields.io/badge/macOS-only-lightgrey?style=flat)
@@ -15,46 +15,46 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/wastebook-dark.png">
-  <img src="docs/assets/wastebook-light.png" width="820" alt="The Wastebook window: at the top, a panel of open items; below it, today's notes.">
+  <img src="docs/assets/wastebook-light.png" width="820" alt="The Wastebook window: a panel of open items at the top, and today's notes below.">
 </picture>
 
-<sub>Below, what you wrote. Above, what the AI found in it that is still open. The notes are made up.</sub>
+<sub>Your running notes below; open items extracted by AI above (sample data).</sub>
 
 </div>
 
 > [!NOTE]
-> The app's interface and most of its documentation are in Chinese.
+> The app's UI and most of its documentation are currently in Chinese.
 
 ## Why
 
-Notes fail at two ends. Before writing you have to decide which folder or tag, so you don't write. After writing you never look again, so you might as well not have.
+Note-taking usually breaks down in two places: deciding which folder or tag to use stops you from writing in the first place, and never looking back makes writing pointless.
 
-Shopkeepers once kept a *waste book*: the day's dealings written down in order, unsorted, to be posted to the proper ledgers later. Wastebook works the same way. You write; **the AI does the posting**.
+Historically, merchants kept a *waste book* — a chronological log of the day's transactions, unsorted, to be posted into proper ledgers later. Wastebook follows the same idea: you just write, and **AI handles the posting**.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-  A["1. Write<br/>whatever comes to mind"] --> B["2. Review<br/>ask Claude Code"]
-  B --> C["3. Panel<br/>things to do, replies you await"]
-  C -->|"one press: done, later, drop"| A
+  A["1. Write<br/>capture anything"] --> B["2. Review<br/>Claude Code reads new notes"]
+  B --> C["3. Panel<br/>todos & things you're waiting on"]
+  C -->|"one click: done, later, drop"| A
 ```
 
-1. **Write.** The page opens at the bottom, ready for the next line. No folders, no tags.
-2. **Review.** Ask Claude Code to review your notes. It reads what is new and puts what you have to do, or are waiting for, on the panel, each with your own words attached.
-3. **Answer.** Press *done*, *later* or *drop*, or *not an item* if the AI got it wrong. Your answer goes into the notes too, and the next review follows it.
+1. **Write**: The page opens at the bottom, ready for the next line. No folders, no tags.
+2. **Review**: Ask Claude Code to review your notes. It reads what's new, pulls out action items and things you're waiting on, and puts them on the panel — each linked back to your original notes.
+3. **Respond**: Click *done*, *later*, or *drop* (or *not an item* if the AI misclassified it). Your response is recorded back into the page, and future reviews respect it.
 
-## What it does
+## Highlights
 
-- **A comfortable outliner.** Indent, fold and drag blocks; Markdown shortcuts; `/` for block kinds, `((` to refer to an older block, `⌘K` to search, pictures pasted in.
-- **Long pages stay fast.** The window holds only what is near the screen.
-- **You have the last word.** A review cannot reopen what you marked done unless you wrote about it again. A bad review can be rolled back.
-- **Reviews are cheap.** Each reads only what is new: on a simulated year of notes, about 9,600 characters a day later, against 770,000 for the whole page.
-- **Your data is yours.** One SQLite file, no account; the app itself makes no network requests.
+- **Fast outliner**: Indent, fold, and drag blocks; Markdown shortcuts; `/` for block types, `((` to reference older blocks, `⌘K` to search, paste images directly.
+- **Scales to long pages**: Only blocks near the viewport are loaded into the editor.
+- **Your word wins**: A review won't reopen anything you marked done unless you mention it again. Bad reviews can be rolled back to the previous panel version.
+- **Low token cost**: Reviews are incremental — they only read what changed since the last run. On a simulated year of notes (~770,000 characters total), reviewing every other day reads about 9,600 characters on average.
+- **Local-first**: Stored in a single SQLite file. No accounts, and the app itself makes no network requests.
 
 ## Install
 
-You need macOS and [Node.js](https://nodejs.org/) 24 or later. There is no download yet, so build it:
+Requires macOS and [Node.js](https://nodejs.org/) 24+. No prebuilt binary yet — build it from source:
 
 ```bash
 git clone https://github.com/milesradford99/wastebook.git
@@ -63,19 +63,19 @@ npm install
 npm run package
 ```
 
-Drag `packages/desktop/dist/Wastebook.app` into Applications. To look around first, `npm run demo` opens made-up notes in a temporary database.
+Drag `packages/desktop/dist/Wastebook.app` into Applications. If you just want to try it first without packaging, run `npm run demo` to open sample notes in a temporary database.
 
-To connect Claude Code, open settings (`⌘,`) and press 安装 (Install) under Claude Code. Then say "review my notes" in Claude Code.
+To connect Claude Code, open Settings (`⌘,`) and click **安装** (Install) under Claude Code. Then ask Claude Code to review your notes.
 
 > [!IMPORTANT]
-> During a review, Claude Code sends the notes it reads to its model. Without Claude Code, your notes never leave your computer.
+> During a review, Claude Code sends the notes it reads to its model. Without Claude Code, your notes never leave your machine.
 
-Notes live in `~/Library/Application Support/Wastebook/`. To back up, quit the app and copy that folder. Keep it out of iCloud and other synced folders.
+Your data lives in `~/Library/Application Support/Wastebook/`. To back up, quit the app and copy that folder. Keep it out of iCloud Drive and other cloud-synced folders to avoid SQLite corruption.
 
 ## Status
 
-0.18.5, used daily by its author, and still early. No sync, no mobile app, macOS only. [Issues](https://github.com/milesradford99/wastebook/issues) are welcome in English or Chinese.
+v0.18.5 — used daily by the author, still early. macOS only; no sync or mobile app yet. [Issues](https://github.com/milesradford99/wastebook/issues) are welcome in English or Chinese.
 
 ## License
 
-[AGPL-3.0](LICENSE). Use it and change it freely. If you give others a changed version, or run one for them over a network, publish its source too.
+[AGPL-3.0](LICENSE). Free to use and modify; if you distribute a modified version or run it as a network service for others, you must publish the source as well.
