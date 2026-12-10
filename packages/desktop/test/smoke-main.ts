@@ -86,6 +86,7 @@ type Action =
   | { strip: true; frames?: true } // frames: note the panel's bottom and the caret's line while it slides (in `slides`)
   | { panelLine: string }
   | { panelFold: string } // step 25b: a real click on the chevrons on the thread of the item with this title
+  | { panelQuote: string } // step 25b: a real click on where the item with this title stands (its quote)
   | { grip: number }
   | { handIn: HandIn }
   | { panelSays: string }
@@ -174,6 +175,7 @@ app.whenReady().then(async () => {
   const settled = async () => { // no loading now, nor 100ms later; the panel not sliding
     for (let quiet = 0; quiet < 2; quiet++) { await sleep(50); if (await js(`document.body.dataset.loading === '1' || !!document.querySelector('.pane.sliding')`)) quiet = -1; }
   };
+  const folds: { first: number; last: number; edge: number }[][] = []; // step 25b: per panelFold, every frame
   const slides: { topBottom: number; topH: string; caretTop: number | null; rowsTop: number | null; gap: number }[][] = []; // step 23's third round: per strip action with frames
   // Step 18c: what the page shows of the settings, as of a `look` action.
   const looks: unknown[] = [];
@@ -280,8 +282,11 @@ app.whenReady().then(async () => {
       looks.push(await look());
       continue;
     }
-    if ('strip' in a || 'panelLine' in a || 'panelFold' in a) {
-      const at = await js('panelFold' in a
+    if ('strip' in a || 'panelLine' in a || 'panelFold' in a || 'panelQuote' in a) {
+      const at = await js('panelQuote' in a
+        ? `(() => { const g = [...document.querySelectorAll('.pane .group')].find((x) => x.querySelector('.row[data-item] .title')?.textContent === ${JSON.stringify((a as { panelQuote: string }).panelQuote)});
+            const r = g.querySelector('.quote').getBoundingClientRect(); return { x: Math.round(r.right - 8), y: Math.round(r.top + r.height / 2) }; })()`
+        : 'panelFold' in a
         ? `(() => { const g = [...document.querySelectorAll('.pane .group')].find((x) => x.querySelector('.row[data-item] .title')?.textContent === ${JSON.stringify((a as { panelFold: string }).panelFold)});
             const f = g?.querySelector('.fold'); if (!f) throw new Error('nothing folded'); const r = f.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`
         : 'strip' in a
@@ -291,6 +296,23 @@ app.whenReady().then(async () => {
             l.scrollIntoView({ block: 'nearest' }); const r = l.getBoundingClientRect(); return { x: Math.round(r.left + 60), y: Math.round(r.top + r.height / 2) }; })()`);
       wc.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
       wc.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      if ('panelFold' in a) {
+        // Step 25b, asked for after trying it (it jumped): every frame while it
+        // opens or closes, where the panel's first row and the item's last row
+        // are, and its edge as seen.
+        const frames: { first: number; last: number; edge: number }[] = [];
+        for (const t = Date.now(); Date.now() - t < 300 && !(await js(`!!document.querySelector('.pane.sliding') || [...document.querySelectorAll('.pane .more')].some((m) => m.getAnimations().length > 0)`));) await sleep(4); // the press, landed
+        for (const t = Date.now(); Date.now() - t < 2000;) {
+          const f = await js(`(() => { const g = [...document.querySelectorAll('.pane .group')].find((x) => x.querySelector('.row[data-item] .title')?.textContent === ${JSON.stringify(a.panelFold)});
+            const rows = g.querySelectorAll(':scope > .row'); const p = document.querySelector('.pane');
+            return { sliding: !!document.querySelector('.pane.sliding') || g.querySelector('.more').getAnimations().length > 0, first: document.querySelector('.pane .row').getBoundingClientRect().top, last: rows[rows.length - 1].getBoundingClientRect().top, edge: p.getBoundingClientRect().bottom }; })()`);
+          frames.push({ first: f.first, last: f.last, edge: f.edge });
+          if (!f.sliding) break;
+          await sleep(8);
+        }
+        folds.push(frames);
+        continue;
+      }
       if ('strip' in a && a.frames) {
         const frames: { topBottom: number; topH: string; caretTop: number | null; rowsTop: number | null; gap: number }[] = [];
         const t = Date.now();
@@ -454,11 +476,12 @@ app.whenReady().then(async () => {
         const mid = (e) => { const b = e.getBoundingClientRect(); return { x: (b.left + b.right) / 2, y: (b.top + b.bottom) / 2, bottom: b.bottom }; };
         const threads = [...pane.querySelectorAll('.group:not(.todos)')].map((g) => {
           const st = getComputedStyle(g, '::before'); if (st.content === 'none') return null;
-          const b = g.getBoundingClientRect(), tag = mid(g.querySelector('.label')), dots = [...g.querySelectorAll('.dot')].map(mid), last = dots[dots.length - 1];
+          const seenDots = [...g.querySelectorAll('.dot')].filter((d) => !d.closest('.more:not(.open)'));
+          const b = g.getBoundingClientRect(), tag = mid(g.querySelector('.label')), dots = seenDots.map(mid), last = dots[dots.length - 1];
           const x = b.left + parseFloat(st.left) + parseFloat(st.width) / 2, top = b.top + parseFloat(st.top), bottom = b.bottom - parseFloat(st.bottom);
           const f = g.querySelector('.fold'), fm = f && mid(f); // step 25b: the chevrons, on the thread between the first two dots
           return { x: Math.round((x - tag.x) * 10) / 10, dotsX: Math.max(...dots.map((d) => Math.abs(d.x - tag.x))), top: Math.round((top - tag.bottom) * 10) / 10, bottom: Math.round((bottom - last.y) * 10) / 10,
-            ...(fm ? { fold: { dx: Math.round((fm.x - tag.x) * 10) / 10, dy: Math.round((fm.y - (dots[0].y + dots[1].y) / 2) * 10) / 10, clear: (() => { const [d0, d1] = [...g.querySelectorAll('.dot')].map((d) => d.getBoundingClientRect()), r = f.getBoundingClientRect(); return r.top >= d0.bottom && r.bottom <= d1.top; })() } } : {}) };
+            ...(fm ? { fold: { dx: Math.round((fm.x - tag.x) * 10) / 10, dy: Math.round((fm.y - (dots[0].y + dots[1].y) / 2) * 10) / 10, clear: (() => { const [d0, d1] = seenDots.map((d) => d.getBoundingClientRect()), r = f.getBoundingClientRect(); return r.top >= d0.bottom && r.bottom <= d1.top; })() } } : {}) };
         });
         // Where the glyphs' ink sits in a box, from the font's own metrics: [left, right, top, bottom] gaps.
         const ctx = document.createElement('canvas').getContext('2d');
@@ -487,9 +510,10 @@ app.whenReady().then(async () => {
           paneBox: pane.hidden ? null : box(pane),
           tail: (() => { const r = [...pane.querySelectorAll('.row')].pop(); return pane.hidden || !r ? null : Math.round((pane.getBoundingClientRect().bottom - r.getBoundingClientRect().bottom) * 10) / 10; })(), // under its last row, to its bottom edge (asked for after trying 0.18.3: as tall as what it holds)
           scrolls: (() => { const l = pane.querySelector('.list'); return !pane.hidden && l.scrollHeight > l.clientHeight + 1; })(),
-          rows: [...pane.querySelectorAll('.row')].map((r) => (r.classList.contains('gone') ? '~~' : '') + line(r)),
+          rows: [...pane.querySelectorAll('.row')].filter((r) => !r.closest('.more:not(.open)')).map((r) => (r.classList.contains('gone') ? '~~' : '') + line(r)), // step 25b: not those folded away
           aboves: [...pane.querySelectorAll('.above')].length, // step 25b: none
           quotes: [...pane.querySelectorAll('.quote')].map((q) => q.textContent), // step 25b: where each item stands, under its title
+          quoteLines: [...pane.querySelectorAll('.quote')].map((q) => ({ h: Math.round(q.getBoundingClientRect().height), cut: q.classList.contains('cut'), share: Math.round(q.getBoundingClientRect().width / (pane.querySelector('.row > .side').getBoundingClientRect().right - q.getBoundingClientRect().left) * 100) })),
           quoteLefts: [...new Set([...pane.querySelectorAll('.quote')].map((q) => Math.round(q.getBoundingClientRect().left)))],
           folds: [...pane.querySelectorAll('.fold')].map((f) => f.getAttribute('aria-label')),
           tagWidths: [...new Set([...pane.querySelectorAll('.label')].map((t) => Math.round(t.getBoundingClientRect().width * 10) / 10))],
@@ -1066,7 +1090,7 @@ app.whenReady().then(async () => {
   const files = existsSync(join(dbDir, 'files')) ? readdirSync(join(dbDir, 'files')) : [];
   const settingsFile = existsSync(join(dbDir, 'settings.json')) ? JSON.parse(readFileSync(join(dbDir, 'settings.json'), 'utf8')) : null;
   const zone = (() => { const st = new Store(process.env.WASTEBOOK_DB!); try { return st.timeZone(); } finally { st.close(); } })();
-  console.log('SMOKE ' + JSON.stringify({ ...seen, regions, looks, panels, answered, menus, cards, slides, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
+  console.log('SMOKE ' + JSON.stringify({ ...seen, regions, looks, panels, answered, menus, cards, folds, slides, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
   app.quit();
 }).catch((e: Error) => {
   console.error(`SMOKE-FAILED ${e.message}`);

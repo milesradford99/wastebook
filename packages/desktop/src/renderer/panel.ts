@@ -169,22 +169,28 @@ export function shownBlocks<T>(blocks: T[], opened: boolean): { rows: T[]; hidde
   return { rows: [blocks[0]!, blocks[blocks.length - 1]!], hidden: blocks.length - 2 };
 }
 
-/** The two chevrons between two dots on an item's thread (step 25b): on the line between those rows, over the thread, taking no room. */
+/** The two chevrons between two dots on an item's thread (step 25b): at the bottom of where it started, on the line between that row and the next shown, over the thread, taking no room. */
 function foldMark(item: string, opened: boolean, n: number): HTMLElement {
-  const f = el('span', `fold${opened ? ' opened' : ''}`);
+  const f = el('span', 'fold');
   f.dataset.fold = item;
-  const words = opened ? '收起' : `展开 ${n} 块`;
+  f.dataset.n = String(n);
+  f.setAttribute('role', 'button');
+  foldAs(f, opened);
+  return f;
+}
+/** The chevrons as opened (up: close them) or not (down: how many it opens). */
+function foldAs(f: HTMLElement, opened: boolean): void {
+  const words = opened ? '收起' : `展开 ${f.dataset.n} 块`;
+  f.classList.toggle('opened', opened);
   f.title = words; // the action: what a press does
   f.setAttribute('aria-label', words);
-  f.setAttribute('role', 'button');
-  f.append(icon([...(opened ? PATHS.fold : PATHS.unfold)]));
-  return f;
+  f.replaceChildren(icon([...(opened ? PATHS.fold : PATHS.unfold)]));
 }
 
 // An item: its row with its tag, then its blocks on a thread hanging from
 // the tag (page.css): where it started a hollow dot, what came later solid.
 // Its answers at its row's right end, shown under the pointer.
-function itemRows(item: PanelItem, opened: ReadonlySet<string>): HTMLElement[] {
+function itemRows(item: PanelItem, opened: ReadonlySet<string>, whole: ReadonlySet<string>): HTMLElement[] {
   const now = [item.due ? `${shortDay(item.due)} 要` : '', item.back ? `${shortDay(item.back)} 回来` : ''].filter(Boolean).join(' · ');
   // Closed (by a review, or the user's own answer): grey, its tag how; a press goes to the block that says so.
   const [cls, tag] = item.closed ? ['item closed', CLOSED_TAGS[item.closed.state]] : item.back ? ['item later', '晚点'] : ['item', '事项'];
@@ -221,14 +227,26 @@ function itemRows(item: PanelItem, opened: ReadonlySet<string>): HTMLElement[] {
   }
   const g = el('div', 'group');
   g.append(head);
-  // Where it stands, under the title, as a quote (step 25b): whole, however long.
-  if (item.progress.trim() !== '') g.append(el('div', 'quote', item.progress));
+  // Where it stands, under the title, as a quote (step 25b). Asked for
+  // after trying it: one line, at most two thirds of the row, cut with an
+  // ellipsis; a press on a cut one shows it whole, and again one line.
+  if (item.progress.trim() !== '') {
+    const q = el('div', `quote${whole.has(item.id) ? ' whole' : ''}`, item.progress);
+    q.dataset.quote = item.id;
+    g.append(q);
+  }
   const blocks = [...(item.start && !untitled ? [{ dot: 'start' as const, f: item.start }] : []), ...item.after.map((f) => ({ dot: 'after' as const, f }))];
+  // More than two: all drawn, those between the first and the last in a
+  // box of their own (`.more`), no height until opened, so opening and
+  // closing slide them (`fold` in startPanel) and nothing is drawn again.
   const open = opened.has(item.id);
-  const { rows, hidden } = shownBlocks(blocks, open);
-  const drawn = rows.map((b) => blockRow({ dot: b.dot }, b.dot, b.f));
-  if (hidden > 0 || (open && blocks.length > 2)) drawn[1]!.append(foldMark(item.id, open, hidden));
-  g.append(...drawn);
+  const drawn = blocks.map((b) => blockRow({ dot: b.dot }, b.dot, b.f));
+  if (drawn.length > 2) {
+    drawn[0]!.append(foldMark(item.id, open, shownBlocks(blocks, false).hidden));
+    const more = el('div', `more${open ? ' open' : ''}`);
+    more.append(...drawn.slice(1, -1));
+    g.append(drawn[0]!, more, drawn.at(-1)!);
+  } else g.append(...drawn);
   return [g];
 }
 
@@ -274,7 +292,8 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
   let s = settings;
   let at = bar.offsetHeight; // where its edge is seen, in px (between two heights while it slides; --top-h is already the end's then)
   let placed = false; // the first placing comes before the page has anything to move
-  let sliding: { goal: number; stop(): void } | null = null;
+  // riders: what moves with the edge on its frames (step 25b: a box of an item's blocks growing), called with how far along it is.
+  let sliding: { goal: number; stop(): void; riders: ((e: number) => void)[] } | null = null;
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
   const setTop = (h: number) => root.style.setProperty('--top-h', `${h}px`); // CSSOM, which the CSP allows
 
@@ -306,9 +325,14 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
   // the panel's edge and rows, the page under it, the path hanging from the
   // edge. null: nothing lifted, the layout as it is.
   const page = document.querySelector<HTMLElement>('main')!;
-  const lift = (to: { pane: number; page: number; path: number } | null) => {
+  // `rows`, while it changes height shown (step 25b): the panel moves up by
+  // as much as its rows move down, so they hold still while its edge moves,
+  // and they are cut at its edge.
+  const lift = (to: { pane: number; page: number; path: number; rows?: number } | null) => {
     const path = document.querySelector<HTMLElement>('.path');
     pane.style.transform = to ? `translateY(${to.pane}px)` : '';
+    list.style.transform = to?.rows ? `translateY(${to.rows}px)` : '';
+    list.style.clipPath = to?.rows ? `inset(0 0 ${to.rows}px 0)` : '';
     page.style.transform = to && to.page ? `translateY(${to.page}px)` : '';
     page.style.willChange = to ? 'transform' : '';
     if (path) path.style.transform = to && to.path ? `translateY(${to.path}px)` : '';
@@ -320,7 +344,10 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
   // frame is drawn without laying out or painting the page again. The page
   // moves with the edge until it has moved as far as the end puts it (never
   // further: the caret's line stays in sight; at the page's end it stays).
-  const slide = (goal: number, show: boolean) => {
+  // Shown before and after (a draft block grown or gone, blocks opened or
+  // closed: step 25b, where it jumped), its rows hold still and only its
+  // edge moves; coming or going, its rows ride on the edge.
+  const slide = (goal: number, show: boolean, inPlace = false) => {
     const content = (page.firstElementChild as HTMLElement | null) ?? page;
     const bar0 = bar.offsetHeight, h0 = at;
     const seen = content.getBoundingClientRect().top; // where the page is seen now, lifted or not
@@ -341,17 +368,19 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
       if (stopped) return;
       const u = Math.min(1, (performance.now() - t0) / SLIDE_MS);
       const h = u >= 1 ? goal : Math.max(bar0, h0 + (goal - h0) * ease(u));
+      for (const r of riders) r(ease(u));
       const so = Math.min(Math.max(h - h0, Math.min(0, moved)), Math.max(0, moved));
       at = h;
       if (u >= 1) { sliding = null; settle(show); return; }
-      lift({ pane: h - bar0 - full, page: so - moved, path: h - goal });
+      lift({ pane: h - bar0 - full, page: so - moved, path: h - goal, ...(inPlace ? { rows: full - (h - bar0) } : {}) });
       // A frame, or, where frames do not come (a window not on screen), a moment.
       let ran = false;
       const go = () => { if (!ran) { ran = true; step(); } };
       requestAnimationFrame(go);
       setTimeout(go, 50);
     };
-    sliding = { goal, stop: () => { stopped = true; sliding = null; } };
+    const riders: ((e: number) => void)[] = [];
+    sliding = { goal, stop: () => { stopped = true; sliding = null; for (const r of riders) r(1); }, riders };
     step();
   };
 
@@ -383,9 +412,10 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     sliding?.stop();
     if (!show) closeDraft(false);
     if (!placed) { setTop(next); at = next; placed = true; settle(show); return; }
+    const shownBefore = !pane.hidden;
     if (show) { pane.hidden = false; top.classList.add('with-pane'); }
     if (next === at) { settle(show); return; }
-    if (slow && !reduce.matches) { slide(next, show); return; }
+    if (slow && !reduce.matches) { slide(next, show, shownBefore && show); return; }
     moveTo(next);
     settle(show);
   };
@@ -401,8 +431,9 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
   // nothing (fourth round: a second press was not a thing anyone would
   // guess): the block it takes back is struck through where the panel shows
   // it, and taken back.
-  // Items whose blocks are all shown (step 25b), until the app is closed.
+  // Items whose blocks are all shown, and whose quote is shown whole (step 25b), until the app is closed.
   const opened = new Set<string>();
+  const whole = new Set<string>();
   type Draft = { id: string; answer: Answer | 'withdraw' | 'comment'; response?: string; day?: string; refocus: boolean; row: HTMLElement; inPlace?: true; why: HTMLInputElement | null; button: HTMLElement; sent?: true };
   const filled = (d: Draft) => (d.why?.value.trim() ?? '') !== '';
   let draft: Draft | null = null;
@@ -545,14 +576,70 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     const said = reviewWords(shown.review);
     rows.replaceChildren(
       ...(said ? [el('div', 'review', said)] : []),
-      ...shown.open.flatMap((i) => itemRows(i, opened)),
-      ...shown.later.flatMap((i) => itemRows(i, opened)),
-      ...shown.closed.flatMap((i) => itemRows(i, opened)),
+      ...shown.open.flatMap((i) => itemRows(i, opened, whole)),
+      ...shown.later.flatMap((i) => itemRows(i, opened, whole)),
+      ...shown.closed.flatMap((i) => itemRows(i, opened, whole)),
       ...(shown.todos.length ? [el('div', 'group todos')] : []),
     );
     rows.querySelector('.todos')?.append(...shown.todos.map((f) => blockRow({ tag: '待办' }, 'todo', f)));
+    markCut();
     list.scrollTop = y;
     place(true);
+  };
+
+  // Step 25b: which quotes are cut (their words run past two thirds of the
+  // row): only those can be pressed open. Measured shown, as `content` is.
+  const markCut = () => {
+    const was = pane.hidden;
+    pane.hidden = false;
+    rows.querySelectorAll<HTMLElement>('.quote').forEach((q) => q.classList.toggle('cut', q.classList.contains('whole') || q.scrollWidth > q.clientWidth + 1));
+    pane.hidden = was;
+  };
+  // A cut quote pressed: shown whole, wrapping in the same width; pressed
+  // again, one line. Its height slides as the blocks' do.
+  const quoteOpen = (q: HTMLElement) => {
+    if (!q.classList.contains('cut')) return;
+    const id = q.dataset.quote!;
+    const open = !whole.has(id);
+    if (open) whole.add(id); else whole.delete(id);
+    q.getAnimations().forEach((a) => a.cancel());
+    const from = q.offsetHeight;
+    q.classList.toggle('whole', open);
+    const to = q.offsetHeight;
+    place(true);
+    grow(q, from, to);
+  };
+  // A box in the panel going from one height to another as the edge moves:
+  // on the edge's own frames when it slides (the same clock and curve, so
+  // the rows under it and the edge stay together); else (the panel at its
+  // most, its edge still) on the same curve by itself.
+  const grow = (box: HTMLElement, from: number, to: number) => {
+    if (reduce.matches || from === to) return;
+    if (sliding) {
+      box.style.height = `${from}px`; // CSSOM, which the CSP allows
+      sliding.riders.push((e) => { box.style.height = e >= 1 ? '' : `${from + (to - from) * e}px`; });
+      return;
+    }
+    box.animate(Array.from({ length: 21 }, (_, i) => ({ height: `${from + (to - from) * ease(i / 20)}px` })), { duration: SLIDE_MS, easing: 'linear' });
+  };
+
+  // Step 25b: an item's blocks between its first and last, opened or closed
+  // in place (asked for after trying it: drawn again, the panel jumped).
+  // Their box grows or shrinks on the curve the panel's edge slides on, at
+  // once, so the rows below and the edge move together.
+  const foldOpen = (f: HTMLElement) => {
+    const id = f.dataset.fold!;
+    const more = f.closest('.group')?.querySelector<HTMLElement>(':scope > .more');
+    if (!more) return;
+    const open = !opened.has(id);
+    if (open) opened.add(id); else opened.delete(id);
+    more.getAnimations().forEach((a) => a.cancel());
+    const from = more.offsetHeight;
+    more.classList.toggle('open', open);
+    foldAs(f, open);
+    const to = more.offsetHeight;
+    place(true); // as tall as what it holds, measured at the end
+    grow(more, from, to);
   };
 
   button.addEventListener('click', () => {
@@ -565,12 +652,9 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     e.preventDefault(); // the caret stays where it was until the jump moves it
     if ((e.target as HTMLElement).closest('.acts')) return; // an answer, on its click
     const fold = (e.target as HTMLElement).closest<HTMLElement>('.fold');
-    if (fold) { // step 25b: open or close an item's blocks, no jump
-      const id = fold.dataset.fold!;
-      if (opened.has(id)) opened.delete(id); else opened.add(id);
-      draw();
-      return;
-    }
+    if (fold) { foldOpen(fold); return; } // step 25b: open or close an item's blocks, no jump
+    const quote = (e.target as HTMLElement).closest<HTMLElement>('.quote');
+    if (quote) { quoteOpen(quote); return; }
     const r = (e.target as HTMLElement).closest<HTMLElement>('.row[data-id]');
     if (r) go(r.dataset.id!);
   });
@@ -600,7 +684,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     window.addEventListener('mousemove', move, true);
     window.addEventListener('mouseup', up, true);
   });
-  window.addEventListener('resize', () => place());
+  window.addEventListener('resize', () => { markCut(); place(); });
 
   // The line at the top, its words only: how long ago moves on with the
   // clock, and the count with every pause in typing (main sends the panel

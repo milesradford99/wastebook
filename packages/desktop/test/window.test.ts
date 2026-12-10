@@ -13,7 +13,7 @@ import { Store, handIn, lastLseq, text, uuidv7, respond, comment, type HandIn } 
 const skip = process.platform === 'linux' && !process.env.DISPLAY ? 'no display' : false;
 
 type Row = { depth: number; id: string | null; time: string; text: string; unsaved: boolean; struck?: true };
-type Peek = { paneBg: string; pageBg: string; paneEdge: string; button: string; buttonBox: Box | null; next: Box; pressed: boolean; topBottom: number; barBottom: number; height: number; open: boolean; paneBox: Box | null; rows: string[]; aboves: number; quotes: string[]; quoteLefts: number[]; folds: string[]; tagWidths: number[]; tagInk: number[][]; tagOffMiddle: number[]; threads: ({ x: number; dotsX: number; top: number; bottom: number; fold?: { dx: number; dy: number; clear: boolean } } | null)[]; lineHeights: number[]; textLefts: number[]; sideRights: number[]; pageTextLeft: number | null; pageTimeRight: number | null; pageTop: number | null; firstLine: string | null; scrollY: number; caretTop: number | null; focused: boolean; caretLine: string | null; actsShown: number };
+type Peek = { paneBg: string; pageBg: string; paneEdge: string; button: string; buttonBox: Box | null; next: Box; pressed: boolean; topBottom: number; barBottom: number; height: number; open: boolean; paneBox: Box | null; rows: string[]; aboves: number; quotes: string[]; quoteLefts: number[]; quoteLines: { h: number; cut: boolean; share: number }[]; folds: string[]; tagWidths: number[]; tagInk: number[][]; tagOffMiddle: number[]; threads: ({ x: number; dotsX: number; top: number; bottom: number; fold?: { dx: number; dy: number; clear: boolean } } | null)[]; lineHeights: number[]; textLefts: number[]; sideRights: number[]; pageTextLeft: number | null; pageTimeRight: number | null; pageTop: number | null; firstLine: string | null; scrollY: number; caretTop: number | null; focused: boolean; caretLine: string | null; actsShown: number };
 type Box = { top: number; bottom: number; left: number; right: number };
 type Crumb = { depth: number; time: string; text: string };
 type Bar = { whilePressed?: boolean; shown?: boolean; side?: 'above' | 'below' | null; pressed?: string[]; disabled?: string[]; selected?: string; focused?: boolean; clear?: boolean; centred?: boolean; inWindow?: boolean; underPath?: boolean };
@@ -1255,11 +1255,12 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   store.add(text('交房租'), { kind: 'todo', props: { done: true }, now: now - 2 * DAY });
   const later = Array.from({ length: 150 }, (_, i) => store.add(text(`后来的第 ${i} 句`), { now: now - DAY + i * 60_000 })); // the start is not loaded at first
   const ids = { quote: uuidv7(), run: uuidv7() };
+  const RUN_NOW = '等 Codex 跑完；第一遍报错是迁移少了一列，已经改了，再跑一遍要半小时，跑完还要拿 0.18.0 的库再试一次升级'; // longer than two thirds of a row
   const first: HandIn = {
     basedOn: 0, seen: lastLseq(store),
     items: [
       { id: ids.quote, title: '给老王报价', progress: '等财务给数', why: '答应了' },
-      { id: ids.run, title: '旧库升级', progress: '等 Codex 跑完', why: '派了' },
+      { id: ids.run, title: '旧库升级', progress: RUN_NOW, why: '派了' },
     ],
     blocks: [
       { item: ids.quote, block: quote.id, role: 'start', why: '原话' },
@@ -1276,17 +1277,18 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   const seen = await open(db, [
     { peek: true }, // 0: before any review: only the to-do
     { handIn: first }, { panelSays: '事项 2 待办 1' }, { peek: true }, { regions: true }, // 1
+    { panelFold: '给老王报价' }, { peek: true }, { panelFold: '给老王报价' }, // 1b: its blocks opened, then closed again (step 25b)
+    { panelQuote: '旧库升级' }, { peek: true }, { panelQuote: '旧库升级' }, // 1c: where it stands, whole, then one line again
     { strip: true, frames: true }, { peek: true }, { regions: true }, // 2: hidden
     { strip: true, frames: true }, { peek: true }, { regions: true }, // 3: shown again
     { grip: 300 }, { peek: true }, // 4: dragged up
-    { panelFold: '给老王报价' }, { peek: true }, // 4b: its blocks opened (step 25b)
     { panelLine: '跟老王说了，周五前给他报价' }, { peek: true }, // 5: jumped
     { panelLine: '后来的第 75 句' }, { peek: true }, // 5b: jumped to a block with room above and below
     ...Array.from({ length: 20 }, () => ({ key: 'Up' as const, alt: true, shift: true })), { peek: true }, // 5c: that block moved up 20 places (the editor scrolls it, not the browser)
     { handIn: second }, { panelSays: '事项 1 待办 1' }, { peek: true }, // 6
     { shot: `${db}.dark.png`, theme: 'dark' }, { peek: true }, // 7: dark (the theme stays until the next shot)
   ]);
-  const [before, reviewed, hidden, again, dragged, unfolded, jumped, middle, typed, after, dark] = seen.panels;
+  const [before, reviewed, unfolded, quoted, hidden, again, dragged, jumped, middle, typed, after, dark] = seen.panels;
   // Found in 0.18.3: with the panel shown the window could not be dragged by
   // its bar. The panel, under the bar, adds no drag or no-drag region of its
   // own: the window is dragged by the same regions shown or hidden (the bar,
@@ -1337,8 +1339,31 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.match(reviewed!.rows[1]!, /^○ \| 跟老王说了，周五前给他报价 \| \d+月\d+日$/, 'where it started, and when at its right');
   const r25 = reviewed!, u25 = unfolded!;
   assert.equal(r25.aboves, 0, 'no line above a block for the blocks it sits in (step 25b: a press jumps to the page, where they are)');
-  assert.deepEqual(r25.quotes, ['等财务给数', '等 Codex 跑完'], 'where each stands, under its title (step 25b)');
+  assert.deepEqual(r25.quotes, ['等财务给数', RUN_NOW], 'where each stands, under its title (step 25b)');
   assert.deepEqual(r25.quoteLefts, [r25.pageTextLeft], 'its bar where the titles start');
+  // Asked for after trying it: one line, at most two thirds of the row, an ellipsis; pressed, whole.
+  const [short, cut] = r25.quoteLines;
+  assert.deepEqual([short!.h, short!.cut, cut!.h, cut!.cut], [22, false, 22, true], 'one line each; only the long one cut');
+  assert.ok(cut!.share >= 64 && cut!.share <= 67, `cut at two thirds of the row (${cut!.share}%)`);
+  assert.ok(short!.share < 30, 'a short one as wide as its words');
+  const [, opened] = quoted!.quoteLines;
+  assert.ok(opened!.h >= 42 && opened!.share <= 67, `pressed: whole, wrapping in the same width (${opened!.h}px, ${opened!.share}%)`);
+  assert.ok(quoted!.topBottom > reviewed!.topBottom, 'the panel as tall as what it holds');
+  // Asked for after trying it: opening and closing jumped. Every frame: the rows above hold still, the last row and the edge move one way, smoothly.
+  const folds = (seen as unknown as { folds: { first: number; last: number; edge: number }[][] }).folds;
+  assert.equal(folds.length, 2);
+  for (const [k, f] of folds.entries()) {
+    const way = k === 0 ? 1 : -1;
+    assert.ok(f.length >= 8, `slid over frames, not at once (${f.length})`);
+    assert.deepEqual([...new Set(f.map((x) => Math.round(x.first)))], [Math.round(f[0]!.first)], 'the rows above it hold still');
+    for (let i = 1; i < f.length; i++) {
+      assert.ok((f[i]!.last - f[i - 1]!.last) * way >= -0.5 && (f[i]!.edge - f[i - 1]!.edge) * way >= -0.5, `one way only (frame ${i}: ${JSON.stringify(f.slice(i - 1, i + 1))})`);
+      assert.ok(Math.abs((f[i]!.edge - f[i]!.last) - (f[0]!.edge - f[0]!.last)) <= 2, `the edge moves with the last row (frame ${i})`);
+    }
+    const all = Math.abs(f.at(-1)!.last - f[0]!.last);
+    assert.ok(all >= 20 && Math.max(...f.slice(1).map((x, i) => Math.abs(x.last - f[i]!.last))) <= all * 0.6, 'no frame carries most of the way');
+  }
+
   assert.deepEqual(r25.folds, ['展开 1 块'], 'one block between the two shown');
   assert.deepEqual(u25.folds, ['收起'], 'opened: the same place folds them again');
   assert.deepEqual(unfolded!.rows.slice(0, 4).map((r) => r.split(' | ').slice(0, 2).join(' | ')), [
@@ -1410,7 +1435,7 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.ok(Math.abs(middle!.caretTop! + 12 - mid) <= 2, `a jump puts its block in the middle of the page's part, below the panel (its line's middle at ${middle!.caretTop! + 12}, the part's at ${mid})`);
 
   assert.deepEqual(after!.rows.map((r) => r.split(' | ').slice(0, 2).join(' | ')), [
-    '事项 | 给老王报价', '○ | 跟老王说了，周五前给他报价', `● | ${'财务又说' + '这个数要等下周一才能给，'.repeat(12)}`, '● | 财务那边先要一个大概的数',
+    '事项 | 给老王报价', '○ | 跟老王说了，周五前给他报价', '● | 财务那边先要一个大概的数', // folded again (step 25b)
     '办完 | 旧库升级', '● | Codex 跑完了',
     '待办 | 买显示器支架',
   ], 'judged done by the review: after the open ones, its tag says so, with the block that says so, for a few days');
@@ -1653,7 +1678,7 @@ test('step 25b: an item block\'s line, pressed, opens its card when the panel no
   const ids = { old: uuidv7(), rent: uuidv7(), rent2: uuidv7(), sent: uuidv7() };
   handIn(store, {
     basedOn: 0, seen: lastLseq(store),
-    items: [{ id: ids.old, title: '旧库升级', progress: '等 Codex 跑完', why: '派了' }, { id: ids.rent, title: '交房租', progress: '', why: '…' }, { id: ids.rent2, title: '房租', progress: '月底前', why: '…' }, { id: ids.sent, title: '寄合同', progress: '', why: '…' }],
+    items: [{ id: ids.old, title: '旧库升级', progress: '等 Codex 跑完', why: '派了' }, { id: ids.rent, title: '交房租', progress: '', why: '…' }, { id: ids.rent2, title: '房租', progress: '月底前交；房东说可以转账，也可以等中介来的时候一起交，押金那边还要再问一下能不能少押一个月', why: '…' }, { id: ids.sent, title: '寄合同', progress: '', why: '…' }],
     blocks: [
       { item: ids.old, block: a.id, role: 'start', why: '原话' }, { item: ids.old, block: b.id, role: 'mention', why: '…' }, { item: ids.old, block: c.id, role: 'mention', why: '…' },
       { item: ids.rent, block: e.id, role: 'start', why: '原话' }, { item: ids.rent2, block: f.id, role: 'start', why: '原话' },

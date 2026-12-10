@@ -1177,7 +1177,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 }
 .topbar > .pane[hidden] { display: none; }
 /* While its edge slides (panel.ts), the panel keeps one height out of the flow and is moved, rows and all, under the bar: transforms only, no layout (step 23's fourth round). */
-.topbar > .pane.sliding { position: absolute; top: var(--bar-h); left: 0; right: 0; flex: none; will-change: transform; }
+.topbar > .pane.sliding { position: absolute; top: var(--bar-h); left: 0; right: 0; flex: none; will-change: transform; box-sizing: border-box; } /* border-box: the height it is given counts its hairline, as in the flow (step 25b: it was a pixel taller while sliding, and hopped up by one at the end) */
 .pane .list {
   flex: 1;
   min-height: 0;
@@ -1236,7 +1236,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .pane .dot.start { box-sizing: border-box; background: var(--pane-bg); border: 1.25px solid var(--bullet); }
 .pane .row[data-id]:hover .dot.start { box-shadow: inset 0 0 0 4px var(--hover); } /* its inside as the row's ground under the pointer, still hiding the thread */
 .pane .group { position: relative; }
-.pane .group:has(> .row + .row)::before {
+.pane .group:has(> .row + .row, > .quote + .row)::before {
   content: '';
   position: absolute;
   left: calc(1.5 * var(--fs) - var(--tag-w) - var(--tag-gap) + var(--tag-w) / 2 - 0.5px);
@@ -1255,18 +1255,31 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .pane .row.item .side { opacity: 1; } /* how long it has been quiet says something about the item: a step darker than a time */
 .pane .row:hover .side { opacity: 1; } /* as a time on the page under the pointer */
 /* Step 25b: where an item stands (the review's words), under its title as a
-   quote: a bar where the text starts, the words in from it, whole (they wrap),
-   a step smaller and greyer than a block's. */
+   quote: a bar where the text starts, the words in from it, a step smaller
+   and greyer than a block's. Asked for after trying it: one line, at most
+   two thirds of the row from where the text starts, cut with an ellipsis; a
+   cut one is pressed to show it whole (wrapping in the same width). */
 .pane .quote {
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: calc((100% - 1.5 * var(--fs)) * 2 / 3);
   margin: 0 0 2px calc(1.5 * var(--fs));
   padding: 1px 0 1px 9px;
   border-left: 2px solid var(--rule);
   color: var(--muted);
   font-size: 13px;
   line-height: 20px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+.pane .quote.cut { cursor: pointer; }
+.pane .quote.cut:hover { color: var(--ink); }
+.pane .quote.whole { white-space: pre-wrap; overflow-wrap: anywhere; text-overflow: clip; }
+/* The blocks between an item's first and last (step 25b): no height until
+   opened; opening and closing slide their height (panel.ts, foldOpen). */
+.pane .more { overflow: hidden; }
+.pane .more:not(.open) { height: 0; }
 /* Step 25b: an item's blocks, more than two, folded to where it started and
    the last: two chevrons on the thread between their dots (on the line
    between the two rows, taking no room), a disc of the panel's colour under
@@ -1275,7 +1288,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   position: absolute;
   z-index: 2;
   left: calc(var(--tag-w) / 2);
-  top: 0;
+  top: 100%;
   width: 14px;
   height: 14px;
   margin: -7px 0 0 -7px;
