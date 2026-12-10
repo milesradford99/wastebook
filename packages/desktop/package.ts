@@ -34,8 +34,13 @@ mkdirSync(out, { recursive: true });
 execFileSync('ditto', [join(desktop, '..', '..', 'node_modules', 'electron', 'dist', 'Electron.app'), bundle]); // keeps the frameworks' symlinks
 rmSync(join(bundle, 'Contents', 'Resources', 'default_app.asar'), { force: true });
 renameSync(join(bundle, 'Contents', 'MacOS', 'Electron'), join(bundle, 'Contents', 'MacOS', NAME));
+// The icon. icon.icns is made by hand from the two SVGs next to it: each
+// size drawn to a PNG in icon.iconset/ (icon-small.svg for 16 and 32 pixels),
+// then `iconutil -c icns icon.iconset`.
+rmSync(join(bundle, 'Contents', 'Resources', 'electron.icns'), { force: true });
+cpSync(join(desktop, 'icon', 'icon.icns'), join(bundle, 'Contents', 'Resources', 'icon.icns'));
 const plist = join(bundle, 'Contents', 'Info.plist');
-for (const [key, value] of [['CFBundleName', NAME], ['CFBundleDisplayName', NAME], ['CFBundleExecutable', NAME], ['CFBundleIdentifier', ID],
+for (const [key, value] of [['CFBundleName', NAME], ['CFBundleDisplayName', NAME], ['CFBundleExecutable', NAME], ['CFBundleIdentifier', ID], ['CFBundleIconFile', 'icon.icns'],
   ['CFBundleShortVersionString', version], ['CFBundleVersion', version]] as const) {
   execFileSync('plutil', ['-replace', key, '-string', value, plist]);
 }
