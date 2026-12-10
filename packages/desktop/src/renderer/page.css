@@ -991,6 +991,11 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .link-button { display: block; margin: 0 0 8px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; }
 .link-button[hidden] { display: none; }
 /* Step 18d: the skill for agents. Paths are long: they wrap anywhere. */
+.skill .segmented { margin-bottom: 10px; }
+/* One width for all, wide enough for the longest name in the chosen one's bold: choosing moves none of them. */
+.skill .segmented button { min-width: 112px; white-space: nowrap; }
+/* Where the four do not fit on one row: two rows of two. */
+@media (max-width: 540px) { .skill .segmented { display: grid; grid-template-columns: 1fr 1fr; } }
 .skill-state { margin: 0 0 6px; font-size: 13.5px; }
 .skill-state.error { color: var(--warn); }
 .skill-details { display: grid; gap: 2px; margin-bottom: 8px; font-size: 12.5px; overflow-wrap: anywhere; }

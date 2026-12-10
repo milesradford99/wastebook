@@ -1,5 +1,5 @@
 // Step 18d: installing the skill. Every path here is a temp folder: the real
-// ~/.claude and the real data are never touched.
+// ~/.claude (and the other agents') and the real data are never touched.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -7,7 +7,8 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store, text } from '@wastebook/core';
-import { appOf, installSkill, skillStatus, type SkillSource } from '../src/skill.ts';
+import { appOf, installSkill, parseAgent, skillFolders, skillStatus, type SkillSource } from '../src/skill.ts';
+import { AGENTS } from '../src/rows.ts';
 
 const wbSource = new URL('../../cli/src/main.ts', import.meta.url).pathname;
 
@@ -85,6 +86,31 @@ test('a link to something gone is replaced', () => {
   symlinkSync(join(src.root, 'gone'), join(src.skills, 'wastebook'));
   assert.deepEqual(skillStatus(src), { link: join(src.skills, 'wastebook'), state: 'other', to: join(src.root, 'gone') });
   assert.equal(installSkill(src).state, 'this');
+});
+
+test('each agent has a folder of skills of its own; $CLAUDE_CONFIG_DIR and $CODEX_HOME move theirs; a name that is not an agent is refused', () => {
+  const at = skillFolders({}, '/home/me');
+  assert.deepEqual(at, {
+    claude: '/home/me/.claude/skills', codex: '/home/me/.codex/skills',
+    antigravity: '/home/me/.gemini/config/skills', workbuddy: '/home/me/.workbuddy/skills',
+  });
+  assert.deepEqual(Object.keys(at), AGENTS.map((a) => a.id));
+  const moved = skillFolders({ CLAUDE_CONFIG_DIR: '/c', CODEX_HOME: '/x' }, '/home/me');
+  assert.deepEqual([moved.claude, moved.codex], ['/c/skills', '/x/skills']);
+  assert.equal(parseAgent('codex'), 'codex');
+  for (const bad of ['../x', 'Codex', undefined, null, 1]) assert.throws(() => parseAgent(bad));
+});
+
+test('agents are installed one by one; those on the same database share the folder, so installing a new version for one is the new version for all', () => {
+  const claude = setup();
+  const codex = { ...claude, skills: join(claude.root, 'codex', 'skills') };
+  installSkill(claude);
+  assert.deepEqual([skillStatus(claude).state, skillStatus(codex).state], ['this', 'none'], 'the other is not installed along with it');
+  installSkill(codex);
+  assert.deepEqual([skillStatus(claude).state, skillStatus(codex).state], ['this', 'this']);
+  const v = { version: '0.19.0' };
+  installSkill({ ...codex, ...v });
+  assert.equal(skillStatus({ ...claude, ...v }).state, 'this');
 });
 
 test('the app shown is the .app the executable sits in', () => {

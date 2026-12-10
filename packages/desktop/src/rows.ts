@@ -77,7 +77,19 @@ export const PANEL_SHARE = { min: 0.15, max: 0.85, initial: 0.5 } as const;
 export type SettingsPatch = Partial<Omit<Settings, 'systemZone'>>;
 
 /**
- * The skill for agents (step 18d, src/skill.ts), as the settings show it:
+ * The agents the skill can be installed for, each on its own, in the order
+ * the settings show them. Where each looks for skills: src/skill.ts.
+ */
+export const AGENTS = [
+  { id: 'claude', name: 'Claude Code' },
+  { id: 'codex', name: 'Codex' },
+  { id: 'antigravity', name: 'Antigravity' },
+  { id: 'workbuddy', name: 'WorkBuddy' },
+] as const;
+export type AgentId = (typeof AGENTS)[number]['id'];
+
+/**
+ * The skill for one agent (step 18d, src/skill.ts), as the settings show it:
  * where its link is (`~/.claude/skills/wastebook`), and whether it is not
  * there, this app on this database, something else Wastebook installed
  * (which database, which app, which version), or a folder of someone

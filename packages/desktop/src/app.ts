@@ -7,9 +7,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store, systemZone } from '@wastebook/core';
 import { imageFile, ImageError, parseBytes, putImage } from './images.ts';
-import { APPEARANCES, THEMES, type Command, type ImageType, type PutImage, type Settings } from './rows.ts';
+import { APPEARANCES, THEMES, type AgentId, type Command, type ImageType, type PutImage, type Settings } from './rows.ts';
 import { loadLocal, parsePatch, saveLocal, type LocalSettings } from './settings.ts';
-import { appOf, defaultSkills, installSkill, skillStatus, type SkillSource } from './skill.ts';
+import { appOf, installSkill, parseAgent, skillFolders, skillStatus, type SkillSource } from './skill.ts';
 import { CHUNK_ROWS, dayStarts, foldRequest, openLink, pageAfter, pageAround, pageBefore, parseAnchor, parseFold, parseId, parseIds, refCounts, referrersOf, refTargets, searchBlocks } from './page.ts';
 import { applySave, parseBatch } from './save.ts';
 import { answerItem, withdrawItem, itemTitles, watchPanel, actOn, itemsOf, stories, followUps, itemCard } from './panel.ts';
@@ -28,8 +28,8 @@ export type OpenOptions = {
   settings?: string;
   /** Where images are kept (step 18c). Default: files/ next to the database. */
   files?: string;
-  /** Where agents look for skills (step 18d). Default: ~/.claude/skills; the window tests give a temp folder. */
-  skills?: string;
+  /** Where each agent looks for skills (step 18d). Default: `skillFolders()`, the real ones; the window tests give temp folders. */
+  skills?: Record<AgentId, string>;
   /** How often, in ms, to look whether the panel changed (step 22). Default 2000; the window tests give less. */
   panelEvery?: number;
 };
@@ -149,16 +149,18 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
   ipcMain.handle('settings:get', () => current());
   // Step 18d: the skill for agents. Its wb is this app's, run as Node by this
   // app's own executable, on this window's database (src/skill.ts).
-  const skill: SkillSource = {
-    skills: opts.skills ?? defaultSkills(),
+  const folders = opts.skills ?? skillFolders();
+  const skillFor = (agent: AgentId): SkillSource => ({
+    skills: folders[agent],
     db: dbPath,
     runtime: process.execPath,
     wb: app.isPackaged ? here('../wb.mjs') : here('../../cli/src/main.ts'), // package.ts puts wb.mjs beside src/
     app: appOf(process.execPath),
     version: app.getVersion(),
-  };
-  ipcMain.handle('skill:get', () => skillStatus(skill));
-  ipcMain.handle('skill:install', () => {
+  });
+  ipcMain.handle('skill:get', (_e, agent: unknown) => skillStatus(skillFor(parseAgent(agent))));
+  ipcMain.handle('skill:install', (_e, agent: unknown) => {
+    const skill = skillFor(parseAgent(agent));
     try {
       return installSkill(skill);
     } catch (e) {

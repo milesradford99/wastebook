@@ -4,7 +4,7 @@
 // shows the blocks the top row sits in at the top of the window, and floats
 // the format bar over selected words.
 import type { EditorView } from '@tiptap/pm/view';
-import type { ActRequest, ActResult, AnswerRequest, AnswerResult, FollowUp, ItemCard, ItemTag, Story, Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus, WithdrawRequest, WithdrawResult } from '../rows.ts';
+import type { ActRequest, ActResult, AgentId, AnswerRequest, AnswerResult, FollowUp, ItemCard, ItemTag, Story, Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus, WithdrawRequest, WithdrawResult } from '../rows.ts';
 import { SAVED, startAutosave, Unsaved } from './autosave.ts';
 import { rowsToDoc } from './doc.ts';
 import { createEditor, redrawTimes } from './editor.ts';
@@ -46,8 +46,8 @@ declare global {
       onCommand(fn: (c: Command) => void): void;
       onInsertImage(fn: (image: ImageType) => void): void;
       // Step 18d: the skill for agents.
-      skill(): Promise<SkillStatus>;
-      installSkill(): Promise<SkillStatus>;
+      skill(agent: AgentId): Promise<SkillStatus>;
+      installSkill(agent: AgentId): Promise<SkillStatus>;
       // Step 22: the panel, read only.
       panel(): Promise<Panel>;
       onPanel(fn: (p: Panel) => void): void;

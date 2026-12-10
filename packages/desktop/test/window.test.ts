@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { mkdtempSync, readlinkSync } from 'node:fs';
+import { existsSync, mkdtempSync, readlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Store, handIn, lastLseq, text, uuidv7, respond, comment, type HandIn } from '@wastebook/core';
@@ -1061,7 +1061,7 @@ test('typing after the caret\'s row left the page goes back there: the caret whe
 
 type Look = { pinned: boolean; themeSource: string; theme: string; bg: string; font: string; fontSize: string; headers: string[]; days: string[]; times: string[]; pinPressed: string | null; settingsOpen: boolean; checkedTheme: string | null;
   pictures: { natural: number[]; shown: number[] }[]; lightbox: boolean; captionHint: number; settingsPin: boolean;
-  skill: { state: string; details: string[]; button: string | null } | null;
+  skill: { agents: string[]; state: string; details: string[]; button: string | null } | null;
   rail: { hidden: boolean; open: boolean; ticks: string[]; months: string[]; here: string | null; headerTop: number | null; barBottom: number } | null;
   searchPanel: { centre: number; window: number; top: number; animation: string; transform: string } | null; scrollbars: string };
 type Seen18c = Seen & { looks: Look[]; files: string[]; settingsFile: unknown; zone: string | null };
@@ -1197,15 +1197,24 @@ test('settings: 安装 links the skill for agents to this app and this database;
   const seen = await open(db, [
     { menu: ['*', '设置…'] }, { look: true },
     { clickInstall: true }, { look: true },
+    { clickAgent: 'codex' }, { look: true }, { clickInstall: true }, { look: true },
+    { clickAgent: 'claude' }, { look: true },
   ]) as Seen18c;
-  const [before, after] = seen.looks;
+  const [before, after, codexBefore, codexAfter, back] = seen.looks;
   const skills = join(dirname(db), 'claude', 'skills');
-  assert.deepEqual(before!.skill, { state: '未安装', details: [`位置${join(skills, 'wastebook')}`], button: '安装' });
+  assert.deepEqual(before!.skill, { agents: ['Claude Code*', 'Codex', 'Antigravity', 'WorkBuddy'], state: '未安装', details: [`位置${join(skills, 'wastebook')}`], button: '安装' });
   assert.equal(after!.skill!.state, '已安装：这个 App，这份数据');
   assert.equal(after!.skill!.button, null, 'nothing to install while it is this one');
   assert.deepEqual(after!.skill!.details.map((d) => d.split(/(?<=^位置|^数据|^App)/)[0]), ['位置', '数据', 'App']);
   assert.ok(after!.skill!.details[1]!.endsWith(db));
   assert.ok(readlinkSync(join(skills, 'wastebook')).endsWith(join(dirname(db), 'skill')), 'the link points at the folder next to the database');
+  // Another agent: its own link, put there only by its own 安装.
+  const codex = join(dirname(db), 'codex', 'skills');
+  assert.deepEqual(codexBefore!.skill, { agents: ['Claude Code', 'Codex*', 'Antigravity', 'WorkBuddy'], state: '未安装', details: [`位置${join(codex, 'wastebook')}`], button: '安装' });
+  assert.deepEqual([codexAfter!.skill!.state, codexAfter!.skill!.button], ['已安装：这个 App，这份数据', null]);
+  assert.equal(readlinkSync(join(codex, 'wastebook')), readlinkSync(join(skills, 'wastebook')), 'the same folder, next to the database');
+  assert.deepEqual(back!.skill, after!.skill, 'Claude Code\'s is as it was');
+  for (const other of ['antigravity', 'workbuddy']) assert.ok(!existsSync(join(dirname(db), other)), `${other}: not asked for, nothing put there`);
   // The agent's side: the wb the skill names, run as Claude Code would run it.
   const wb = join(skills, 'wastebook', 'wb');
   const env = { ...process.env };
