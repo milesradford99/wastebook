@@ -13,7 +13,7 @@ import { Store, handIn, lastLseq, text, uuidv7, respond, comment, type HandIn } 
 const skip = process.platform === 'linux' && !process.env.DISPLAY ? 'no display' : false;
 
 type Row = { depth: number; id: string | null; time: string; text: string; unsaved: boolean; struck?: true };
-type Peek = { paneBg: string; pageBg: string; paneEdge: string; button: string; buttonBox: Box | null; next: Box; pressed: boolean; topBottom: number; barBottom: number; height: number; open: boolean; paneBox: Box | null; rows: string[]; aboves: string[]; tagWidths: number[]; tagInk: number[][]; tagOffMiddle: number[]; threads: ({ x: number; dotsX: number; top: number; bottom: number } | null)[]; lineHeights: number[]; textLefts: number[]; sideRights: number[]; pageTextLeft: number | null; pageTimeRight: number | null; pageTop: number | null; firstLine: string | null; scrollY: number; caretTop: number | null; focused: boolean; caretLine: string | null; actsShown: number };
+type Peek = { paneBg: string; pageBg: string; paneEdge: string; button: string; buttonBox: Box | null; next: Box; pressed: boolean; topBottom: number; barBottom: number; height: number; open: boolean; paneBox: Box | null; rows: string[]; aboves: number; quotes: string[]; quoteLefts: number[]; folds: string[]; tagWidths: number[]; tagInk: number[][]; tagOffMiddle: number[]; threads: ({ x: number; dotsX: number; top: number; bottom: number; fold?: { dx: number; dy: number; clear: boolean } } | null)[]; lineHeights: number[]; textLefts: number[]; sideRights: number[]; pageTextLeft: number | null; pageTimeRight: number | null; pageTop: number | null; firstLine: string | null; scrollY: number; caretTop: number | null; focused: boolean; caretLine: string | null; actsShown: number };
 type Box = { top: number; bottom: number; left: number; right: number };
 type Crumb = { depth: number; time: string; text: string };
 type Bar = { whilePressed?: boolean; shown?: boolean; side?: 'above' | 'below' | null; pressed?: string[]; disabled?: string[]; selected?: string; focused?: boolean; clear?: boolean; centred?: boolean; inWindow?: boolean; underPath?: boolean };
@@ -79,7 +79,7 @@ test('the window shows the bottom of the page in an editor, nested, and the page
   assert.equal(seen.atBottom, true, 'opens at the bottom, where you left off');
   assert.equal(seen.focusedAtOpen, true, 'ready to type at once');
   assert.equal(seen.notice, '', 'nothing to warn about');
-  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'onSettings', 'onCommand', 'onInsertImage'] });
+  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'onSettings', 'onCommand', 'onInsertImage'] });
 });
 
 test('typing goes into the line; Enter at the end starts a new block below', { skip }, async () => {
@@ -423,7 +423,7 @@ test('in development the window loads the page from Vite\'s server; when the pag
     assert.equal(seen.urlAtEnd, url, 'and went nowhere else, not even elsewhere on the dev server');
     assert.equal(seen.rows.at(-1)!.text, '第 4 句，刷新前刚打的', 'after the reload, it is on the page: it was saved as the page went');
     assert.equal(seen.db.at(-1), '第 4 句，刷新前刚打的');
-    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
+    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
     assert.deepEqual(seen.logs.filter((l) => /Content.Security.Policy|Refused/i.test(l)), [], 'nothing the CSP had to refuse');
   } finally {
     await server.close();
@@ -940,7 +940,8 @@ test('(( and a few words offer blocks; Enter puts a reference in; it shows the b
     { caret: 0, at: 'end' }, { type: '！' },
     { caret: 1, at: 'end' }, { type: ' ((别' }, { wait: 300 }, { key: 'Escape' }, // Escape: the text stays as typed
   ]);
-  assert.deepEqual(seen.refs, [[], [], ['周五前给王总回复报价！']], 'the words as they are now, typed a moment ago');
+  // Step 25b: at most ten characters. The block had ten, shown whole; the "！" typed a moment ago makes eleven, so now it is cut.
+  assert.deepEqual(seen.refs, [[], [], ['周五前给王总回复报价…']], 'the words as they are now, typed a moment ago');
   assert.equal(seen.picker, null);
   assert.deepEqual(seen.cited, ['1', '', '']);
   assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
@@ -1278,13 +1279,14 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
     { strip: true, frames: true }, { peek: true }, { regions: true }, // 2: hidden
     { strip: true, frames: true }, { peek: true }, { regions: true }, // 3: shown again
     { grip: 300 }, { peek: true }, // 4: dragged up
+    { panelFold: '给老王报价' }, { peek: true }, // 4b: its blocks opened (step 25b)
     { panelLine: '跟老王说了，周五前给他报价' }, { peek: true }, // 5: jumped
     { panelLine: '后来的第 75 句' }, { peek: true }, // 5b: jumped to a block with room above and below
     ...Array.from({ length: 20 }, () => ({ key: 'Up' as const, alt: true, shift: true })), { peek: true }, // 5c: that block moved up 20 places (the editor scrolls it, not the browser)
     { handIn: second }, { panelSays: '事项 1 待办 1' }, { peek: true }, // 6
     { shot: `${db}.dark.png`, theme: 'dark' }, { peek: true }, // 7: dark (the theme stays until the next shot)
   ]);
-  const [before, reviewed, hidden, again, dragged, jumped, middle, typed, after, dark] = seen.panels;
+  const [before, reviewed, hidden, again, dragged, unfolded, jumped, middle, typed, after, dark] = seen.panels;
   // Found in 0.18.3: with the panel shown the window could not be dragged by
   // its bar. The panel, under the bar, adds no drag or no-drag region of its
   // own: the window is dragged by the same regions shown or hidden (the bar,
@@ -1327,17 +1329,28 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.ok(before!.caretTop! >= before!.topBottom, 'the line being written is in the page\'s part, below the panel');
 
   assert.deepEqual(reviewed!.rows.map((r) => r.split(' | ').slice(0, 2).join(' | ')), [
-    '事项 | 给老王报价', '○ | 跟老王说了，周五前给他报价', `● | ${'财务又说' + '这个数要等下周一才能给，'.repeat(12)}`, '● | 财务那边先要一个大概的数',
+    '事项 | 给老王报价', '○ | 跟老王说了，周五前给他报价', '● | 财务那边先要一个大概的数',
     '事项 | 旧库升级', '○ | 让 Codex 拿旧库试一遍升级', '● | 后来的第 75 句',
     '待办 | 买显示器支架',
-  ], 'a row a block: an item and a to-do led by a tag, an item\'s blocks by a dot (hollow where it started); changed by itself when the review came in');
-  assert.match(reviewed!.rows[0]!, /^事项 \| 给老王报价 \| 等财务给数 \| 3 天没动静$/);
+  ], 'a row a block: an item and a to-do led by a tag, an item\'s blocks by a dot (hollow where it started); three blocks: where it started and the last (step 25b); changed by itself when the review came in');
+  assert.match(reviewed!.rows[0]!, /^事项 \| 给老王报价 \| 3 天没动静$/, 'where it stands is not on the title\'s line (step 25b)');
   assert.match(reviewed!.rows[1]!, /^○ \| 跟老王说了，周五前给他报价 \| \d+月\d+日$/, 'where it started, and when at its right');
-  assert.deepEqual(reviewed!.aboves, ['', '周会', '', '', '', '', '', ''], 'the block it sits in: on a line above it, not after its words');
+  const r25 = reviewed!, u25 = unfolded!;
+  assert.equal(r25.aboves, 0, 'no line above a block for the blocks it sits in (step 25b: a press jumps to the page, where they are)');
+  assert.deepEqual(r25.quotes, ['等财务给数', '等 Codex 跑完'], 'where each stands, under its title (step 25b)');
+  assert.deepEqual(r25.quoteLefts, [r25.pageTextLeft], 'its bar where the titles start');
+  assert.deepEqual(r25.folds, ['展开 1 块'], 'one block between the two shown');
+  assert.deepEqual(u25.folds, ['收起'], 'opened: the same place folds them again');
+  assert.deepEqual(unfolded!.rows.slice(0, 4).map((r) => r.split(' | ').slice(0, 2).join(' | ')), [
+    '事项 | 给老王报价', '○ | 跟老王说了，周五前给他报价', `● | ${'财务又说' + '这个数要等下周一才能给，'.repeat(12)}`, '● | 财务那边先要一个大概的数',
+  ], 'the chevrons pressed: all its blocks, oldest first');
+  assert.deepEqual(unfolded!.lineHeights, [24], 'opened, still a line a row');
   assert.equal(reviewed!.tagWidths.length, 1, 'every tag one width');
   assert.equal(reviewed!.threads.length, 2);
-  for (const t of reviewed!.threads) {
+  for (const t of [...reviewed!.threads, ...unfolded!.threads]) {
     assert.ok(t !== null, 'each item\'s blocks hang on a thread');
+    const f = t!.fold;
+    if (f) assert.ok(Math.abs(f.dx) <= 0.5 && Math.abs(f.dy) <= 0.5 && f.clear, `the chevrons on the thread, halfway between its first two dots, clear of both (${JSON.stringify(f)})`);
     assert.ok(Math.abs(t.x) <= 0.5 && t.dotsX <= 0.5, `the thread and its dots under the middle of the item's tag (off by ${t.x}, ${t.dotsX})`);
     assert.ok(t.top >= 0 && t.top <= 4, `from just under the tag (${t.top}px below it)`);
     assert.ok(Math.abs(t.bottom) <= 0.5, `to the last dot's middle (off by ${t.bottom})`);
@@ -1565,7 +1578,7 @@ test('steps 24 and 25: an item\'s two ends on the page, 写一句 on the panel, 
   const back = new Date(now + 4 * DAY);
   const shots = process.env.WASTEBOOK_SHOTS; // a folder: pictures for the build log
   const seen = await open(db, [
-    { story: '事项回房东续租' }, // the number on its second line pressed: the rest of its thread opens in place
+    { itemLine: '事项回房东续租' }, { peek: true }, // step 25b: its line pressed: the panel at its item (put off, on the panel)
     { answer: { title: '给老王报价', act: 'comment', words: '老王说下周也行' } }, // 写一句: Enter writes it
     { answer: { title: '给老王报价', act: 'comment', by: 'blur' } }, // nothing typed, a press on the page: nothing written
     { rightClick: '晚上和小周吃饭，他说老王那边其实不急' }, { pickMenu: '算进…' }, { pickMenu: '给老王报价' },
@@ -1578,7 +1591,7 @@ test('steps 24 and 25: an item\'s two ends on the page, 写一句 on the panel, 
     ...(shots ? [{ shot: join(shots, '24-light.png'), theme: 'light' }, { shot: join(shots, '24-dark.png'), theme: 'dark' }] : []),
   ]);
   type Mark = { n: string; title: string; closed: boolean; h: number; clear: boolean };
-  type Ends = { text: string; mark?: Mark; story?: string; thread?: string[] }[];
+  type Ends = { text: string; mark?: Mark; story?: string }[];
   const x = seen as unknown as { ends: Ends; menus: ({ head: string | null; entries: string[] } | null)[]; panels: { open: boolean; found: string | null; foundIn: boolean | null }[] };
   const [quoteMenu, , collectMenu, startMenu, topMenu] = x.menus;
   assert.deepEqual(quoteMenu, { head: null, entries: ['算进…', '另起事项'] }, 'a block on no item: put it on one, or start one from it');
@@ -1592,9 +1605,9 @@ test('steps 24 and 25: an item\'s two ends on the page, 写一句 on the panel, 
     '跟老王说了，周五前给他报价', '  周五前要发', '财务那边先要一个大概的数', '房东问续租的事', '合同下周寄来', '晚上和小周吃饭，他说老王那边其实不急', '下午去取快递',
     '事项回房东续租', `  晚点办 · ${back.getMonth() + 1}月${back.getDate()}日等合同`, '  中介说下周一寄',
     '最后一句',
-    '事项给老王报价', '  老王说下周也行', '  晚上和小周吃饭，他说老王那边其实不急',
+    '事项给老王报价', '  老王说下周也行', '  晚上和小周吃饭，他说…', // a reference: ten characters (step 25b)
     '事项', // 另起事项: no title until a review gives one
-    '事项给老王报价', '  财务那边先要一个大概的数 跟这事无关', // the bottom is another item's now: a new item block
+    '事项给老王报价', '  财务那边先要一个大概… 跟这事无关', // the bottom is another item's now: a new item block
   ], 'each written at the bottom of the page: the comment and the buttons\' blocks under the item\'s item block while it is the bottom, the new item on its own');
   assert.deepEqual(seen.db.slice(11), [
     '{item} 给老王报价', '  老王说下周也行', '  ((晚上和小周吃饭，他说老王那边其实不急))', '{item} ', '{item} 给老王报价', '  ((财务那边先要一个大概的数)) 跟这事无关',
@@ -1606,15 +1619,14 @@ test('steps 24 and 25: an item\'s two ends on the page, 写一句 on the panel, 
   assert.equal(ends.get('财务那边先要一个大概的数'), undefined, 'taken off with 不属于这件: no mark');
   assert.deepEqual(ends.get('晚上和小周吃饭，他说老王那边其实不急')?.mark, mark('2', '给老王报价，跟进 2 次'), '算进: on the item at once; the words keep clear of the mark');
   assert.deepEqual(ends.get('下午去取快递')?.mark, mark('1', '事项，跟进 1 次'), '另起事项: an item, not titled yet');
-  const lease_ = ends.get('事项回房东续租')!;
-  assert.match(lease_.story!, /^房东问续租的事 \| 2 块 \| \S/, 'the way forward: where it started, how many blocks in all; open, with its time');
-  assert.deepEqual(lease_.thread, ['● 合同下周寄来'], 'open: the rest, on its thread');
+  // Step 25b: an item block has no second line any more; its line goes to the panel.
+  assert.deepEqual(x.ends.filter((e) => e.story !== undefined), [], 'no item block says again where it started');
+  const revealed = x.panels[0]!;
+  assert.deepEqual([revealed.open, revealed.found, revealed.foundIn, (seen as unknown as { cards: unknown[] }).cards[0]], [true, '回房东续租', true, null], 'the way forward: its line pressed, the panel at its item, in sight; no card');
   assert.deepEqual(ends.get('合同下周寄来')?.mark, mark('1', '回房东续租，跟进 1 次'));
   assert.deepEqual(x.ends.filter((e) => e.mark && /等合同|中介说/.test(e.text)), [], 'nothing under an item block is marked for its own item: it is that item\'s already');
-  assert.deepEqual(ends.get('事项给老王报价')?.story, '跟老王说了，周五前给他报价 | 3 块', 'its start, the block under it and the block put on it (the one taken off is not counted); closed');
-  assert.equal(ends.get('事项')?.story, '下午去取快递', 'one block: nothing to open, no number');
 
-  const [p] = seen.panels;
+  const p = seen.panels[1];
   const heads = p!.rows.filter((r) => !/^[○●]/.test(r)).map((r) => r.split(' | ').slice(0, 2).join(' | '));
   assert.deepEqual(heads, ['事项 | 给老王报价', '事项 | 下午去取快递', '晚点 | 回房东续租'], 'the panel at once: the new item shows the words it started from in its title\'s place');
   assert.ok(p!.rows.includes('● | 晚上和小周吃饭，他说老王那边其实不急 | 刚刚') || p!.rows.some((r) => r.startsWith('● | 晚上和小周吃饭')), 'the block put on it, on its thread');
@@ -1623,6 +1635,63 @@ test('steps 24 and 25: an item\'s two ends on the page, 写一句 on the panel, 
   assert.deepEqual(said[0]!.acts, ['写一句', '办完了', '晚点办', '不办了', '非事项'], '写一句 first among the buttons');
   assert.deepEqual([said[0]!.draft!.tag, said[0]!.draft!.placeholder, said[0]!.draft!.focus], [null, '', 'why'], 'the block it will write: no tag, an empty field, the caret in it');
   assert.equal(said[1]!.draftOpen, false);
+  assert.deepEqual(seen.rows.map((r) => r.unsaved), seen.rows.map(() => false));
+  assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
+});
+
+test('step 25b: an item block\'s line, pressed, opens its card when the panel no longer has it: how it ended, where it started and its last block; 还没完 opens it again; a merged one goes to where it went', { skip }, async () => {
+  const { db, store } = scratch();
+  const DAY = 86_400_000;
+  const now = Date.now();
+  const a = store.add(text('让 Codex 拿旧库试一遍升级'), { now: now - 7 * DAY });
+  const b = store.add(text('第一遍报错了'), { now: now - 7 * DAY + 60_000 });
+  const c = store.add(text('改了迁移再跑'), { now: now - 7 * DAY + 120_000 });
+  const d = store.add(text('Codex 跑完了，旧库都能打开'), { now: now - 7 * DAY + 180_000 });
+  const e = store.add(text('这个月房租还没交'), { now: now - 7 * DAY + 240_000 });
+  const f = store.add(text('房东说月底前交'), { now: now - 7 * DAY + 300_000 });
+  const ids = { old: uuidv7(), rent: uuidv7(), rent2: uuidv7() };
+  handIn(store, {
+    basedOn: 0, seen: lastLseq(store),
+    items: [{ id: ids.old, title: '旧库升级', progress: '等 Codex 跑完', why: '派了' }, { id: ids.rent, title: '交房租', progress: '', why: '…' }, { id: ids.rent2, title: '房租', progress: '月底前', why: '…' }],
+    blocks: [
+      { item: ids.old, block: a.id, role: 'start', why: '原话' }, { item: ids.old, block: b.id, role: 'mention', why: '…' }, { item: ids.old, block: c.id, role: 'mention', why: '…' },
+      { item: ids.rent, block: e.id, role: 'start', why: '原话' }, { item: ids.rent2, block: f.id, role: 'start', why: '原话' },
+    ],
+  }, { now: now - 6 * DAY });
+  comment(store, { item: ids.old, words: '催了一次' }, now - 6 * DAY + 60_000);
+  comment(store, { item: ids.rent, words: '记得交' }, now - 6 * DAY + 120_000);
+  handIn(store, {
+    basedOn: 1, seen: lastLseq(store),
+    items: [{ id: ids.old, state: 'done', progress: '跑完了，旧库都能打开', why: '跑完了' }, { id: ids.rent, state: 'gone', mergedInto: ids.rent2, why: '同一件' }],
+    blocks: [{ item: ids.old, block: d.id, role: 'result', why: '跑完了' }],
+  }, { now: now - 5 * DAY });
+  store.add({ v: 1, runs: [{ t: '又看了一遍 ' }, { t: a.content.runs[0]!.t, r: a.id }, { t: ' 那一段' }] }, { now: now - 120_000 }); // a reference, as the pictures show it
+  store.add(text('最后一句'), { now: now - 60_000 });
+  store.close();
+
+  const shots = process.env.WASTEBOOK_SHOTS;
+  const seen = await open(db, [
+    { itemLine: '事项旧库升级' }, // closed five days ago: off the panel, its card
+    ...(shots ? [{ shot: join(shots, '25b-card-light.png'), theme: 'light' as const }, { shot: join(shots, '25b-card-dark.png'), theme: 'dark' as const }] : []),
+    { pickCard: '还没完' }, { peek: true }, // open again: on the panel, at it
+    ...(shots ? [{ shot: join(shots, '25b-panel-light.png'), theme: 'light' as const }, { shot: join(shots, '25b-panel-dark.png'), theme: 'dark' as const }] : []),
+    { wait: 1500 }, // the mark on the row it opened at fades (1.4 s)
+    { itemLine: '事项交房租' }, // merged: where it went
+    { pickCard: '并进了「房租」' }, { peek: true },
+  ]) as unknown as { cards: ({ tag: string; title: string; quote: string | null; rows: string[]; into: string | null; button: string | null; caret: string | null } | null)[]; panels: { open: boolean; found: string | null; foundIn: boolean | null; rows: string[] }[]; db: string[]; logs: string[]; rows: { unsaved: boolean }[] };
+  const [old, rent] = seen.cards;
+  assert.deepEqual(old, {
+    tag: '办完', title: '旧库升级', quote: '跑完了，旧库都能打开',
+    rows: ['○ 让 Codex 拿旧库试一遍升级', '另有 2 块', '● Codex 跑完了，旧库都能打开'],
+    into: null, button: '还没完', caret: old!.caret,
+  }, 'how it ended, where it stands, where it started and its last block, and 还没完');
+  assert.notEqual(old!.caret, 'item', 'the press put no caret in the item block');
+  const [reopened, went] = seen.panels;
+  assert.deepEqual([reopened!.open, reopened!.found, reopened!.foundIn], [true, '旧库升级', true], '还没完: open again, the panel at it');
+  assert.ok(reopened!.rows.some((r) => r.startsWith('事项 | 旧库升级')), 'an open item again');
+  assert.deepEqual(seen.db.slice(-2), ['{item} 旧库升级', '  {not_done} '], 'written as on the panel: 还没完 under an item block at the bottom');
+  assert.deepEqual([rent!.tag, rent!.title, rent!.into, rent!.button], ['并入', '交房租', '并进了「房租」', null], 'merged: where it went, nothing to open again');
+  assert.deepEqual([went!.found, went!.foundIn], ['房租', true], 'its name pressed: the item it went into, on the panel');
   assert.deepEqual(seen.rows.map((r) => r.unsaved), seen.rows.map(() => false));
   assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
 });

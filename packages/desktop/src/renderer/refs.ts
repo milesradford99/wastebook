@@ -62,6 +62,32 @@ const views = new Set<RefView>();
 /** Forget what the main process said about the blocks references point at (after a jump: the page is new). */
 export function forgetTargets(): void { known.clear(); }
 
+/**
+ * Step 25b (asked for after using 0.18.3, 2026-12-09: a reference spread the
+ * whole block over the line): what a reference shows of a block's words, at
+ * most `REF_CHARS` characters, a Chinese one (or any wide one) a whole
+ * character, a letter, digit or space half of one, so a line of English is
+ * not cut to a word. Cut, it ends with an ellipsis. Line breaks read as a
+ * space. Only what is seen: the copy it keeps (`text`), search and wb have
+ * the whole words.
+ */
+export const REF_CHARS = 10;
+export function clipWords(words: string, most = REF_CHARS): string {
+  const flat = words.replace(/\s*\n\s*/g, ' ');
+  const wide = (c: string) => c.codePointAt(0)! >= 0x2e80; // CJK and what comes after it (full-width forms, emoji): a whole character
+  let n = 0;
+  for (const c of flat) n += wide(c) ? 1 : 0.5;
+  if (n <= most) return flat;
+  let out = '', w = 0;
+  for (const c of flat) {
+    const k = wide(c) ? 1 : 0.5;
+    if (w + k > most) break;
+    out += c;
+    w += k;
+  }
+  return `${out.trimEnd()}…`;
+}
+
 class RefView implements NodeView {
   dom: HTMLElement;
   id: string;
@@ -93,7 +119,7 @@ class RefView implements NodeView {
     const there = known.get(this.id);
     const gone = here === undefined && there?.gone === true;
     const words = here ?? (there && !there.gone ? there.text : this.made);
-    this.dom.textContent = words === '' ? '空白的块' : words;
+    this.dom.textContent = words === '' ? '空白的块' : clipWords(words);
     this.dom.classList.toggle('gone', gone);
     this.dom.classList.toggle('empty', words === '');
     this.dom.title = gone ? '已删除' : '';

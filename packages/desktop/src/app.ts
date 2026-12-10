@@ -12,7 +12,7 @@ import { loadLocal, parsePatch, saveLocal, type LocalSettings } from './settings
 import { appOf, defaultSkills, installSkill, skillStatus, type SkillSource } from './skill.ts';
 import { CHUNK_ROWS, dayStarts, foldRequest, openLink, pageAfter, pageAround, pageBefore, parseAnchor, parseFold, parseId, parseIds, refCounts, referrersOf, refTargets, searchBlocks } from './page.ts';
 import { applySave, parseBatch } from './save.ts';
-import { answerItem, withdrawItem, itemTitles, watchPanel, actOn, itemsOf, stories, followUps } from './panel.ts';
+import { answerItem, withdrawItem, itemTitles, watchPanel, actOn, itemsOf, stories, followUps, itemCard } from './panel.ts';
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
@@ -275,6 +275,8 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
   ipcMain.handle('page:items', (_e, ids: unknown) => itemsOf(store, parseIds(ids)));
   ipcMain.handle('page:stories', (_e, ids: unknown) => stories(store, parseIds(ids)));
   ipcMain.handle('page:followUps', (_e, id: unknown) => followUps(store, parseId(id)));
+  // Step 25b: one item, for the card a press on its item block opens when the panel no longer has it.
+  ipcMain.handle('page:item', (_e, id: unknown) => itemCard(store, parseId(id)));
 
   win = new BrowserWindow({
     width: 760,

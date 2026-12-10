@@ -35,8 +35,17 @@
 // the focus with words in it writes them; empty, nothing is written. Step
 // 25: an item the user started (另起事项) has no title until a review gives
 // it one; its row shows the words it started from, grey, in the title's place.
+//
+// Step 25b (asked for after using 0.18.3, 2026-12-09): an item takes less of
+// the panel. Where it stands (the review's words) is a line of its own under
+// its title, as a quote, whole, not cut off after the title; when it is due
+// stays by the title. With more than two blocks it shows where it started
+// and the last one: two chevrons on the thread between their dots open the
+// rest, and close them again. A block's row no longer has the blocks it sits
+// in above it (a press on it jumps to the page, where they are).
 import { PANEL_SHARE, WORDS_MAX, type Answer, type AnswerRequest, type Found, type Panel, type PanelItem, type Settings, type SettingsPatch, type WithdrawRequest } from '../rows.ts';
 import { dayOf, timeOf, weekdayOf, whenOf } from './clock.ts';
+import { icon, PATHS } from './icons.ts';
 import { ANSWER_TAGS } from './kinds.ts';
 
 export type PanelApi = { panel(): Promise<Panel>; onPanel(fn: (p: Panel) => void): void; setSettings(patch: SettingsPatch): Promise<Settings> };
@@ -130,15 +139,11 @@ const flat = (t: string) => t.replaceAll('\n', ' ');
 // One row, on the page's grid (page.css): its mark (a tag, or an item's
 // block's dot) hangs left of the text, as a bullet does; the text starts
 // where the page's text starts; when it was written ends where the page's
-// times end. The blocks it sits in, if any, are a small line above its text.
+// times end.
 type Mark = { tag: string } | { dot: 'start' | 'after' };
-function row(cls: string, mark: Mark, main: HTMLElement[], side: string, id: string | null, above?: string[]): HTMLElement {
+function row(cls: string, mark: Mark, main: HTMLElement[], side: string, id: string | null): HTMLElement {
   const r = el('div', `row ${cls}`);
   if (id !== null) r.dataset.id = id;
-  if (above?.length) {
-    r.classList.add('under');
-    r.append(el('div', 'above', above.map((p) => p || '空白的块').join(' › ')));
-  }
   const text = el('div', 'text');
   text.append(...main);
   let m: HTMLElement;
@@ -155,14 +160,32 @@ function row(cls: string, mark: Mark, main: HTMLElement[], side: string, id: str
 function blockRow(mark: Mark, cls: string, f: Found & { gone?: true }): HTMLElement {
   const words = flat(f.text);
   return row(`${cls}${f.gone ? ' gone' : ''}`, mark, [el('span', words === '' ? 'words empty' : 'words', words === '' ? '空白的块' : words)],
-    whenOf(f.createdAt), f.gone ? null : f.id, f.path);
+    whenOf(f.createdAt), f.gone ? null : f.id);
+}
+
+/** Step 25b: how an item's blocks show: all of them when two or fewer, or opened; else the first and the last, and how many lie between. */
+export function shownBlocks<T>(blocks: T[], opened: boolean): { rows: T[]; hidden: number } {
+  if (blocks.length <= 2 || opened) return { rows: blocks, hidden: 0 };
+  return { rows: [blocks[0]!, blocks[blocks.length - 1]!], hidden: blocks.length - 2 };
+}
+
+/** The two chevrons between two dots on an item's thread (step 25b): on the line between those rows, over the thread, taking no room. */
+function foldMark(item: string, opened: boolean, n: number): HTMLElement {
+  const f = el('span', `fold${opened ? ' opened' : ''}`);
+  f.dataset.fold = item;
+  const words = opened ? '收起' : `展开 ${n} 块`;
+  f.title = words; // the action: what a press does
+  f.setAttribute('aria-label', words);
+  f.setAttribute('role', 'button');
+  f.append(icon([...(opened ? PATHS.fold : PATHS.unfold)]));
+  return f;
 }
 
 // An item: its row with its tag, then its blocks on a thread hanging from
 // the tag (page.css): where it started a hollow dot, what came later solid.
 // Its answers at its row's right end, shown under the pointer.
-function itemRows(item: PanelItem): HTMLElement[] {
-  const now = [item.progress, item.due ? `${shortDay(item.due)} 要` : '', item.back ? `${shortDay(item.back)} 回来` : ''].filter(Boolean).join(' · ');
+function itemRows(item: PanelItem, opened: ReadonlySet<string>): HTMLElement[] {
+  const now = [item.due ? `${shortDay(item.due)} 要` : '', item.back ? `${shortDay(item.back)} 回来` : ''].filter(Boolean).join(' · ');
   // Closed (by a review, or the user's own answer): grey, its tag how; a press goes to the block that says so.
   const [cls, tag] = item.closed ? ['item closed', CLOSED_TAGS[item.closed.state]] : item.back ? ['item later', '晚点'] : ['item', '事项'];
   const to = item.closed ? item.closed.at ?? item.after[0]?.id ?? null : item.start && !item.start.gone ? item.start.id : null;
@@ -197,7 +220,15 @@ function itemRows(item: PanelItem): HTMLElement[] {
     head.append(acts);
   }
   const g = el('div', 'group');
-  g.append(head, ...(item.start && !untitled ? [blockRow({ dot: 'start' }, 'start', item.start)] : []), ...item.after.map((f) => blockRow({ dot: 'after' }, 'after', f)));
+  g.append(head);
+  // Where it stands, under the title, as a quote (step 25b): whole, however long.
+  if (item.progress.trim() !== '') g.append(el('div', 'quote', item.progress));
+  const blocks = [...(item.start && !untitled ? [{ dot: 'start' as const, f: item.start }] : []), ...item.after.map((f) => ({ dot: 'after' as const, f }))];
+  const open = opened.has(item.id);
+  const { rows, hidden } = shownBlocks(blocks, open);
+  const drawn = rows.map((b) => blockRow({ dot: b.dot }, b.dot, b.f));
+  if (hidden > 0 || (open && blocks.length > 2)) drawn[1]!.append(foldMark(item.id, open, hidden));
+  g.append(...drawn);
   return [g];
 }
 
@@ -370,6 +401,8 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
   // nothing (fourth round: a second press was not a thing anyone would
   // guess): the block it takes back is struck through where the panel shows
   // it, and taken back.
+  // Items whose blocks are all shown (step 25b), until the app is closed.
+  const opened = new Set<string>();
   type Draft = { id: string; answer: Answer | 'withdraw' | 'comment'; response?: string; day?: string; refocus: boolean; row: HTMLElement; inPlace?: true; why: HTMLInputElement | null; button: HTMLElement; sent?: true };
   const filled = (d: Draft) => (d.why?.value.trim() ?? '') !== '';
   let draft: Draft | null = null;
@@ -440,7 +473,8 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     text.append(why);
     const dot = el('span', 'dot after');
     r.append(dot, text, el('span', 'side', whenOf(Date.now())));
-    head.after(r);
+    const q = head.nextElementSibling;
+    (q?.classList.contains('quote') ? q : head).after(r); // under where it stands, if the review said
     head.classList.add('choosing');
     button.classList.add('asking');
     if (!reduce.matches) r.animate([{ height: '0px', opacity: 0 }, { height: `${r.offsetHeight}px`, opacity: 1 }], { duration: 220, easing: 'cubic-bezier(0.2, 0.9, 0.1, 1)' });
@@ -511,9 +545,9 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     const said = reviewWords(shown.review);
     rows.replaceChildren(
       ...(said ? [el('div', 'review', said)] : []),
-      ...shown.open.flatMap(itemRows),
-      ...shown.later.flatMap(itemRows),
-      ...shown.closed.flatMap(itemRows),
+      ...shown.open.flatMap((i) => itemRows(i, opened)),
+      ...shown.later.flatMap((i) => itemRows(i, opened)),
+      ...shown.closed.flatMap((i) => itemRows(i, opened)),
       ...(shown.todos.length ? [el('div', 'group todos')] : []),
     );
     rows.querySelector('.todos')?.append(...shown.todos.map((f) => blockRow({ tag: '待办' }, 'todo', f)));
@@ -530,6 +564,13 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     if ((e.target as HTMLElement).closest('.draft')) return; // its field takes the caret
     e.preventDefault(); // the caret stays where it was until the jump moves it
     if ((e.target as HTMLElement).closest('.acts')) return; // an answer, on its click
+    const fold = (e.target as HTMLElement).closest<HTMLElement>('.fold');
+    if (fold) { // step 25b: open or close an item's blocks, no jump
+      const id = fold.dataset.fold!;
+      if (opened.has(id)) opened.delete(id); else opened.add(id);
+      draw();
+      return;
+    }
     const r = (e.target as HTMLElement).closest<HTMLElement>('.row[data-id]');
     if (r) go(r.dataset.id!);
   });

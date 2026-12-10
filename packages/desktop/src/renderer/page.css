@@ -631,13 +631,17 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
    arrow, in the accent colour, so it reads as part of the sentence and as
    something you can follow, unlike a link (underlined) or your own words.
    It wraps like text (box-decoration-break), so a long one stays one chip
-   per line. A click goes there. */
+   per line. A click goes there. Step 25b (asked for after using 0.18.3): at
+   most ten characters of the block (refs.ts, clipWords), a size smaller than
+   the words round it, its ground and colour quieter, so it does not stand
+   out more than what is written. */
 .line .ref {
-  padding: 0.06em 0.4em 0.06em 0.3em;
+  padding: 0.04em 0.35em 0.04em 0.25em;
   margin: 0 0.08em;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--accent) 9%, transparent);
-  color: color-mix(in srgb, var(--accent) 85%, var(--ink));
+  border-radius: 5px;
+  font-size: 0.86em;
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  color: color-mix(in srgb, var(--accent) 65%, var(--muted));
   cursor: pointer;
   white-space: pre-wrap;
   -webkit-box-decoration-break: clone;
@@ -1198,7 +1202,6 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   color: var(--ink);
   white-space: nowrap;
 }
-.pane .row.under { grid-template-areas: ". above above" "tag text side"; }
 .pane .row[data-id] { cursor: pointer; }
 .pane .row[data-id]:hover::before { content: ''; position: absolute; inset: 0 -6px; z-index: -1; border-radius: 6px; background: var(--hover); }
 .pane .rows { position: relative; z-index: 0; display: flow-root; } /* the hover's ground stays under the rows, over the pane; flow-root: the first group's margin is inside the rows, so their height is all the panel holds (panel.ts, content) */
@@ -1243,7 +1246,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   background: var(--rule);
 }
 .pane .text { grid-area: text; display: flex; align-items: baseline; min-width: 0; overflow: hidden; }
-.pane .title { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.pane .title { flex: none; max-width: 80%; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .pane .now { flex: 1; min-width: 0; margin-left: 10px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 13px; }
 .pane .words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pane .words.empty { color: var(--muted); font-style: italic; }
@@ -1251,8 +1254,41 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .pane .side { grid-area: side; padding-left: 16px; color: var(--muted); opacity: var(--time-opacity); font-size: 12px; font-variant-numeric: tabular-nums; }
 .pane .row.item .side { opacity: 1; } /* how long it has been quiet says something about the item: a step darker than a time */
 .pane .row:hover .side { opacity: 1; } /* as a time on the page under the pointer */
-/* The blocks it sits in, above its text: nearer its own line (2px) than the row above (8px), so it reads as that row's. */
-.pane .above { grid-area: above; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin: 8px 0 -2px; color: var(--muted); font-size: 12px; line-height: 16px; }
+/* Step 25b: where an item stands (the review's words), under its title as a
+   quote: a bar where the text starts, the words in from it, whole (they wrap),
+   a step smaller and greyer than a block's. */
+.pane .quote {
+  margin: 0 0 2px calc(1.5 * var(--fs));
+  padding: 1px 0 1px 9px;
+  border-left: 2px solid var(--rule);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* Step 25b: an item's blocks, more than two, folded to where it started and
+   the last: two chevrons on the thread between their dots (on the line
+   between the two rows, taking no room), a disc of the panel's colour under
+   them so the thread does not cross them. Opened, the same place folds them. */
+.pane .fold {
+  position: absolute;
+  z-index: 2;
+  left: calc(var(--tag-w) / 2);
+  top: 0;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--pane-bg);
+  color: var(--muted);
+  cursor: pointer;
+}
+.pane .fold svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.pane .fold:hover { color: var(--ink); }
 /* Step 23: an item's answers, at its row's right end in place of how long
    it has been quiet, under the pointer (and while 晚点's days are open).
    Words, the bar's small buttons: no box until the pointer is on one. Same
@@ -1293,7 +1329,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .pane .draft .why::placeholder { color: color-mix(in srgb, var(--muted) 70%, transparent); } /* 理由: lighter than the page's grey words */
 .pane .draft:focus { outline: none; }
 /* 撤回: the block it takes back, as it will be (the page's struck response). */
-.pane .draft.struck .atag, .pane .draft.struck .words, .pane .draft.struck .above {
+.pane .draft.struck .atag, .pane .draft.struck .words {
   color: var(--muted);
   text-decoration: line-through;
   text-decoration-color: color-mix(in srgb, var(--muted) 70%, transparent);
@@ -1370,32 +1406,38 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
 .block:has(> .imark) > .line { padding-right: calc(3.5em + 40px + var(--tx)); }
 .block:has(> .imark):has(> .cited) > .line { padding-right: calc(5.5em + 40px + var(--tx)); }
 
-/* The way forward: an item block's second line, under its title: where the
-   item started (a hollow dot, as on the panel's thread; a press on its words
-   jumps there) and, when it has more, how many blocks it has in all: a press
-   on that opens the rest here, each a row on the thread, oldest first, its
-   time at the right where the page's times end. */
-.story { color: var(--muted); font-size: 13px; line-height: 24px; user-select: none; }
-.story .lead, .story .trow { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; }
-.story .dot { flex: none; position: relative; z-index: 1; width: var(--bullet-size); height: var(--bullet-size); border-radius: 50%; background: var(--bullet); }
-.story .dot.start { box-sizing: border-box; background: var(--bg); border: 1.25px solid var(--bullet); }
-.story .text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-.story .text:hover { color: var(--ink); }
-.story .gone .text { text-decoration: line-through; cursor: default; }
-.story .gone .text:hover { color: var(--muted); }
-.story .words.empty { font-style: italic; }
-.story .above { font-size: 12px; opacity: 0.8; }
-.story .trow { color: var(--ink); }
-.story .n { flex: none; padding: 0 5px; border-radius: var(--radius); font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; }
-.story .n:hover { background: var(--hover); color: var(--ink); }
-.story.open .n { color: var(--accent); }
-.story .when { flex: none; margin-left: auto; color: var(--muted); opacity: var(--time-opacity); font-size: 12px; font-variant-numeric: tabular-nums; }
-.story .lead:hover .when, .story .trow:hover .when { opacity: 1; }
-.story .thread { position: relative; padding-bottom: 4px; }
-/* The thread runs from the second line's dot down to the last row's. */
-.story.open .lead::before, .story .thread::before { content: ''; position: absolute; left: calc(var(--bullet-size) / 2 - 0.5px); width: 1px; background: var(--rule); }
-.story.open .lead::before { top: 12px; bottom: 0; }
-.story .thread::before { top: 0; bottom: 16px; }
+/* The way forward (step 25b): an item block's line is pressed to go to its
+   item (follow.ts), so it shows the hand, as a reference does. When the
+   panel no longer has the item, a card under the line: how it ended (a
+   panel tag), its title; where it stands, as the panel's quote; where it
+   started and its last block on a thread (a press jumps); 还没完, or the
+   item it went into. */
+.block[data-kind="item"] > .line { cursor: pointer; }
+.follow-menu.item-card { width: 340px; padding: 10px 12px 8px; font-size: 13px; line-height: 22px; }
+.item-card .head-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.item-card .ctag { flex: none; padding: 0 0.45em; border-radius: var(--radius); background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); font-size: 12px; font-weight: 600; line-height: 18px; }
+.item-card .ctag.open { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.item-card .ctitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink); }
+.item-card .quote { margin: 4px 0 0; padding: 0 0 0 9px; border-left: 2px solid var(--rule); color: var(--muted); line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.item-card .thread { position: relative; margin-top: 6px; }
+.item-card .thread:has(> .brow + *)::before { content: ''; position: absolute; left: calc(var(--bullet-size) / 2 - 0.5px); width: 1px; top: 11px; bottom: 11px; background: var(--rule); }
+.item-card .brow { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0 -6px; padding: 0 6px; border-radius: 6px; cursor: pointer; }
+.item-card .brow:hover { background: var(--hover); }
+.item-card .brow.gone { cursor: default; }
+.item-card .brow.gone:hover { background: none; }
+.item-card .brow.gone .words { color: var(--muted); text-decoration: line-through; }
+.item-card .dot { flex: none; position: relative; z-index: 1; width: var(--bullet-size); height: var(--bullet-size); border-radius: 50%; background: var(--bullet); }
+.item-card .dot.start { box-sizing: border-box; background: var(--bar-bg); border: 1.25px solid var(--bullet); }
+.item-card .words { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.item-card .words.empty { color: var(--muted); font-style: italic; }
+.item-card .when { flex: none; margin-left: auto; padding-left: 12px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.item-card .between { padding-left: calc(var(--bullet-size) + 8px); color: var(--muted); font-size: 12px; line-height: 18px; }
+.item-card .into { margin: 6px -6px 0; padding: 0 6px; border-radius: 6px; color: var(--muted); cursor: pointer; }
+.item-card .into .name { color: var(--accent); }
+.item-card .into:hover { background: var(--hover); }
+.item-card .foot-row { display: flex; justify-content: flex-end; margin-top: 6px; }
+.item-card .act { padding: 2px 8px; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font: inherit; font-size: 12px; font-weight: 600; line-height: 20px; cursor: pointer; }
+.item-card .act:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }
 
 /* Step 25: a block's menu (a right click) and what a tag lists: the box of
    blocks to choose from (.picker), its rows plain words. */

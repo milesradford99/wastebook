@@ -298,6 +298,21 @@ export type ItemTag = { item: string; title: string; follow: number; closed?: tr
 /** Step 24: an item, as its item blocks' second line shows it: its blocks, where it started first, then the rest, oldest first. */
 export type Story = { item: string; blocks: (Found & { role: 'start' | 'mention' | 'result'; gone?: true })[] };
 
+/**
+ * Step 25b: an item as the card a press on its item block opens shows it,
+ * when the panel no longer has it: its title and where it stands; how it
+ * ended (`state`; gone: not an item, or merged, `into` the item it went into,
+ * followed to the last); where it started and its last block, and how many
+ * it holds; `can`, whether 还没完 opens it again (done or dropped, its start
+ * block still there).
+ */
+export type ItemCard = {
+  item: string; title: string; progress: string; state: 'open' | 'done' | 'dropped' | 'gone';
+  into: { item: string; title: string } | null;
+  first: (Found & { gone?: true }) | null; last: (Found & { gone?: true }) | null; count: number;
+  can: boolean;
+};
+
 /** Step 24: one item block of an item, when it was written, and what was said under it (answers, by their kind; comments). */
 export type FollowUp = { id: string; createdAt: number; said: { answer?: Answer; withdrawn?: true; text: string }[] };
 

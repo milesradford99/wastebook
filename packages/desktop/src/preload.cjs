@@ -59,6 +59,8 @@ contextBridge.exposeInMainWorld('wastebook', {
   stories: (ids) => ipcRenderer.invoke('page:stories', ids),
   /** An item's item blocks, newest first, with what was said under each: [{ id, createdAt, said }]. */
   followUps: (id) => ipcRenderer.invoke('page:followUps', id),
+  /** Step 25b: one item, as the card on its item block shows it, wherever it is (rows.ts, ItemCard); null if there is none. */
+  item: (id) => ipcRenderer.invoke('page:item', id),
   /** Call `fn` with the settings whenever they change (from the menu, say). Only the value crosses, never the event. */
   onSettings: (fn) => { ipcRenderer.on('settings:changed', (_e, s) => fn(s)); },
   /** Call `fn` when the menu asks the page to do something: 'settings' (open them). */

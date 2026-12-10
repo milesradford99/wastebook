@@ -289,3 +289,15 @@ test('two blocks that refer to each other settle: a reference shows its block\'s
   // A new reference copies what references show (search's words), not the copies inside the block.
   assert.deepEqual(searchBlocks(s, '乙 见').find((f) => f.id === b.id)?.text, '乙 见甲 见和丙改了 见');
 });
+
+test('step 25b: a reference shows at most ten characters, a Chinese one whole, a letter half; a line break as a space', async () => {
+  const { clipWords, REF_CHARS } = await import('../src/renderer/refs.ts');
+  assert.equal(REF_CHARS, 10);
+  assert.equal(clipWords('周五前给王总回复报价'), '周五前给王总回复报价', 'ten: whole');
+  assert.equal(clipWords('周五前给王总回复报价单'), '周五前给王总回复报价…');
+  assert.equal(clipWords('read the B-tree chapter again'), 'read the B-tree chap…', 'letters count half: twenty of them');
+  assert.equal(clipWords('给 Codex 跑一遍旧库升级'), '给 Codex 跑一遍旧库…');
+  assert.equal(clipWords('第一行\n第二行'), '第一行 第二行');
+  assert.equal(clipWords('一二三四五六七八九 十一'), '一二三四五六七八九…', 'no space left before the ellipsis');
+  assert.equal(clipWords(''), '');
+});

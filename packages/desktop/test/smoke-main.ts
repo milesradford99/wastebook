@@ -85,6 +85,7 @@ type Action =
   // says this ('' : hidden); note what the panel shows (in `panels`).
   | { strip: true; frames?: true } // frames: note the panel's bottom and the caret's line while it slides (in `slides`)
   | { panelLine: string }
+  | { panelFold: string } // step 25b: a real click on the chevrons on the thread of the item with this title
   | { grip: number }
   | { handIn: HandIn }
   | { panelSays: string }
@@ -97,13 +98,17 @@ type Action =
   // Enter (撤回: click its button), or Escape with `cancel`.
   | { answer: { title: string; act: string; day?: number | null; words?: string; cancel?: true; hold?: true; by?: 'blur' | 'again' } } // hold: leave the block being written, `words` typed (for a screenshot); by: written by the field losing the focus (a press on the page), or the same button again, not Enter
   | { point: string } // step 23: rest the pointer on the panel's row for this item (no click)
-  // Step 24: a real click on the number on the second line of the item
-  // block whose words are these (it opens or closes the rest of its thread); on the k-th item tag at the
-  // end of the row with these words (it lists the item's item blocks).
+  // Step 25b: a real click on the words of the item block whose words are
+  // these (it opens the panel at its item, or the item's card: noted in
+  // `cards`); then a real click on the card's block, merged-into line or
+  // button with these words.
+  // Step 24: a real click on the item mark at the end of the row with these
+  // words (it lists the item's item blocks).
   // Step 25: a real right click on the row with these words (its menu).
   // Then a real click on the open menu's entry with these words. Each menu
   // opened is noted (`menus`: its title, its entries).
-  | { story: string }
+  | { itemLine: string }
+  | { pickCard: string }
   | { imark: string } // the item mark at the right end of the row with these words (second round)
   | { rightClick: string }
   | { pickMenu: string };
@@ -176,6 +181,7 @@ app.whenReady().then(async () => {
   const panels: unknown[] = []; // step 22: per peek action
   const answered: unknown[] = []; // step 23: per answer action
   const menus: unknown[] = []; // step 24 and 25: per menu opened
+  const cards: unknown[] = []; // step 25b: per item block pressed, its card (null: none, the panel opened at it)
   const look = async () => ({
     pinned: win.isAlwaysOnTop(),
     themeSource: nativeTheme.themeSource,
@@ -274,8 +280,11 @@ app.whenReady().then(async () => {
       looks.push(await look());
       continue;
     }
-    if ('strip' in a || 'panelLine' in a) {
-      const at = await js('strip' in a
+    if ('strip' in a || 'panelLine' in a || 'panelFold' in a) {
+      const at = await js('panelFold' in a
+        ? `(() => { const g = [...document.querySelectorAll('.pane .group')].find((x) => x.querySelector('.row[data-item] .title')?.textContent === ${JSON.stringify((a as { panelFold: string }).panelFold)});
+            const f = g?.querySelector('.fold'); if (!f) throw new Error('nothing folded'); const r = f.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`
+        : 'strip' in a
         ? `(() => { const r = document.querySelector('.topbar .tool.count:not([hidden])').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`
         : `(() => { const l = [...document.querySelectorAll('.pane:not([hidden]) .row')].find((x) => (x.querySelector('.words, .title')?.textContent) === ${JSON.stringify(a.panelLine)});
             if (!l) throw new Error('no row in the panel says ${a.panelLine.replaceAll("'", '')}');
@@ -324,14 +333,15 @@ app.whenReady().then(async () => {
       }
       continue;
     }
-    if ('story' in a || 'imark' in a || 'rightClick' in a || 'pickMenu' in a) {
+    if ('itemLine' in a || 'pickCard' in a || 'imark' in a || 'rightClick' in a || 'pickMenu' in a) {
       const rowOf = (words: string) => `[...document.querySelectorAll('.block:not(.stub)')].find((b) => b.querySelector(':scope > .line').textContent === ${JSON.stringify(words)})`;
-      const target = 'story' in a ? `${rowOf(a.story)}?.querySelector(':scope > .story > .lead .n')`
+      const target = 'itemLine' in a ? `${rowOf(a.itemLine)}?.querySelector(':scope > .line')`
+        : 'pickCard' in a ? `[...document.querySelectorAll('.item-card .brow, .item-card .into, .item-card .act')].find((i) => (i.querySelector('.words')?.textContent ?? i.textContent) === ${JSON.stringify(a.pickCard)})`
         : 'imark' in a ? `${rowOf(a.imark)}?.querySelector(':scope > .imark')`
         : 'rightClick' in a ? `${rowOf(a.rightClick)}?.querySelector(':scope > .line')`
         : `[...document.querySelectorAll('.follow-menu .item')].find((i) => i.querySelector('.words').textContent === ${JSON.stringify(a.pickMenu)})`;
       const p = await js(`(() => { const e = ${target}; if (!e) return null; const y = scrollY; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect();
-        return { x: Math.round(r.left + Math.min(20, r.width / 2)), y: Math.round(r.top + r.height / 2), moved: scrollY !== y }; })()`);
+        return { x: Math.round(r.left + Math.min(${'itemLine' in a ? 60 : 20}, r.width / 2)), y: Math.round(r.top + r.height / 2), moved: scrollY !== y }; })()`); // an item block's line: on its words, past the tag
       if (!p) throw new Error(`nothing to press for ${JSON.stringify(a)}`);
       // Scrolled to bring it in: the scroll event comes on a later frame and
       // would close the menu this press opens (as a person's scroll would).
@@ -341,7 +351,13 @@ app.whenReady().then(async () => {
       wc.sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y });
       wc.sendInputEvent({ type: 'mouseDown', x: p.x, y: p.y, button, clickCount: 1 });
       wc.sendInputEvent({ type: 'mouseUp', x: p.x, y: p.y, button, clickCount: 1 });
-      await sleep('pickMenu' in a ? 400 : 250); // a menu's entry writes, and the page reads both ends again (200 ms after)
+      await sleep('pickMenu' in a || 'pickCard' in a ? 400 : 250); // a menu's entry writes, and the page reads both ends again (200 ms after)
+      if ('itemLine' in a) {
+        for (let t = Date.now(); Date.now() - t < 2000 && await js(`!!document.querySelector('.pane.sliding')`);) await sleep(20);
+        cards.push(await js(`(() => { const m = document.querySelector('.item-card'); return m ? { tag: m.querySelector('.ctag').textContent, title: m.querySelector('.ctitle').textContent,
+          quote: m.querySelector('.quote')?.textContent ?? null, rows: [...m.querySelectorAll('.brow, .between')].map((r) => r.classList.contains('between') ? r.textContent : (r.querySelector('.dot.start') ? '○ ' : '● ') + r.querySelector('.words').textContent),
+          into: m.querySelector('.into')?.textContent ?? null, button: m.querySelector('.act')?.textContent ?? null, caret: getSelection()?.anchorNode?.parentElement?.closest('.block')?.dataset.kind ?? null } : null; })()`));
+      }
       if ('imark' in a || 'rightClick' in a) {
         menus.push(await js(`(() => { const m = document.querySelector('.follow-menu'); return m ? { head: m.querySelector('.head')?.textContent ?? null,
           entries: [...m.querySelectorAll('.item')].map((i) => (i.classList.contains('title') ? '# ' : '') + [...i.querySelectorAll('.words, .where')].map((x) => x.textContent).join(' ')) } : null; })()`));
@@ -440,7 +456,9 @@ app.whenReady().then(async () => {
           const st = getComputedStyle(g, '::before'); if (st.content === 'none') return null;
           const b = g.getBoundingClientRect(), tag = mid(g.querySelector('.label')), dots = [...g.querySelectorAll('.dot')].map(mid), last = dots[dots.length - 1];
           const x = b.left + parseFloat(st.left) + parseFloat(st.width) / 2, top = b.top + parseFloat(st.top), bottom = b.bottom - parseFloat(st.bottom);
-          return { x: Math.round((x - tag.x) * 10) / 10, dotsX: Math.max(...dots.map((d) => Math.abs(d.x - tag.x))), top: Math.round((top - tag.bottom) * 10) / 10, bottom: Math.round((bottom - last.y) * 10) / 10 };
+          const f = g.querySelector('.fold'), fm = f && mid(f); // step 25b: the chevrons, on the thread between the first two dots
+          return { x: Math.round((x - tag.x) * 10) / 10, dotsX: Math.max(...dots.map((d) => Math.abs(d.x - tag.x))), top: Math.round((top - tag.bottom) * 10) / 10, bottom: Math.round((bottom - last.y) * 10) / 10,
+            ...(fm ? { fold: { dx: Math.round((fm.x - tag.x) * 10) / 10, dy: Math.round((fm.y - (dots[0].y + dots[1].y) / 2) * 10) / 10, clear: (() => { const [d0, d1] = [...g.querySelectorAll('.dot')].map((d) => d.getBoundingClientRect()), r = f.getBoundingClientRect(); return r.top >= d0.bottom && r.bottom <= d1.top; })() } } : {}) };
         });
         // Where the glyphs' ink sits in a box, from the font's own metrics: [left, right, top, bottom] gaps.
         const ctx = document.createElement('canvas').getContext('2d');
@@ -470,7 +488,10 @@ app.whenReady().then(async () => {
           tail: (() => { const r = [...pane.querySelectorAll('.row')].pop(); return pane.hidden || !r ? null : Math.round((pane.getBoundingClientRect().bottom - r.getBoundingClientRect().bottom) * 10) / 10; })(), // under its last row, to its bottom edge (asked for after trying 0.18.3: as tall as what it holds)
           scrolls: (() => { const l = pane.querySelector('.list'); return !pane.hidden && l.scrollHeight > l.clientHeight + 1; })(),
           rows: [...pane.querySelectorAll('.row')].map((r) => (r.classList.contains('gone') ? '~~' : '') + line(r)),
-          aboves: [...pane.querySelectorAll('.row')].map((r) => r.querySelector('.above')?.textContent ?? ''),
+          aboves: [...pane.querySelectorAll('.above')].length, // step 25b: none
+          quotes: [...pane.querySelectorAll('.quote')].map((q) => q.textContent), // step 25b: where each item stands, under its title
+          quoteLefts: [...new Set([...pane.querySelectorAll('.quote')].map((q) => Math.round(q.getBoundingClientRect().left)))],
+          folds: [...pane.querySelectorAll('.fold')].map((f) => f.getAttribute('aria-label')),
           tagWidths: [...new Set([...pane.querySelectorAll('.label')].map((t) => Math.round(t.getBoundingClientRect().width * 10) / 10))],
           tagInk: [...pane.querySelectorAll('.label')].slice(0, 3).map(ink),
           threads,
@@ -1027,8 +1048,8 @@ app.whenReady().then(async () => {
     notice: document.querySelector('.notice')?.textContent ?? '',
     page: { require: typeof require, process: typeof process, api: Object.keys(window.wastebook) },
     // Step 24: each block's item mark (the way back: second round, at the
-    // line's right end; whether the words keep clear of it) and an item
-    // block's second line, and its thread if open (the way forward).
+    // line's right end; whether the words keep clear of it); an item block's
+    // second line, which step 25b took away (noted, if one is there).
     ends: [...document.querySelectorAll('.block:not(.stub)')].flatMap((b) => {
       const line = b.querySelector(':scope > .line');
       const m = b.querySelector(':scope > .imark');
@@ -1037,7 +1058,7 @@ app.whenReady().then(async () => {
       const words = document.createRange(); words.selectNodeContents(line);
       const mark = m && { n: m.querySelector('.n')?.textContent ?? '', title: m.getAttribute('aria-label'), closed: m.classList.contains('closed'), h: Math.round(m.getBoundingClientRect().height),
         clear: [...words.getClientRects()].every((r) => r.right <= m.getBoundingClientRect().left || r.top >= m.getBoundingClientRect().bottom) };
-      return [{ text: lt(line), ...(mark ? { mark } : {}), ...(story ? { story: [...story.querySelector('.lead').children].map((x) => x.textContent).filter(Boolean).join(' | '), thread: [...story.querySelectorAll('.trow')].map((r) => (r.querySelector('.dot.start') ? '○ ' : '● ') + r.querySelector('.text').textContent) } : {}) }];
+      return [{ text: lt(line), ...(mark ? { mark } : {}), ...(story ? { story: story.textContent } : {}) }];
     }),
   }); })()`);
   // Step 18c: the settings file, the image files, and the time zone in the database.
@@ -1045,7 +1066,7 @@ app.whenReady().then(async () => {
   const files = existsSync(join(dbDir, 'files')) ? readdirSync(join(dbDir, 'files')) : [];
   const settingsFile = existsSync(join(dbDir, 'settings.json')) ? JSON.parse(readFileSync(join(dbDir, 'settings.json'), 'utf8')) : null;
   const zone = (() => { const st = new Store(process.env.WASTEBOOK_DB!); try { return st.timeZone(); } finally { st.close(); } })();
-  console.log('SMOKE ' + JSON.stringify({ ...seen, regions, looks, panels, answered, menus, slides, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
+  console.log('SMOKE ' + JSON.stringify({ ...seen, regions, looks, panels, answered, menus, cards, slides, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
   app.quit();
 }).catch((e: Error) => {
   console.error(`SMOKE-FAILED ${e.message}`);

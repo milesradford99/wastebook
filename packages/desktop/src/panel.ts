@@ -6,7 +6,7 @@
 // a to-do ticked, a new day.
 import { addToItem, ANSWER_STATE, ANSWERS, answers, BLOCK_ID, comment, dayKey, inSight, lastLseq, newItem, notPart, plainText, respond, RespondError, shown, toAccount, versions, withdraw, type Answer, type Block, type Store } from '@wastebook/core';
 import { foundUnder, toRow } from './page.ts';
-import { WORDS_MAX, type ActResult, type AnswerRequest, type AnswerResult, type FollowUp, type Found, type ItemTag, type Panel, type PanelItem, type Story, type WithdrawResult } from './rows.ts';
+import { WORDS_MAX, type ActResult, type AnswerRequest, type AnswerResult, type FollowUp, type Found, type ItemCard, type ItemTag, type Panel, type PanelItem, type Story, type WithdrawResult } from './rows.ts';
 
 const DAY = 86_400_000;
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / DAY); // YYYY-MM-DD parse as UTC midnight
@@ -323,6 +323,41 @@ export function stories(store: Store, items: string[]): Story[] {
     (by.get(item) ?? by.set(item, []).get(item)!).push(f);
   }
   return [...by].map(([item, blocks]) => ({ item, blocks: blocks.sort((a, b) => (a.role === 'start' ? -1 : b.role === 'start' ? 1 : a.createdAt - b.createdAt)) }));
+}
+
+/**
+ * Step 25b: one item as its card shows it (rows.ts, ItemCard), wherever it
+ * is: on the panel or not, closed long ago, not an item, merged. Null for an
+ * item there is no row of (an id never on the panel). Its blocks as the
+ * panel's are (`heldBlocks`): where it started first, then oldest first.
+ */
+export function itemCard(store: Store, item: string): ItemCard | null {
+  const { p } = now_(store);
+  const row = p.items.get(item);
+  if (!row) return null;
+  let into: ItemCard['into'] = null;
+  const seen = new Set([item]);
+  for (let at = row.mergedInto; at && !seen.has(at);) { // merged, maybe more than once: where it is now
+    seen.add(at);
+    const r = p.items.get(at);
+    if (!r) break;
+    into = { item: at, title: r.title };
+    at = r.mergedInto;
+  }
+  const look = foundUnder(store);
+  const blocks = heldBlocks(store, p.blocks).filter(([i]) => i === item).flatMap(([, block, role]) => {
+    const b = store.get(block);
+    return b ? [{ ...look(b, store.ancestors(b.id)), role, ...(inSight(store, b) ? {} : { gone: true as const }) }] : [];
+  }).sort((a, b) => (a.role === 'start' ? -1 : b.role === 'start' ? 1 : a.createdAt - b.createdAt));
+  const strip = ({ role: _, ...f }: (typeof blocks)[number]) => f;
+  const start = blocks.find((b) => b.role === 'start');
+  return {
+    item, title: row.title, progress: row.progress, state: row.state, into,
+    first: blocks[0] ? strip(blocks[0]) : null,
+    last: blocks.length > 1 ? strip(blocks[blocks.length - 1]!) : null,
+    count: blocks.length,
+    can: (row.state === 'done' || row.state === 'dropped') && !!start && !start.gone,
+  };
 }
 
 /**

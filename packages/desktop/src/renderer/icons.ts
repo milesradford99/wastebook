@@ -46,4 +46,7 @@ export const PATHS = {
   quote: ['M3 3v10', 'M6.5 4.5h7M6.5 8h7M6.5 11.5h4.5'],
   // An item (steps 24 and 25): a flag, on a block an item holds.
   item: ['M4 13.5V2.8', 'M4 3h7.8l-2 2.9 2 2.9H4'],
+  // Step 25b: an item's blocks folded on the panel (two chevrons, down: there is more) and open (up: fold them again).
+  unfold: ['M5 3.5 8 6.5l3-3', 'M5 8.5 8 11.5l3-3'],
+  fold: ['M5 7.5 8 4.5l3 3', 'M5 12.5 8 9.5l3 3'],
 } as const satisfies Record<string, readonly string[]>;

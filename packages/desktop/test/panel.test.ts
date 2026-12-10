@@ -346,3 +346,12 @@ test('the panel comes and goes on an ease-out: fast at first, slowing into its p
   for (let i = 1; i <= 100; i++) assert.ok(xs[i]! >= xs[i - 1]! && xs[i]! <= 1, 'only forward, never past its place');
   assert.ok(xs[90]! > 0.999, 'all but settled well before the end');
 });
+
+test('step 25b: an item\'s blocks, more than two, show the first and the last until opened', async () => {
+  const { shownBlocks } = await import('../src/renderer/panel.ts');
+  assert.deepEqual(shownBlocks([], false), { rows: [], hidden: 0 });
+  assert.deepEqual(shownBlocks(['a', 'b'], false), { rows: ['a', 'b'], hidden: 0 }, 'two: both, nothing to open');
+  assert.deepEqual(shownBlocks(['a', 'b', 'c'], false), { rows: ['a', 'c'], hidden: 1 });
+  assert.deepEqual(shownBlocks(['a', 'b', 'c', 'd', 'e'], false), { rows: ['a', 'e'], hidden: 3 });
+  assert.deepEqual(shownBlocks(['a', 'b', 'c', 'd', 'e'], true), { rows: ['a', 'b', 'c', 'd', 'e'], hidden: 0 }, 'opened: all of them');
+});

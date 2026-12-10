@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Store, text, uuidv7, handIn, lastLseq, respond } from '@wastebook/core';
-import { actOn, followUps, itemsOf, readPanel, stories } from '../src/panel.ts';
+import { actOn, followUps, itemCard, itemsOf, readPanel, stories } from '../src/panel.ts';
 import { WORDS_MAX } from '../src/rows.ts';
 
 const day = (d: number, h = 10) => Date.UTC(2026, 11, d, h - 8);
@@ -81,4 +81,25 @@ test('both ends: an item\'s blocks, start first; its item blocks, newest first, 
   assert.equal(itemsOf(s, [quote.id])[0]![1][0]!.follow, 2);
   s.delete(meet.id, meet.rev);
   assert.equal(stories(s, [item])[0]!.blocks[0]!.gone, true, 'its start inside a deleted block: its last words, struck');
+});
+
+test('step 25b: an item\'s card, wherever it is: how it ended, where it started and its last block, 还没完 only when done or dropped with its start still there', () => {
+  const { s, item, quote, money, lunch } = notes();
+  const open = itemCard(s, item)!;
+  assert.deepEqual([open.title, open.progress, open.state, open.into, open.count, open.can], ['给老王报价', '等财务', 'open', null, 2, false]);
+  assert.deepEqual([open.first?.id, open.last?.id], [quote.id, money.id], 'where it started first, then the last');
+  assert.equal('role' in open.first!, false, 'only what the card shows');
+  actOn(s, { act: 'add', item, block: lunch.id }, day(3));
+  assert.deepEqual([itemCard(s, item)!.count, itemCard(s, item)!.last?.id], [3, lunch.id], 'three: the first and the last, and how many');
+  respond(s, { item, answer: 'done' }, day(4));
+  assert.deepEqual([itemCard(s, item)!.state, itemCard(s, item)!.can], ['done', true], 'done: 还没完 opens it again');
+  const other = uuidv7();
+  const other2 = uuidv7();
+  handIn(s, { basedOn: 1, seen: lastLseq(s), items: [{ id: other, title: '交房租', progress: '', why: '…' }, { id: other2, title: '房租', progress: '', why: '…' }], blocks: [{ item: other, block: lunch.id, role: 'start', why: '…' }, { item: other2, block: money.id, role: 'start', why: '…' }] }, { now: day(5) });
+  handIn(s, { basedOn: 2, seen: lastLseq(s), items: [{ id: other, state: 'gone', mergedInto: other2, why: '同一件' }] }, { now: day(6) });
+  const m = itemCard(s, other)!;
+  assert.deepEqual([m.state, m.into, m.can], ['gone', { item: other2, title: '房租' }, false], 'merged: the item it went into, and no 还没完');
+  assert.equal(itemCard(s, uuidv7()), null, 'no such item');
+  s.delete(quote.id, s.get(quote.id)!.rev);
+  assert.deepEqual([itemCard(s, item)!.first?.gone, itemCard(s, item)!.can], [true, false], 'its start deleted: struck, and nothing to open again from');
 });

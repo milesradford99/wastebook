@@ -1,9 +1,13 @@
 // Step 24 (ADR 0004 decision 4): an item's two ends, linked on the page.
 //
-// - The way forward, on an item block: a second line under its title, the
-//   words the item started from and how many blocks it has. A press opens
-//   them in place, the item's thread as the panel draws it (where it started
-//   hollow, the rest solid, oldest first); a press on one jumps there.
+// - The way forward, on an item block: a press anywhere on its line (step
+//   25b, asked for after using 0.18.3: its second line, the words it started
+//   from, said again what the panel says) opens the panel at the item. When
+//   the panel no longer has it (closed more than three days ago, not an
+//   item, merged), a card under the line says what became of it: how it
+//   ended, where it stands, where it started and its last block (a press
+//   jumps), 还没完 when it can open again (done or dropped), or the item it
+//   was merged into (a press goes there).
 // - The way back, on a block an item holds: a small mark at the line's right
 //   end, before its time, as the number of blocks referring to it is (second
 //   round, decided 2026-12-09: a tag after the words was too loud): a flag,
@@ -27,19 +31,21 @@ import { Extension, type Editor } from '@tiptap/core';
 import { Plugin, PluginKey, type EditorState } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
-import type { ActRequest, BlockType, FollowUp, ItemTag, Panel, Story } from '../rows.ts';
+import type { ActRequest, BlockType, FollowUp, ItemCard, ItemTag, Panel, Story } from '../rows.ts';
 import { whenOf } from './clock.ts';
 import { icon, PATHS } from './icons.ts';
 import { ANSWER_TAGS } from './kinds.ts';
 import { LOADING } from './load.ts';
+import { CLOSED_TAGS } from './panel.ts';
 
 export type FollowApi = {
   items(ids: string[]): Promise<[string, ItemTag[]][]>;
   stories(ids: string[]): Promise<Story[]>;
   followUps(id: string): Promise<FollowUp[]>;
+  item(id: string): Promise<ItemCard | null>;
 };
 
-/** What this needs from the page (main.ts): write, jump, the panel as shown, and the page saved (a block made just now has no id yet). */
+/** What this needs from the page (main.ts): write, jump, the panel as shown, and the page saved (a block made just now has no id yet); 还没完 on a card (step 25b). */
 export const follow: {
   api: FollowApi | null;
   act: ((req: ActRequest) => void) | null;
@@ -47,10 +53,11 @@ export const follow: {
   panel: (() => Panel | null) | null;
   flush: (() => void) | null;
   reveal: ((item: string) => boolean) | null;
-} = { api: null, act: null, jump: null, panel: null, flush: null, reveal: null };
+  reopen: ((item: string) => void) | null;
+} = { api: null, act: null, jump: null, panel: null, flush: null, reveal: null, reopen: null };
 
-type State = { tags: Map<string, ItemTag[]>; stories: Map<string, Story>; open: Set<string>; set: DecorationSet };
-type Meta = { tags?: Map<string, ItemTag[]>; stories?: Map<string, Story>; open?: Set<string> };
+type State = { tags: Map<string, ItemTag[]>; set: DecorationSet };
+type Meta = { tags?: Map<string, ItemTag[]> };
 const key = new PluginKey<State>('follow');
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, words?: string): HTMLElementTagNameMap[K] => {
@@ -154,71 +161,74 @@ let lastStories = new Map<string, Story>();
 const roleOf = (block: string, item: string) => lastStories.get(item)?.blocks.find((b) => b.id === block)?.role ?? null;
 
 // ---------------------------------------------------------------------------
-// The way forward: an item block's second line, and its thread when open.
+// The way forward (step 25b): a press on an item block's line.
 
-function storyWidget(itemBlock: string, story: Story, open: boolean): HTMLElement {
-  const box = el('div', `story${open ? ' open' : ''}`);
-  box.contentEditable = 'false';
-  const start = story.blocks.find((b) => b.role === 'start') ?? story.blocks[0];
-  const rest = story.blocks.filter((b) => b !== start);
-  // One row of the thread: its dot, the blocks it sits in, its words (a press jumps there), when (only while open).
-  const trow = (b: Story['blocks'][number], cls: string): HTMLElement => {
-    const r = el('div', `${cls}${b.gone ? ' gone' : ''}`);
-    r.append(el('span', `dot ${b.role === 'start' ? 'start' : 'after'}`));
-    const words = flat(b.text);
-    const text = el('span', 'text');
-    if (b.path?.length && cls !== 'lead') text.append(el('span', 'above', `${b.path.map((p) => p || '空白的块').join(' › ')} › `));
-    text.append(el('span', `words${words === '' ? ' empty' : ''}`, words === '' ? '空白的块' : words));
-    if (!b.gone) {
-      text.addEventListener('mousedown', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        follow.jump?.(b.id);
-      });
-    }
-    r.append(text);
-    return r;
-  };
-  if (!start) return box;
-  // The second line: where it started, and how many blocks there are in
-  // all; with more than that one, the number opens the rest here.
-  const lead = trow(start, 'lead');
-  if (rest.length > 0) {
-    const n = el('span', 'n', `${story.blocks.length} 块`);
-    n.title = open ? '收起' : '展开';
-    n.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      toggle(itemBlock);
-    });
-    lead.append(n);
-  }
-  if (open) lead.append(el('span', 'when', whenOf(start.createdAt)));
-  box.append(lead);
-  if (open) {
-    const thread = el('div', 'thread');
-    for (const b of rest) {
-      const r = trow(b, 'trow');
-      r.append(el('span', 'when', whenOf(b.createdAt)));
-      thread.append(r);
-    }
-    box.append(thread);
-  }
-  return box;
+/** Whether the panel shows this item now (open, put off, or closed in the last three days). */
+const onPanel = (item: string) => { const p = follow.panel?.(); return !!p && [...p.open, ...p.later, ...p.closed].some((i) => i.id === item); };
+
+/** Go to an item: the panel at its row if it has it, else its card under (x, y). */
+function goTo(item: string, x: number, y: number): void {
+  if (onPanel(item) && follow.reveal?.(item)) return;
+  void follow.api?.item(item).then((c) => {
+    if (!c) return;
+    if (c.state === 'open' && follow.reveal?.(item)) return; // on the panel by now
+    openCard(x, y, c);
+  });
 }
 
-let viewRef: { dispatch(m: Meta): void; state(): State } | null = null;
-const toggle = (itemBlock: string) => {
-  if (!viewRef) return;
-  const open = new Set(viewRef.state().open);
-  if (open.has(itemBlock)) open.delete(itemBlock); else open.add(itemBlock);
-  viewRef.dispatch({ open });
-};
+/** The card: how it ended and its title; where it stands; where it started and its last block; 还没完, or where it was merged. */
+function openCard(x: number, y: number, c: ItemCard): void {
+  closeMenu();
+  const m = el('div', 'picker follow-menu item-card');
+  const head = el('div', 'head-row');
+  const tag = c.into ? '并入' : c.state === 'open' ? '事项' : CLOSED_TAGS[c.state];
+  head.append(el('span', `ctag${c.state === 'open' ? ' open' : ''}`, tag), el('span', 'ctitle', named(c.title)));
+  m.append(head);
+  if (c.progress.trim() !== '') m.append(el('div', 'quote', c.progress));
+  const brow = (f: NonNullable<ItemCard['first']>, start: boolean): HTMLElement => {
+    const r = el('div', `brow${f.gone ? ' gone' : ''}`);
+    const words = flat(f.text);
+    r.append(el('span', `dot ${start ? 'start' : 'after'}`), el('span', `words${words === '' ? ' empty' : ''}`, words === '' ? '空白的块' : words), el('span', 'when', whenOf(f.createdAt)));
+    if (!f.gone) r.addEventListener('mousedown', (e) => { e.preventDefault(); closeMenu(); follow.jump?.(f.id); });
+    return r;
+  };
+  if (c.first || c.last) {
+    const thread = el('div', 'thread');
+    if (c.first) thread.append(brow(c.first, true));
+    if (c.count > 2) thread.append(el('div', 'between', `另有 ${c.count - 2} 块`));
+    if (c.last) thread.append(brow(c.last, false));
+    m.append(thread);
+  }
+  if (c.into) {
+    const into = c.into;
+    const r = el('div', 'into');
+    r.append(el('span', 'word', '并进了'), el('span', 'name', `「${named(into.title)}」`));
+    r.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      closeMenu();
+      goTo(into.item, x, y);
+    });
+    m.append(r);
+  }
+  if (c.can) {
+    const foot = el('div', 'foot-row');
+    const b = el('button', 'act', '还没完');
+    b.type = 'button';
+    b.addEventListener('mousedown', (e) => { e.preventDefault(); closeMenu(); follow.reopen?.(c.item); });
+    foot.append(b);
+    m.append(foot);
+  }
+  m.addEventListener('mousedown', (e) => e.preventDefault()); // the caret stays where it was
+  document.body.append(m);
+  menu = m;
+  m.style.left = `${Math.max(8, Math.min(x, window.innerWidth - m.offsetWidth - 8))}px`;
+  m.style.top = `${y + 4 + m.offsetHeight > window.innerHeight ? Math.max(8, y - m.offsetHeight - 4) : y + 4}px`;
+}
 
 const sig = (v: unknown) => JSON.stringify(v);
 
 function build(doc: PMNode, s: Omit<State, 'set'>): DecorationSet {
-  if (s.tags.size === 0 && s.stories.size === 0) return DecorationSet.empty;
+  if (s.tags.size === 0) return DecorationSet.empty;
   const decos: Decoration[] = [];
   // A block, and what sits in it: marked only for items no block above it is
   // marked for (second round: only the topmost block of an item). Returns,
@@ -239,12 +249,6 @@ function build(doc: PMNode, s: Omit<State, 'set'>): DecorationSet {
       const under = new Map(mine.map((t) => [t.item, below.get(t.item) ?? 0]));
       decos.push(Decoration.widget(pos + 1 + line.nodeSize, () => markWidget(id, mine, under), { side: -1, key: `imark:${id}:${sig(mine)}:${sig([...under])}`, ignoreSelection: true, stopEvent: () => true }));
     }
-    const t = n.attrs.blockType as BlockType | null | undefined;
-    const story = id && t?.kind === 'item' ? s.stories.get(t.item) : undefined;
-    if (id && story) {
-      const open = s.open.has(id);
-      decos.push(Decoration.widget(pos + 1 + line.nodeSize, () => storyWidget(id, story, open), { side: -1, key: `story:${id}:${open}:${sig(story)}`, ignoreSelection: true, stopEvent: () => true }));
-    }
     for (const t of tags) below.set(t.item, (below.get(t.item) ?? 0) + 1);
     return below;
   };
@@ -262,17 +266,47 @@ export const Follow = Extension.create({
     new Plugin({
       key,
       state: {
-        init: (): State => ({ tags: new Map(), stories: new Map(), open: new Set<string>(), set: DecorationSet.empty }),
+        init: (): State => ({ tags: new Map(), set: DecorationSet.empty }),
         apply: (tr, v, _old, state) => {
           const m = tr.getMeta(key) as Meta | undefined;
           if (m) {
-            const next = { tags: m.tags ?? v.tags, stories: m.stories ?? v.stories, open: m.open ?? v.open };
+            const next = { tags: m.tags ?? v.tags };
             return { ...next, set: build(state.doc, next) };
           }
           return tr.docChanged ? { ...v, set: v.set.map(tr.mapping, tr.doc) } : v;
         },
       },
-      props: { decorations: (state) => key.getState(state)!.set },
+      props: {
+        decorations: (state) => key.getState(state)!.set,
+        // Step 25b: a press on an item block's line goes to its item (decided
+        // 2026-12-09: the whole line). Its words cannot be edited
+        // (keepItemWords), so the caret has nothing to do there: taken here,
+        // before the editor's own handling would put it there. A press with a
+        // key held, or on the line's own marks, is left to them.
+        handleDOMEvents: {
+          mousedown: (view, e) => {
+            if (e.button !== 0 || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return false;
+            const t = e.target as HTMLElement;
+            const line = t.closest<HTMLElement>('.line');
+            const b = line?.parentElement;
+            if (!line || !b?.classList.contains('block') || b.dataset.kind !== 'item' || t.closest('.imark, .cited')) return false;
+            let item: string | undefined;
+            try {
+              const $p = view.state.doc.resolve(view.posAtDOM(line, 0));
+              for (let d = $p.depth; d > 0 && item === undefined; d--) {
+                const n = $p.node(d);
+                const ty = n.type.name === 'block' ? n.attrs.blockType as BlockType | null | undefined : undefined;
+                if (ty?.kind === 'item') item = ty.item;
+              }
+            } catch { return false; }
+            if (!item) return false;
+            e.preventDefault();
+            const r = line.getBoundingClientRect();
+            goTo(item, r.left, r.bottom);
+            return true;
+          },
+        },
+      },
     }),
   ],
 });
@@ -312,10 +346,7 @@ function blockMenu(blockEl: HTMLElement, x: number, y: number, state: EditorStat
  */
 export function startFollow(editor: Editor, saved: string): { check(): void } {
   const { view } = editor;
-  viewRef = {
-    dispatch: (m) => view.dispatch(view.state.tr.setMeta(key, m).setMeta('addToHistory', false)),
-    state: () => key.getState(view.state)!,
-  };
+  const dispatch = (m: Meta) => view.dispatch(view.state.tr.setMeta(key, m).setMeta('addToHistory', false));
   let timer: ReturnType<typeof setTimeout> | undefined;
   let asked = 0;
   const read = () => {
@@ -335,7 +366,7 @@ export function startFollow(editor: Editor, saved: string): { check(): void } {
     void Promise.all([api.items(ids.slice(0, 1000)), items.size ? api.stories([...items].slice(0, 1000)) : Promise.resolve([] as Story[])]).then(([tags, stories]) => {
       if (n !== asked || editor.isDestroyed) return; // a newer read is on its way
       lastStories = new Map(stories.map((s) => [s.item, s]));
-      viewRef!.dispatch({ tags: new Map(tags), stories: lastStories });
+      dispatch({ tags: new Map(tags) });
     });
   };
   const soon = () => { clearTimeout(timer); timer = setTimeout(read, 200); };

@@ -4,7 +4,7 @@
 // shows the blocks the top row sits in at the top of the window, and floats
 // the format bar over selected words.
 import type { EditorView } from '@tiptap/pm/view';
-import type { ActRequest, ActResult, AnswerRequest, AnswerResult, FollowUp, ItemTag, Story, Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus, WithdrawRequest, WithdrawResult } from '../rows.ts';
+import type { ActRequest, ActResult, AnswerRequest, AnswerResult, FollowUp, ItemCard, ItemTag, Story, Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus, WithdrawRequest, WithdrawResult } from '../rows.ts';
 import { SAVED, startAutosave, Unsaved } from './autosave.ts';
 import { rowsToDoc } from './doc.ts';
 import { createEditor, redrawTimes } from './editor.ts';
@@ -60,6 +60,7 @@ declare global {
       items(ids: string[]): Promise<[string, ItemTag[]][]>;
       stories(ids: string[]): Promise<Story[]>;
       followUps(id: string): Promise<FollowUp[]>;
+      item(id: string): Promise<ItemCard | null>;
     };
   }
 }
@@ -167,6 +168,8 @@ async function start(): Promise<void> {
     follow.panel = () => panel.current();
     follow.flush = () => autosave.flush();
     follow.reveal = (item) => panel.reveal(item);
+    // Step 25b: 还没完 on an item's card (the panel no longer has it): written as on the panel, then the panel opens at it.
+    follow.reopen = (item) => { answering?.({ item, answer: 'not_done' }); panel.reveal(item); };
     const ends = startFollow(editor, SAVED);
     // Step 23 (decided at its review): an answer taken back. Saved first, as
     // for an answer; main marks it withdrawn; on the page it is struck
