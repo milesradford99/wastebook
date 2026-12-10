@@ -13,7 +13,7 @@ import { SlashMenu } from './slash.ts';
 import { BlockKinds, clearTypeAtStart, clearTypeWhenEmpty, setType, typeAfterEnter } from './kinds.ts';
 import { keepEdges } from './load.ts';
 import { Dragging } from './drag.ts';
-import { FoldToggles, foldHere, indentOpening, keepFolded, outdentOpening, unfoldHere } from './fold.ts';
+import { FoldToggles, foldHere, indentOpening, keepFolded, outdentOpening, outdentWhenEmpty, unfoldHere } from './fold.ts';
 import { moveDown, moveUp } from './outline.ts';
 import { selectMore } from './select.ts';
 import { PasteText } from './paste.ts';
@@ -108,10 +108,12 @@ const Block = Node.create({
       //
       // Step 16c: Enter on an empty heading, to-do or quote makes it plain
       // text instead; a block made from a to-do is an open to-do (kinds.ts).
+      // Step 25c: in an empty block under another, out one level (fold.ts).
       Enter: () => {
         const { state, view } = this.editor;
         const { $from, empty } = state.selection;
         if (clearTypeWhenEmpty(state, view.dispatch)) return true;
+        if (outdentWhenEmpty(state, view.dispatch, view)) return true;
         const next = $from.parent.type.name === 'line' ? typeAfterEnter(($from.node(-1).attrs.blockType as BlockType | null) ?? null) : null;
         const split = () => this.editor.chain().splitListItem('block').command(({ tr }) => {
           const $at = tr.selection.$from;

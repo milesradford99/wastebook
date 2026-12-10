@@ -17,7 +17,7 @@ paths:
 - The page keeps what it knows is saved (`save-plan.ts`: parent, text, rev and child order of each loaded block). `planSave` lists changes in page order (restores first, outermost first; deletes last). `applySave` (src/save.ts) checks the batch with `parseBatch` and applies it in one `Store.transaction`; `afterSave` updates what the page knows from what was done. After a save, planning again must find nothing (`test/save.test.ts`, with a random test).
 - `save` is synchronous IPC: the page never edits during a save, and the save on close finishes before the window goes.
 - A block refused for a stale rev is not overwritten: it is marked 未存 and retried next save.
-- New ids and times from a save go into the editor with `addToHistory: false` and a meta that schedules no save. No save while composing (`view.composing`), except on close. A new empty block with nothing under it is not saved. An `edit` op carries `text`, `type` or both; `runs` only when marked, and the content goes whole.
+- New ids and times from a save go into the editor with `addToHistory: false` and a meta that schedules no save. No save while composing (`view.composing`), except on close. A new empty block is saved (step 25c), except the empty top-level lines the page ends with: saved once written in, so a line left overnight is dated the day it is written. An empty to-do is saved but not listed on the panel. An `edit` op carries `text`, `type` or both; `runs` only when marked, and the content goes whole.
 
 ## Loading and the sliding window
 

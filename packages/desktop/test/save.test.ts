@@ -114,7 +114,7 @@ function session(store: Store, limit = 1000) {
     const id = pick();
     if (id === null) return false;
     const cut = (tr: import('@tiptap/pm/state').Transaction) => (side === 'above' ? unloadAbove(tr, id) : unloadBelow(tr, id));
-    // An empty new line is never saved (step 12), so unloading may drop it:
+    // An empty new line at the page's end is not saved, so unloading may drop it:
     // compare what the database should show for the page (pageView).
     const savedPart = () => pageView(store, full());
     const before = savedPart();
@@ -198,7 +198,7 @@ function session(store: Store, limit = 1000) {
 // - a row with no id, or a second copy of an id, is a new block;
 // - so is a row whose block sits, in the database, inside a deleted block the
 //   page is not bringing back (the database will not touch anything in there);
-// - a new block with no text and nothing under it is not saved, unless it is an image (step 18c).
+// - the new empty top-level lines the page ends with are not saved (step 25c: any other empty block is).
 const dbView = (s: Store) => pageBefore(s, null, 1_000_000).rows.map((r) => `${'  '.repeat(r.depth)}${mark(r.type)}${md(r)}`);
 function pageView(store: Store, rows: DocRow[]): string[] {
   const seen = new Set<string>();
@@ -213,14 +213,9 @@ function pageView(store: Store, rows: DocRow[]): string[] {
       }
     });
   }
-  const keep = rows.map(() => true);
-  const hasKept = rows.map(() => false);
-  for (let i = rows.length - 1; i >= 0; i--) {
-    const r = rows[i]!;
-    keep[i] = !(!known[i] && r.text === '' && r.type?.kind !== 'image' && !hasKept[i]);
-    if (keep[i]) for (let j = i - 1; j >= 0; j--) if (rows[j]!.depth === r.depth - 1) { hasKept[j] = true; break; }
-  }
-  return rows.filter((_, i) => keep[i]).map((r) => `${'  '.repeat(r.depth)}${mark(r.type)}${md(r)}`);
+  const fresh = (r: DocRow, i: number) => !known[i] && r.depth === 0 && r.text === '' && r.type?.kind !== 'image';
+  const last = rows.findLastIndex((r, i) => !fresh(r, i));
+  return rows.slice(0, last + 1).map((r) => `${'  '.repeat(r.depth)}${mark(r.type)}${md(r)}`);
 }
 function check(s: Store, w: ReturnType<typeof session>, msg = '') {
   assert.deepEqual(dbView(s), w.expected, `the database shows what the page shows ${msg}`);
@@ -364,13 +359,40 @@ test('undo brings back a parent and a child that were deleted separately, with t
   check(store, w);
 });
 
-test('a new empty line is not saved until it has text, unless something is written under it', () => {
+test('a new empty line at the end of the page is not saved until it has text, unless something is written under it', () => {
   const { store } = seeded();
   const w = session(store);
   w.rows = [...w.rows, row('')];
   assert.deepEqual(w.save().plan.batch.ops, []);
   w.rows = [...w.rows, row('写在空行下面', 1)];
   assert.deepEqual(w.save().plan.batch.ops.map((o) => o.kind), ['add', 'add']);
+  check(store, w);
+});
+
+test('step 25c: an empty block is saved, under another or between two; only the top-level lines the page ends with are not', () => {
+  const { store, ids } = seeded(); // 甲乙丙丁 / 父 (子一 子二) / 最后一句
+  const w = session(store);
+  const [a, p, c1, c2, z] = w.rows as [DocRow, DocRow, DocRow, DocRow, DocRow];
+  w.rows = [a, row(''), p, c1, row('', 1), c2, row('', 1), z, row(''), row('')];
+  const { plan } = w.save();
+  assert.deepEqual(plan.batch.ops.map((o) => o.kind === 'add' && [o.text, o.place]), [
+    ['', { after: ids.a }], ['', { after: ids.c1 }], ['', { after: ids.c2 }],
+  ]);
+  check(store, w);
+  // What another window, or this one opened again, is given.
+  assert.deepEqual(dbView(store), ['甲乙丙丁', '', '父', '  子一', '  ', '  子二', '  ', '最后一句']);
+  // Written in later: the same block, edited.
+  const id = w.rows[4]!.blockId;
+  w.rows = w.rows.map((r, i) => (i === 4 ? { ...r, text: '补上' } : r));
+  assert.deepEqual(w.save().plan.batch.ops, [{ kind: 'edit', id, rev: 1, text: '补上' }]);
+  check(store, w);
+  // Under a line not written yet, at the end of the page: both are saved.
+  w.rows = [...w.rows.slice(0, 8), row(''), row('', 1)];
+  assert.deepEqual(w.save().plan.batch.ops.map((o) => o.kind), ['add', 'add']);
+  check(store, w);
+  // Taken off the page, it is deleted, as any block is.
+  w.rows = w.rows.slice(0, 8);
+  assert.deepEqual(w.save().plan.batch.ops.map((o) => o.kind), ['delete']);
   check(store, w);
 });
 
@@ -467,10 +489,10 @@ test('the main process refuses runs that are not the text, or carry marks it doe
   assert.deepEqual(edit([{ t: 'ab' }]).ops[0], { kind: 'edit', id: 'x', rev: 1, text: 'ab' }, 'runs without marks are just the text');
 });
 
-test('a new to-do is added with its type; a new empty one is not saved until it has text', () => {
+test('a new to-do is added with its type; a new empty one at the end of the page is not saved until it has text', () => {
   const { store, ids } = seeded();
   const w = session(store);
-  w.rows = [...w.rows, row('', 0), { ...row('明天打电话', 0), type: { kind: 'todo', done: false } }];
+  w.rows = [...w.rows, { ...row('明天打电话', 0), type: { kind: 'todo', done: false } }];
   const { plan } = w.save();
   assert.deepEqual(plan.batch.ops, [{ kind: 'add', key: `new:${w.rows.length - 1}`, text: '明天打电话', place: { after: ids.z }, type: { kind: 'todo', done: false } }]);
   check(store, w);

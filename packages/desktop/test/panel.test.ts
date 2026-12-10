@@ -103,6 +103,8 @@ test('before any review: no items, the to-dos all the same', () => {
   s.add(text('买菜'), { kind: 'todo', props: { done: false }, now: day(1) });
   assert.deepEqual(readPanel(s, day(1)), { version: 0, review: null, open: [], later: [], closed: [], todos: [readPanel(s, day(1)).todos[0]!] });
   assert.equal(readPanel(s, day(1)).todos[0]!.text, '买菜');
+  s.add(text(''), { kind: 'todo', props: { done: false }, now: day(1) });
+  assert.equal(readPanel(s, day(1)).todos.length, 1, 'step 25c: one with nothing written in it yet is not listed');
 });
 
 test('judged done or dropped by a review: shown three days (that day and two more), with the blocks that say so; so is the user\'s own (step 23, decided at its review)', () => {

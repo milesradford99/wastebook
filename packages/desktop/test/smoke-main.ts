@@ -57,6 +57,9 @@ type Action =
   // character, key up), so a page listening for keys sees them; `type` only
   // inserts text into whatever has the focus.
   | { press: string }
+  // Step 25c: a real click on the blank under the last line, below the page's
+  // text. `drag`: let go that many pixels from where it was pressed instead.
+  | { clickBlank: true; drag?: number }
   | { blur: true } // nothing has the focus any more, as after a click outside the page
   // Step 18c: click the app menu's item at this path of labels (['View', '主题', 'Bear']);
   // change settings the way the page's own controls do; put a w×h PNG on the
@@ -709,6 +712,16 @@ app.whenReady().then(async () => {
       nativeTheme.themeSource = a.theme ?? 'light';
       await sleep(250);
       writeFileSync(a.shot, (await win.webContents.capturePage()).toPNG());
+      continue;
+    }
+    if ('clickBlank' in a) {
+      const p = await js(`(() => { const r = document.querySelector('.ProseMirror').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.bottom) + 60, h: innerHeight }; })()`);
+      if (p.y + (a.drag ?? 0) >= p.h) throw new Error('no blank in sight under the last line');
+      wc.sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y });
+      wc.sendInputEvent({ type: 'mouseDown', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+      if (a.drag) wc.sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y + a.drag, button: 'left' } as Electron.MouseInputEvent);
+      wc.sendInputEvent({ type: 'mouseUp', x: p.x, y: p.y + (a.drag ?? 0), button: 'left', clickCount: 1 });
+      await sleep(80);
       continue;
     }
     if ('pressBullet' in a) {
