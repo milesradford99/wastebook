@@ -1,0 +1,15 @@
+name: 想法 · Idea
+description: 想要它能做什么 · Something it could do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 现在哪里不方便 · What gets in your way today
+      description: 说一个具体的时候。· One concrete moment.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 你想怎样 · What you would like

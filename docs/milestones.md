@@ -8,7 +8,7 @@
 > - 升级前的自动备份（`backups/`）、失败撤回、拒开新版本数据，这三条不能去掉。
 > - 开发和测试只用 `.local/` 和临时文件，绝不碰上面那份数据。
 > - 从 0.18.1 起，你的数据是整个 `Wastebook` 文件夹：`wastebook.db`，加上旁边放图片的 `files/`。图片文件按内容命名，写下后不改、不删；`files/` 的位置和命名方式也不能变。
-> - 每出一个能用的版本：改 `packages/desktop/package.json` 的版本号，`npm run package`，替换"应用程序"里的 App。
+> - 每出一个能用的版本：改 `packages/desktop/package.json` 的版本号，在 `CHANGELOG.md` 最上面写一段，`npm run package`，替换"应用程序"里的 App。
 
 建造方式（用户 2026-12-06 定）：
 
