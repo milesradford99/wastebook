@@ -91,12 +91,17 @@ test('step 25b: an item\'s card, wherever it is: how it ended, where it started 
   assert.equal('role' in open.first!, false, 'only what the card shows');
   actOn(s, { act: 'add', item, block: lunch.id }, day(3));
   assert.deepEqual([itemCard(s, item)!.count, itemCard(s, item)!.last?.id], [3, lunch.id], 'three: the first and the last, and how many');
+  // A review that names the user's own words under the item's item block (as in 0.18.3): the card does not count them again.
+  const said = actOn(s, { act: 'comment', item, words: '老王说下周也行' }, day(3, 11));
+  assert.ok(said.ok);
+  handIn(s, { basedOn: 1, seen: lastLseq(s), items: [], blocks: [{ item, block: said.rows.at(-1)!.id, role: 'mention', why: '你说的' }] }, { now: day(3, 12) });
+  assert.deepEqual([itemCard(s, item)!.count, itemCard(s, item)!.last?.id], [3, lunch.id], 'what was said under its own item block is not one of its blocks');
   respond(s, { item, answer: 'done' }, day(4));
   assert.deepEqual([itemCard(s, item)!.state, itemCard(s, item)!.can], ['done', true], 'done: 还没完 opens it again');
   const other = uuidv7();
   const other2 = uuidv7();
-  handIn(s, { basedOn: 1, seen: lastLseq(s), items: [{ id: other, title: '交房租', progress: '', why: '…' }, { id: other2, title: '房租', progress: '', why: '…' }], blocks: [{ item: other, block: lunch.id, role: 'start', why: '…' }, { item: other2, block: money.id, role: 'start', why: '…' }] }, { now: day(5) });
-  handIn(s, { basedOn: 2, seen: lastLseq(s), items: [{ id: other, state: 'gone', mergedInto: other2, why: '同一件' }] }, { now: day(6) });
+  handIn(s, { basedOn: 2, seen: lastLseq(s), items: [{ id: other, title: '交房租', progress: '', why: '…' }, { id: other2, title: '房租', progress: '', why: '…' }], blocks: [{ item: other, block: lunch.id, role: 'start', why: '…' }, { item: other2, block: money.id, role: 'start', why: '…' }] }, { now: day(5) });
+  handIn(s, { basedOn: 3, seen: lastLseq(s), items: [{ id: other, state: 'gone', mergedInto: other2, why: '同一件' }] }, { now: day(6) });
   const m = itemCard(s, other)!;
   assert.deepEqual([m.state, m.into, m.can], ['gone', { item: other2, title: '房租' }, false], 'merged: the item it went into, and no 还没完');
   assert.equal(itemCard(s, uuidv7()), null, 'no such item');

@@ -1648,29 +1648,36 @@ test('step 25b: an item block\'s line, pressed, opens its card when the panel no
   const c = store.add(text('改了迁移再跑'), { now: now - 7 * DAY + 120_000 });
   const d = store.add(text('Codex 跑完了，旧库都能打开'), { now: now - 7 * DAY + 180_000 });
   const e = store.add(text('这个月房租还没交'), { now: now - 7 * DAY + 240_000 });
+  const g = store.add(text('合同要寄给中介'), { now: now - 7 * DAY + 270_000 });
   const f = store.add(text('房东说月底前交'), { now: now - 7 * DAY + 300_000 });
-  const ids = { old: uuidv7(), rent: uuidv7(), rent2: uuidv7() };
+  const ids = { old: uuidv7(), rent: uuidv7(), rent2: uuidv7(), sent: uuidv7() };
   handIn(store, {
     basedOn: 0, seen: lastLseq(store),
-    items: [{ id: ids.old, title: '旧库升级', progress: '等 Codex 跑完', why: '派了' }, { id: ids.rent, title: '交房租', progress: '', why: '…' }, { id: ids.rent2, title: '房租', progress: '月底前', why: '…' }],
+    items: [{ id: ids.old, title: '旧库升级', progress: '等 Codex 跑完', why: '派了' }, { id: ids.rent, title: '交房租', progress: '', why: '…' }, { id: ids.rent2, title: '房租', progress: '月底前', why: '…' }, { id: ids.sent, title: '寄合同', progress: '', why: '…' }],
     blocks: [
       { item: ids.old, block: a.id, role: 'start', why: '原话' }, { item: ids.old, block: b.id, role: 'mention', why: '…' }, { item: ids.old, block: c.id, role: 'mention', why: '…' },
       { item: ids.rent, block: e.id, role: 'start', why: '原话' }, { item: ids.rent2, block: f.id, role: 'start', why: '原话' },
+      { item: ids.sent, block: g.id, role: 'start', why: '原话' },
     ],
   }, { now: now - 6 * DAY });
   comment(store, { item: ids.old, words: '催了一次' }, now - 6 * DAY + 60_000);
   comment(store, { item: ids.rent, words: '记得交' }, now - 6 * DAY + 120_000);
+  comment(store, { item: ids.sent, words: '地址在微信里' }, now - 6 * DAY + 180_000);
   handIn(store, {
     basedOn: 1, seen: lastLseq(store),
     items: [{ id: ids.old, state: 'done', progress: '跑完了，旧库都能打开', why: '跑完了' }, { id: ids.rent, state: 'gone', mergedInto: ids.rent2, why: '同一件' }],
     blocks: [{ item: ids.old, block: d.id, role: 'result', why: '跑完了' }],
   }, { now: now - 5 * DAY });
+  const posted = store.add(text('合同寄出去了'), { now: now - 7 * DAY + 330_000 });
+  handIn(store, { basedOn: 2, seen: lastLseq(store), items: [{ id: ids.sent, state: 'done', progress: '寄了', why: '寄了' }], blocks: [{ item: ids.sent, block: posted.id, role: 'result', why: '寄了' }] }, { now: now - DAY }); // closed yesterday: still on the panel
   store.add({ v: 1, runs: [{ t: '又看了一遍 ' }, { t: a.content.runs[0]!.t, r: a.id }, { t: ' 那一段' }] }, { now: now - 120_000 }); // a reference, as the pictures show it
   store.add(text('最后一句'), { now: now - 60_000 });
   store.close();
 
   const shots = process.env.WASTEBOOK_SHOTS;
   const seen = await open(db, [
+    { itemLine: '事项寄合同' }, { peek: true }, // closed yesterday: on the panel still, at it; no card
+    { wait: 1500 }, // the mark on the row it opened at fades (1.4 s)
     { itemLine: '事项旧库升级' }, // closed five days ago: off the panel, its card
     ...(shots ? [{ shot: join(shots, '25b-card-light.png'), theme: 'light' as const }, { shot: join(shots, '25b-card-dark.png'), theme: 'dark' as const }] : []),
     { pickCard: '还没完' }, { peek: true }, // open again: on the panel, at it
@@ -1679,14 +1686,16 @@ test('step 25b: an item block\'s line, pressed, opens its card when the panel no
     { itemLine: '事项交房租' }, // merged: where it went
     { pickCard: '并进了「房租」' }, { peek: true },
   ]) as unknown as { cards: ({ tag: string; title: string; quote: string | null; rows: string[]; into: string | null; button: string | null; caret: string | null } | null)[]; panels: { open: boolean; found: string | null; foundIn: boolean | null; rows: string[] }[]; db: string[]; logs: string[]; rows: { unsaved: boolean }[] };
-  const [old, rent] = seen.cards;
+  const [sent, old, rent] = seen.cards;
+  assert.equal(sent, null, 'closed yesterday: no card');
+  assert.deepEqual([seen.panels[0]!.found, seen.panels[0]!.foundIn], ['寄合同', true], 'the panel at it, among the closed');
   assert.deepEqual(old, {
     tag: '办完', title: '旧库升级', quote: '跑完了，旧库都能打开',
     rows: ['○ 让 Codex 拿旧库试一遍升级', '另有 2 块', '● Codex 跑完了，旧库都能打开'],
     into: null, button: '还没完', caret: old!.caret,
   }, 'how it ended, where it stands, where it started and its last block, and 还没完');
   assert.notEqual(old!.caret, 'item', 'the press put no caret in the item block');
-  const [reopened, went] = seen.panels;
+  const [, reopened, went] = seen.panels;
   assert.deepEqual([reopened!.open, reopened!.found, reopened!.foundIn], [true, '旧库升级', true], '还没完: open again, the panel at it');
   assert.ok(reopened!.rows.some((r) => r.startsWith('事项 | 旧库升级')), 'an open item again');
   assert.deepEqual(seen.db.slice(-2), ['{item} 旧库升级', '  {not_done} '], 'written as on the panel: 还没完 under an item block at the bottom');
