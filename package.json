@@ -1,6 +1,7 @@
 {
   "name": "wastebook",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "workspaces": [
     "packages/*"
@@ -14,6 +15,7 @@
     "wb": "node packages/cli/src/main.ts",
     "desktop": "npm run -s build:renderer && electron packages/desktop",
     "dev": "node packages/desktop/dev.ts",
+    "demo": "node packages/desktop/demo.ts",
     "build:renderer": "vite build --config packages/desktop/vite.config.ts",
     "package": "node packages/desktop/package.ts"
   },
