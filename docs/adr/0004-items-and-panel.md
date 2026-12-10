@@ -22,7 +22,7 @@
 - 用命令行 `wb` 读：`wb` 把笔记打成 Markdown，agent 自己接 `rg`。不另做一个镜像文件夹。
 - **agent 只读，不写你的笔记**（第 18d 步提交后你定的）。流水账里只有你的话：AI 写进去的块，下次整理会被当成你说的。AI 整理出来的东西只写面板（第 20 步的 `wb review`）；事项块和回应也在流水账里，但都是你在面板上按出来的。skill 跑的 `wb` 带 `WASTEBOOK_READONLY=1`，写笔记的命令一律拒绝，`wb help` 里也不列；写面板的 `wb review` 照常能用。这挡不住存心绕过的 agent（有 bash 就能绕），挡的是误写，也把意图写进了程序。
 - App 带一个 skill，`SKILL.md` 只写"先跑 `wb help`"，用法全在 `wb help` 里，只写一份。
-- 设置里一个按钮手动安装：在 `~/.claude/skills/wastebook` 建软链接，指向这个 App 自己的 skill 和它正在用的数据库。从哪个 App 装就是哪个，后装的覆盖先装的，所以能换着用不同版本的 App 和数据库（你定的）。
+- 设置里一个按钮手动安装（2026-12-10 起可选 Claude Code、Codex、Antigravity、WorkBuddy，各装各的，见[第 18e 步](../build-log/18e-agents.md)）：在 `~/.claude/skills/wastebook`（或另外几个 agent 自己的技能文件夹）建软链接，指向这个 App 自己的 skill 和它正在用的数据库。从哪个 App 装就是哪个，后装的覆盖先装的，所以能换着用不同版本的 App 和数据库（你定的）。
 - 不另设作者和权限：有 bash 的 agent（Claude Code 这类）能直接打开数据库，设了也拦不住。守得住的是只读的 `wb`、操作日志和升级前的备份。
 - MCP 等有不带 shell 的客户端要接时再加：只开一个工具，参数就是 `wb` 的参数，说明就是 `wb help`。
 - 我们自己的 AI（第 31 步）只拿到 `wb` 这一个工具，没有 bash，所以给它定的规矩拦得住。

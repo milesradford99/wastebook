@@ -8,15 +8,15 @@
 // time zone days are counted in: in the database). The main process keeps
 // both and tells the page whenever either changes, from here or from the
 // menu; the page only shows them (applySettings).
-import { THEMES, type Appearance, type Settings, type SettingsPatch, type SkillStatus, type ThemeId } from '../rows.ts';
+import { AGENTS, THEMES, type AgentId, type Appearance, type Settings, type SettingsPatch, type SkillStatus, type ThemeId } from '../rows.ts';
 import { clock, offsetOf, timeOf } from './clock.ts';
 import { icon, PATHS } from './icons.ts';
 
 export type ChromeApi = {
   settings(): Promise<Settings>;
   setSettings(patch: SettingsPatch): Promise<Settings>;
-  skill(): Promise<SkillStatus>;
-  installSkill(): Promise<SkillStatus>;
+  skill(agent: AgentId): Promise<SkillStatus>;
+  installSkill(agent: AgentId): Promise<SkillStatus>;
 };
 
 const ICONS = {
@@ -121,19 +121,26 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
 
   // Appearance: three choices side by side.
   const look = section('外观');
-  const seg = document.createElement('div');
-  seg.className = 'segmented';
-  seg.setAttribute('role', 'radiogroup');
-  const segButtons = (['system', 'light', 'dark'] as const).map((a) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.dataset.value = a;
-    b.setAttribute('role', 'radio');
-    b.textContent = { system: '跟随系统', light: '浅色', dark: '深色' }[a];
-    b.addEventListener('click', () => void set({ appearance: a }));
-    seg.append(b);
-    return b;
-  });
+  const segmented = <T extends string>(choices: readonly (readonly [T, string])[], onPress: (value: T) => void): { el: HTMLElement; buttons: HTMLButtonElement[] } => {
+    const el = document.createElement('div');
+    el.className = 'segmented';
+    el.setAttribute('role', 'radiogroup');
+    const buttons = choices.map(([value, name]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.value = value;
+      b.setAttribute('role', 'radio');
+      b.textContent = name;
+      b.addEventListener('click', () => onPress(value));
+      el.append(b);
+      return b;
+    });
+    return { el, buttons };
+  };
+  const check = (buttons: HTMLButtonElement[], value: string): void => {
+    for (const b of buttons) b.setAttribute('aria-checked', String(b.dataset.value === value));
+  };
+  const { el: seg, buttons: segButtons } = segmented<Appearance>([['system', '跟随系统'], ['light', '浅色'], ['dark', '深色']], (a) => void set({ appearance: a }));
   look.append(seg);
 
   // Theme: a small picture of each, drawn in its own colours (page.css reads
@@ -217,12 +224,19 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
   };
   filter.addEventListener('input', drawZones);
 
-  // Step 18d: the skill an agent (Claude Code) uses to read and write the
-  // notes. Where its link is, what it points at now, and a button to point it
-  // at this app and this database (src/skill.ts). Read each time the box
-  // opens: another app may have taken the link over since.
-  const agent = section('Claude Code');
-  agent.classList.add('skill');
+  // Step 18d: the skill an agent uses to read the notes and review them into
+  // the panel. Which agent, where its link is, what it points at now, and a
+  // button to point it at this app and this database (src/skill.ts). Read
+  // each time the box opens or another agent is chosen: another app may have
+  // taken the link over since.
+  const skillBox = section('Agent 技能');
+  skillBox.classList.add('skill');
+  let agent: AgentId = AGENTS[0].id;
+  const { el: agentSeg, buttons: agentButtons } = segmented<AgentId>(AGENTS.map((a) => [a.id, a.name] as const), (a) => {
+    if (a === agent) return;
+    agent = a;
+    readSkill();
+  });
   const state = document.createElement('div');
   state.className = 'skill-state';
   const details = document.createElement('div');
@@ -231,7 +245,7 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
   install.type = 'button';
   install.className = 'link-button';
   install.textContent = '安装';
-  agent.append(state, details, install);
+  skillBox.append(agentSeg, state, details, install);
   const STATE_TEXT: Record<SkillStatus['state'], string> = {
     none: '未安装',
     this: '已安装：这个 App，这份数据',
@@ -256,11 +270,13 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
     }));
     install.hidden = k.state === 'this' || k.state === 'taken';
   };
-  const readSkill = (): void => { void api.skill().then(drawSkill); };
-  install.addEventListener('click', () => { void api.installSkill().then(drawSkill); });
+  // An answer about an agent no longer chosen is not shown under another's name.
+  const showSkill = (of: AgentId, answer: Promise<SkillStatus>): void => { void answer.then((k) => { if (of === agent) drawSkill(k); }); };
+  const readSkill = (): void => { check(agentButtons, agent); showSkill(agent, api.skill(agent)); };
+  install.addEventListener('click', () => showSkill(agent, api.installSkill(agent)));
 
   const draw = (): void => {
-    for (const b of segButtons) b.setAttribute('aria-checked', String(b.dataset.value === s.appearance));
+    check(segButtons, s.appearance);
     for (const c of cards) c.setAttribute('aria-checked', String(c.dataset.theme === s.theme));
     now.replaceChildren();
     const z = document.createElement('strong');

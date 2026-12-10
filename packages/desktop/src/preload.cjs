@@ -33,11 +33,11 @@ contextBridge.exposeInMainWorld('wastebook', {
   putImage: (bytes) => ipcRenderer.invoke('image:put', bytes),
   /** The first block of each day on the page, top to bottom: [{ day: 'YYYY-MM-DD', id }] (the day rail). */
   days: () => ipcRenderer.invoke('page:days'),
-  // Step 18d: the skill for agents.
-  /** Where ~/.claude/skills/wastebook points: { link, state: 'none' | 'this' | 'other' | 'taken', to?, db?, app?, version? }. */
-  skill: () => ipcRenderer.invoke('skill:get'),
+  // Step 18d: the skill for agents ('claude', 'codex', 'antigravity', 'workbuddy': rows.ts, AGENTS).
+  /** Where that agent's link (~/.claude/skills/wastebook) points: { link, state: 'none' | 'this' | 'other' | 'taken', to?, db?, app?, version? }. */
+  skill: (agent) => ipcRenderer.invoke('skill:get', agent),
   /** Point it at this app and this database (replacing a link that was there; never a folder of its own): the same, as it is now, or with `error`. */
-  installSkill: () => ipcRenderer.invoke('skill:install'),
+  installSkill: (agent) => ipcRenderer.invoke('skill:install', agent),
   // Step 22: the panel, read only.
   /** The panel: { version, open, later, closed, todos } (rows.ts, Panel). */
   panel: () => ipcRenderer.invoke('panel:get'),

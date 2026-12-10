@@ -65,16 +65,16 @@ npm run package
 
 Drag `packages/desktop/dist/Wastebook.app` into Applications. If you just want to try it first without packaging, run `npm run demo` to open sample notes in a temporary database.
 
-To connect Claude Code, open Settings (`⌘,`) and click **安装** (Install) under Claude Code. Then ask Claude Code to review your notes.
+To connect an agent (Claude Code, Codex, Antigravity or WorkBuddy), open Settings (`⌘,`), pick it under **Agent 技能** (Agent skill) and click **安装** (Install). Then ask that agent to review your notes.
 
 > [!IMPORTANT]
-> During a review, Claude Code sends the notes it reads to its model. Without Claude Code, your notes never leave your machine.
+> During a review, the agent sends the notes it reads to its model. Without an agent, your notes never leave your machine.
 
 Your data lives in `~/Library/Application Support/Wastebook/`. To back up, quit the app and copy that folder. Keep it out of iCloud Drive and other cloud-synced folders to avoid SQLite corruption.
 
 ## Status
 
-v0.18.5 — used daily by the author, still early. macOS only; no sync or mobile app yet. [Issues](https://github.com/milesradford99/wastebook/issues) are welcome in English or Chinese.
+v0.18.6 — used daily by the author, still early. macOS only; no sync or mobile app yet. [Issues](https://github.com/milesradford99/wastebook/issues) are welcome in English or Chinese.
 
 ## License
 
