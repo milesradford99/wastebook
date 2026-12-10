@@ -95,6 +95,80 @@ test('typing goes into the line; Enter at the end starts a new block below', { s
   assert.notEqual(seen.rows[1]!.id, a.id, 'the new block is a different block');
 });
 
+test('step 25c: a click on the blank under the last line starts a block at the end, once; a press that does something else starts none', { skip }, async () => {
+  const { db, store } = scratch();
+  const p = store.add(text('父'), { now: at(6, 8, 0) });
+  store.add(text('子'), { parent: p.id, now: at(6, 8, 1) });
+  store.close();
+  const lines = ['父', '  子'];
+  const seen = await open(db, [{ caret: 0, at: 'end' }, { clickBlank: true }, { type: '新的一句' }, { wait: 700 }, { clickBlank: true }, { clickBlank: true }, { wait: 700 }]);
+  assert.deepEqual(view(seen.rows), [...lines, '新的一句', ''], 'at the top level; clicked twice, one empty block');
+  assert.equal(seen.focused, true);
+  assert.deepEqual(seen.editing, [''], 'the caret is in it');
+  assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
+  // Left empty, the block at the end of the page was not saved; the one written in was.
+  const again = await open(db, [{ clickBlank: true, drag: 20 }]);
+  assert.deepEqual(view(again.rows), [...lines, '新的一句'], 'and a drag in the blank is not a click');
+  // A press that closes a menu, or lets go of a field, only does that.
+  const menu = await open(db, [{ rightClick: '子' }, { clickBlank: true }]);
+  assert.deepEqual(view(menu.rows), [...lines, '新的一句']);
+  const slash = await open(db, [{ caret: 2, at: 'end' }, { key: 'Enter' }, { press: '/' }, { clickBlank: true }]);
+  assert.deepEqual(view(slash.rows), [...lines, '新的一句', '/']);
+});
+
+test('step 25c: on a page longer than the window, the click scrolls nothing away and the new block is in sight', { skip }, async () => {
+  const { db, store } = scratch();
+  for (let i = 0; i < 60; i++) store.add(text(`第 ${i} 句`), { now: at(6, 8, i % 60) });
+  store.close();
+  const seen = await open(db, [{ clickBlank: true }, { type: '最后一句' }]);
+  assert.deepEqual(view(seen.rows).slice(-2), ['第 59 句', '最后一句']);
+  assert.deepEqual(seen.editing, ['最后一句']);
+});
+
+test('step 25c: an empty block under another is kept: folded and unfolded, and the window opened again; what is typed later goes in it', { skip }, async () => {
+  const { db, store } = scratch();
+  const p = store.add(text('父'), { now: at(6, 8, 0) });
+  store.add(text('下面'), { now: at(6, 8, 2) });
+  store.close();
+  const lines = ['父', '  ', '下面'];
+  const made = await open(db, [{ caret: 0, at: 'end' }, { key: 'Enter' }, { key: 'Tab' }, { wait: 800 }, { caret: 2, at: 'end' }, { wait: 200 }]);
+  assert.deepEqual(view(made.rows), lines);
+  const id = made.rows[1]!.id;
+  assert.ok(id !== null && id !== p.id, 'saved');
+  const folded = await open(db, [{ caret: 0, at: 'end' }, { key: 'Up', meta: true }, { wait: 200 }, { key: 'Down', meta: true }, { wait: 200 }]);
+  assert.deepEqual(view(folded.rows), lines, 'opened again, then folded and unfolded');
+  assert.equal(folded.rows[1]!.id, id);
+  // Saved while the caret is in it, it is still where the next words go.
+  const typed = await open(db, [{ caret: 0, at: 'end' }, { key: 'Enter' }, { wait: 800 }, { type: '补上' }, { wait: 800 }]);
+  assert.deepEqual(view(typed.rows), ['父', '  补上', '  ', '下面']);
+  assert.equal(typed.rows[2]!.id, id);
+  assert.deepEqual(typed.logs.filter((l) => /^(error|warning)/.test(l)), []);
+});
+
+test('step 25c: Enter in an empty block under others takes it out one level each time, and no further than the top', { skip }, async () => {
+  const fresh = () => {
+    const { db, store } = scratch();
+    const a = store.add(text('甲'), { now: at(6, 8, 0) });
+    const b = store.add(text('乙'), { parent: a.id, now: at(6, 8, 1) });
+    store.add(text('丙'), { parent: b.id, now: at(6, 8, 2) });
+    store.close();
+    return db;
+  };
+  const E = { key: 'Enter' };
+  const runs: [unknown[], string[]][] = [
+    [[E], ['甲', '  乙', '    丙', '    ']], // a new block below 丙, beside it
+    [[E, { wait: 700 }, E], ['甲', '  乙', '    丙', '  ']],
+    [[E, E, E], ['甲', '  乙', '    丙', '']],
+    [[E, E, E, E], ['甲', '  乙', '    丙', '']],
+    [[E, E, { type: '丁' }], ['甲', '  乙', '    丙', '  丁']],
+  ];
+  for (const [keys, want] of runs) {
+    const seen = await open(fresh(), [{ caret: 2, at: 'end' }, ...keys]);
+    assert.deepEqual(view(seen.rows), want);
+    assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
+  }
+});
+
 test('Enter keeps each block with its own text: at the start, in the middle, and at the end of a parent', { skip }, async () => {
   const { db, store } = scratch();
   const a = store.add(text('甲乙丙丁'), { now: at(6, 8, 0) });

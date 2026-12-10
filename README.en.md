@@ -74,7 +74,7 @@ Your data lives in `~/Library/Application Support/Wastebook/`. To back up, quit 
 
 ## Status
 
-v0.18.6 — used daily by the author, still early. macOS only; no sync or mobile app yet. [Issues](https://github.com/milesradford99/wastebook/issues) are welcome in English or Chinese.
+v0.18.7 — used daily by the author, still early. macOS only; no sync or mobile app yet. [Issues](https://github.com/milesradford99/wastebook/issues) are welcome in English or Chinese.
 
 ## License
 

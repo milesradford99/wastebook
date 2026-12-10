@@ -1,6 +1,7 @@
 ---
 paths:
   - "packages/desktop/src/renderer/editor.ts"
+  - "packages/desktop/src/renderer/blank.ts"
   - "packages/desktop/src/renderer/outline.ts"
   - "packages/desktop/src/renderer/select.ts"
   - "packages/desktop/src/renderer/drag.ts"
@@ -18,6 +19,11 @@ paths:
 - Tab / Shift+Tab / ⌥⇧↑ / ⌥⇧↓ are `indent`, `outdent`, `moveUp`, `moveDown` (outline.ts) on `selectedBlocks`. They always return true, so Tab never leaves the editor. Shift+Tab takes the blocks after it along as children, so nothing moves on screen. Tab under a folded block unfolds it first.
 - Indent and outdent move a closing token with one `ReplaceAroundStep` (`takeIn` / `letGo`); a move past a sibling re-inserts that sibling, never the selected blocks. Never use ProseMirror's `lift`: stubs are `isolating`.
 - ⌘A is `selectMore` (select.ts): the line's text, its block, the block around it, up to the top. Never the browser's select all.
+- Enter in an empty block under another is Shift+Tab (`outdentWhenEmpty`, fold.ts), after `clearTypeWhenEmpty`; at the top level it does nothing.
+
+## The blank under the last line (blank.ts)
+
+- A click there puts the caret in a new top-level block at the page's end, or in the empty one already there (`blockAtEnd`; not one saved on an earlier day). Only a plain click that begins and ends on the blank: not a drag, not with a key held, not a press that closes a menu or lets go of a field, not while rows below are unloaded. Taken on `pointerdown`, because menus close on `mousedown`.
 
 ## Dragging (drag.ts)
 

@@ -10,6 +10,7 @@ import { rowsToDoc } from './doc.ts';
 import { createEditor, redrawTimes } from './editor.ts';
 import { applySettings, startChrome } from './chrome.ts';
 import { images, insertImage } from './images.ts';
+import { startBlank } from './blank.ts';
 import { startFormatBar } from './format-bar.ts';
 import { folding } from './fold.ts';
 import { startWindow } from './load.ts';
@@ -130,6 +131,7 @@ async function start(): Promise<void> {
     await new Promise<void>((done) => requestAnimationFrame(() => done()));
     window.scrollTo(0, document.documentElement.scrollHeight); // open where you left off: the bottom
     const win = startWindow(editor, window.wastebook, autosave, chunk.atTop, notice);
+    startBlank(editor, page); // a click on the blank under the last line: a new block
     folding.run = win.fold; // the fold toggles and keys (fold.ts)
     refs.jump = (id) => { forgetTargets(); return win.jump(id); }; // a click on a reference, or on a block that refers to one (refs.ts)
     refs.back = win.back; // ⌘[

@@ -85,6 +85,19 @@ export const outdentOpening: Command = (state, dispatch, view) => {
   return outdent(state, dispatch);
 };
 
+/**
+ * Enter in an empty block under another: out one level, exactly as Shift+Tab
+ * (step 25c; Tiptap's own did nothing there, or took it to the top level at
+ * once). False, an ordinary Enter, with words in it, at the top level, or of
+ * a kind (kinds.ts makes a to-do, heading or quote plain first).
+ */
+export const outdentWhenEmpty: Command = (state, dispatch, view) => {
+  const { $from, empty } = state.selection;
+  if (!empty || $from.parent.type.name !== 'line' || $from.parent.content.size !== 0) return false;
+  if ($from.depth < 3 || $from.node(-1).attrs.blockType !== null) return false; // depth 2: a top-level block's line
+  return outdentOpening(state, dispatch, view);
+};
+
 /** The fold triangle left of the bullet of every block that holds blocks or is folded. Decorations: never saved. */
 export const FoldToggles = Extension.create({
   name: 'foldToggles',

@@ -138,14 +138,16 @@ export function planSave(saved: Saved, rows: DocRow[]): Plan {
     open.length = r.depth + 1;
   });
 
-  // A new block with no text and nothing under it is not a block yet (a
-  // fresh line after Enter): it is saved once something is written in it.
-  // An image is (step 18c): its caption may stay empty.
+  // A new block is saved even while empty (step 25c): unsaved, it was gone
+  // once the page let go of it (folded, jumped away from, closed). Except the
+  // empty top-level lines the page ends with: those are only where you write
+  // next, saved once something is written, so a line left there overnight is
+  // dated the day it was written. An image is never empty: its caption may be.
   const keep = rows.map(() => true);
-  const hasKeptChild = rows.map(() => false);
   for (let i = rows.length - 1; i >= 0; i--) {
-    keep[i] = !(ids[i] === null && rows[i]!.text === '' && rows[i]!.type?.kind !== 'image' && !hasKeptChild[i]);
-    if (keep[i] && parentOf[i]! >= 0) hasKeptChild[parentOf[i]!] = true;
+    const r = rows[i]!;
+    if (ids[i] !== null || r.depth > 0 || r.text !== '' || r.type?.kind === 'image') break;
+    keep[i] = false;
   }
 
   const ref = (i: number): Ref => ids[i] ?? `new:${i}`;

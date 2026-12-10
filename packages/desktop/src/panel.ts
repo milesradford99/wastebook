@@ -145,7 +145,7 @@ export function readPanel(store: Store, now = Date.now()): Panel {
   for (const { id } of store.db.prepare(TODOS_SQL).all(store.spaceId) as { id: string }[]) {
     if (onPanel.has(id)) continue;
     const f = see(store.get(id));
-    if (f) todos.push(f);
+    if (f && f.text.trim() !== '') todos.push(f); // one not written yet is on the page (saved empty since step 25c), not here
   }
   const v = versions(store)[0];
   const review = v ? { at: v.createdAt, changed: toAccount(store, v.seen, lastLseq(store)).length } : null;

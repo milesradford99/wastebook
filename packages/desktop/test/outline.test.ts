@@ -13,6 +13,7 @@ import { rowsToDoc, readRows, type EditorRow } from '../src/renderer/doc.ts';
 type DocRow = EditorRow & { pos: number };
 import { keepEdges, unloadAbove, unloadBelow, BOTTOM_OPEN } from '../src/renderer/load.ts';
 import { indent, outdent, moveUp, moveDown } from '../src/renderer/outline.ts';
+import { outdentWhenEmpty } from '../src/renderer/fold.ts';
 import type { PageChunk } from '../src/rows.ts';
 
 const schema = getSchema(extensions);
@@ -58,6 +59,30 @@ test('Shift+Tab takes a block out of its parent, to just after it; the blocks af
   assert.ok(undo(st, (tr) => { assert.ok(st.apply(tr).doc.eq(st0.doc), 'undo puts it back'); }));
   assert.deepEqual(lines(run(caretIn(st0, '乙'), outdent)), lines(st0), 'top level already: nothing happens');
   assert.deepEqual(lines(run(caretIn(st0, '三'), outdent)), ['甲', '  一', '  二', '三', '乙'], 'the last one under its parent');
+});
+
+test('step 25c: Enter in an empty block takes it out one level at a time, as Shift+Tab does, until the top level; with words, or of a kind, it is an ordinary Enter', () => {
+  const s = new Store(':memory:');
+  const a = s.add(text('甲'));
+  const b = s.add(text('乙'), { parent: a.id });
+  const c = s.add(text('丙'), { parent: b.id });
+  const e = s.add(text(''), { parent: c.id });
+  s.add(text('丁'), { parent: b.id });
+  let st = caretIn(stateOf(pageBefore(s, null, 100)), '', 0);
+  const out: string[][] = [];
+  while (outdentWhenEmpty(st, (tr) => { st = st.apply(tr); })) out.push(lines(st));
+  assert.deepEqual(out, [
+    ['甲', '  乙', '    丙', '    ', '    丁'],
+    ['甲', '  乙', '    丙', '  ', '    丁'], // 丁 goes along under it, as with Shift+Tab: nothing moves on screen
+    ['甲', '  乙', '    丙', '', '  丁'],
+  ]);
+  assert.equal(readRows(st.doc)[3]!.blockId, e.id, 'the same block all the way');
+  assert.equal(st.selection.$from.before(-1), readRows(st.doc)[3]!.pos, 'the caret stays in it');
+  assert.equal(outdentWhenEmpty(caretIn(st, '丙', 0)), false, 'with words');
+  const img = new Store(':memory:');
+  const p = img.add(text('父'));
+  img.add(text(''), { parent: p.id, kind: 'todo' });
+  assert.equal(outdentWhenEmpty(caretIn(stateOf(pageBefore(img, null, 100)), '', 0)), false, 'an empty to-do is made plain first (kinds.ts)');
 });
 
 test('⌥⇧↑ and ⌥⇧↓ move a block past the one above or below it, under the same parent; at the ends nothing happens', () => {
