@@ -389,7 +389,8 @@ export function unfoldTr(tr: Transaction, id: string, below: PageBelow): { fits:
 }
 
 type Autosave = {
-  flush(): void;
+  flush(): Promise<void>;
+  flushNow(): void;
   took(chunk: PageChunk): void;
   tookBelow(chunk: PageBelow, edge: string[]): void;
   forget(ids: Set<string>): void;
@@ -466,7 +467,7 @@ export function startWindow(
 
   const loadAbove = async (): Promise<boolean> => {
     await waitComposing();
-    autosave.flush(); // the database must hold the page as it is: the chunk is read relative to it
+    await autosave.flush(); // the database must hold the page as it is: the chunk is read relative to it
     const chunk = await api.before(anchorOf(readRows(view.state.doc), autosave.saved()));
     await waitComposing();
     if (!steady((tr) => insertChunk(tr, chunk))) return misfit();
@@ -476,7 +477,7 @@ export function startWindow(
   };
   const loadBelow = async (): Promise<boolean> => {
     await waitComposing();
-    autosave.flush();
+    await autosave.flush();
     const from = lastAnchor(readRows(view.state.doc));
     if (from === null) return misfit();
     const chunk = await api.after(from);
@@ -494,11 +495,15 @@ export function startWindow(
   };
   // Trim: only when everything is saved. A row that leaves the page with an
   // unsaved change would lose it, and the page could no longer tell that row
-  // from one you deleted.
-  const trim = (side: 'above' | 'below', id: string): boolean => {
+  // from one you deleted. Where to keep from is read once saved: saving
+  // gives new blocks their ids.
+  const trim = async (side: 'above' | 'below'): Promise<boolean> => {
     if (view.composing) return false;
-    autosave.flush();
-    if (!autosave.clean()) return false;
+    await autosave.flush();
+    if (view.composing || dragging.on || !autosave.clean()) return false; // a drag may have begun while it saved
+    const h = window.innerHeight;
+    const id = side === 'above' ? keepFrom(KEEP_SCREENS * h) : keepTo(KEEP_SCREENS * h);
+    if (id === null) return false;
     const before = new Set(readRows(view.state.doc).map((r) => r.blockId));
     const tr = steady((t) => (side === 'above' ? unloadAbove(t, id) : unloadBelow(t, id)));
     if (!tr) return false;
@@ -537,8 +542,8 @@ export function startWindow(
         if (!edges.atTop && above < LOAD_SCREENS * h) did = await loadAbove();
         else if (!edges.atBottom && below < LOAD_SCREENS * h) did = await loadBelow();
         else if (dragging.on) { /* never trim mid-drag: see drag.ts */ }
-        else if (above > TRIM_SCREENS * h) { const id = keepFrom(KEEP_SCREENS * h); did = id !== null && trim('above', id); }
-        else if (below > TRIM_SCREENS * h) { const id = keepTo(KEEP_SCREENS * h); did = id !== null && trim('below', id); }
+        else if (above > TRIM_SCREENS * h) did = await trim('above');
+        else if (below > TRIM_SCREENS * h) did = await trim('below');
         if (!did) break;
       }
     } catch (e) {
@@ -557,7 +562,7 @@ export function startWindow(
   // saved, so then (and with `fitOnly`) it unfolds only if it fits.
   const fold: FoldRun = (pos, collapse, fitOnly = false) => {
     if (busy || view.composing) return false;
-    autosave.flush();
+    autosave.flushNow();
     const node = view.state.doc.nodeAt(pos);
     const id = node?.type.name === 'block' ? (node.attrs.blockId as string | null) : null;
     if (!node || id === null) return false;
@@ -626,7 +631,7 @@ export function startWindow(
     const from = here();
     const at = find(view.state.doc, id);
     if (at < 0 || view.state.doc.nodeAt(at)!.type.name !== 'block') {
-      autosave.flush();
+      autosave.flushNow();
       if (!autosave.clean()) { notice.textContent = '有块未保存，暂不跳转。'; return false; }
       const r = api.around(id);
       if (!r.ok) { notice.textContent = '这一块已删除。'; if (lost?.id === id) lost = null; return false; }

@@ -157,7 +157,7 @@ app.whenReady().then(async () => {
   // Skills go next to the test's database (step 18d): never the real ~/.claude or another agent's.
   const skillsOf = (agent: string): string => join(dirname(process.env.WASTEBOOK_DB!), agent, 'skills');
   const skills = { claude: skillsOf('claude'), codex: skillsOf('codex'), antigravity: skillsOf('antigravity'), workbuddy: skillsOf('workbuddy') };
-  const win = await openWindow(process.env.WASTEBOOK_DB!, { show: false, devUrl: parseDevUrl(process.env.WASTEBOOK_DEV_URL), openExternal: (u) => { opened.push(u); }, skills, panelEvery: 50 });
+  const win = await openWindow(process.env.WASTEBOOK_DB!, { show: false, devUrl: parseDevUrl(process.env.WASTEBOOK_DEV_URL), openExternal: (u) => { opened.push(u); }, skills, panelEvery: 50, lateSaves: Number(process.env.WASTEBOOK_LATE_SAVES ?? 0) });
   const wc = win.webContents;
   const url = wc.getURL();
   let reloads = 0;

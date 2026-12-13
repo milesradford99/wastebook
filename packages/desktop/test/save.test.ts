@@ -14,6 +14,15 @@ import { extensions } from '../src/renderer/editor.ts';
 import { readRows, type DocJSON } from '../src/renderer/doc.ts';
 import { insertChunk, anchorOf, insertBelow, unloadAbove, unloadBelow, lastAnchor } from '../src/renderer/load.ts';
 import { tailChain } from '../src/renderer/doc.ts';
+import { landTr, unsavedKey } from '../src/renderer/autosave.ts';
+import type { DecorationSet } from '@tiptap/pm/view';
+import { rowsToDoc } from '../src/renderer/doc.ts';
+import { setType } from '../src/renderer/kinds.ts';
+import { indent, outdent, moveUp, moveDown } from '../src/renderer/outline.ts';
+import { moveBlock } from '../src/renderer/drag.ts';
+import { history, undo, redo } from '@tiptap/pm/history';
+import { TextSelection, type Command, type Transaction } from '@tiptap/pm/state';
+import { Mapping } from '@tiptap/pm/transform';
 import { MARKS, type BlockType, type Mark, type PageChunk, type PageRow, type Run } from '../src/rows.ts';
 import { BLOCK_REF, canonRuns, LINK, MARK_NAMES } from '../src/renderer/doc.ts';
 
@@ -725,4 +734,216 @@ test('random editing while the window slides (loading and unloading above and be
     w.save();
     check(store, w, `(round ${round}, end)`);
   }
+});
+
+// The routine save is not waited for (autosave.ts): it is planned from the
+// document as it was, written, and its answer put in later, when the page
+// may have changed. These drive the real editor state with real
+// transactions, as the page does, and put the answer in with `landTr`.
+function editing(store: Store) {
+  const page = pageBefore(store, null, 1_000_000);
+  let state = EditorState.create({ schema, doc: schema.nodeFromJSON(rowsToDoc(page.rows, page.context)), plugins: [history()] });
+  let saved = savedFrom([...page.context, ...page.rows]);
+  let out: { rows: ReturnType<typeof readRows>; plan: ReturnType<typeof planSave>; result: ReturnType<typeof applySave>; map: Mapping } | null = null;
+  const w = {
+    landed: null as Transaction | null,
+    get state() { return state; },
+    get saved() { return saved; },
+    /** A change made on the page: as the editor applies it (filters, appended transactions), followed by a save that is out. */
+    apply(tr: Transaction) {
+      const { state: next, transactions } = state.applyTransaction(tr);
+      for (const t of transactions) out?.map.appendMapping(t.mapping);
+      state = next;
+    },
+    run(cmd: Command) { return cmd(state, (tr) => w.apply(tr)); },
+    /** Send a save: main writes it now; its answer is not in yet. */
+    send() {
+      assert.equal(out, null, 'one save at a time');
+      const rows = readRows(state.doc);
+      const plan = planSave(saved, rows);
+      out = { rows, plan, result: applySave(store, plan.batch), map: new Mapping() };
+      return plan;
+    },
+    /** Its answer comes back: what is known saved, then the editor. `lost`: the editor lost track of the document meanwhile. */
+    arrive(lost = false) {
+      const o = out!;
+      out = null;
+      const after = afterSave(saved, o.plan, o.result);
+      saved = after.saved;
+      w.landed = landTr(state.tr, o.rows, lost ? null : o.map, after);
+      w.apply(w.landed);
+      return after;
+    },
+    save() { const plan = w.send(); w.arrive(); return plan; },
+    rows: () => readRows(state.doc).map(({ pos: _, ...r }) => r),
+    line(t: string) { const r = readRows(state.doc).find((x) => x.text === t && !x.stub); assert.ok(r, `a line reading ${t}`); return r; },
+    caret(t: string, offset = 0) { const r = w.line(t); w.apply(state.tr.setSelection(TextSelection.create(state.doc, r.pos + 2 + offset))); },
+  };
+  return w;
+}
+const fresh = (st: EditorState, t = '') => st.schema.nodes.block!.create(null, st.schema.nodes.line!.create(null, t ? st.schema.text(t) : null));
+function settled(store: Store, w: ReturnType<typeof editing>, msg = '') {
+  w.save();
+  assert.deepEqual(dbView(store), pageView(store, w.rows()), `the database shows what the page shows ${msg}`);
+  assert.deepEqual(planSave(w.saved, readRows(w.state.doc)).batch.ops, [], `nothing left to save ${msg}`);
+}
+
+test('a save not waited for: a new block typed in meanwhile gets its id, and the words typed after the save are the next save\'s one edit', () => {
+  const { store, ids } = seeded();
+  const w = editing(store);
+  w.apply(w.state.tr.insert(w.line('最后一句').pos + w.state.doc.nodeAt(w.line('最后一句').pos)!.nodeSize, fresh(w.state, '新')));
+  assert.deepEqual(w.send().batch.ops.map((o) => o.kind), ['add']);
+  w.apply(w.state.tr.insertText('的', w.line('新').pos + 3)); // typed while it was out
+  w.apply(w.state.tr.insert(w.line('甲乙丙丁').pos, fresh(w.state, '上'))); // and a block above it, so it moved down
+  const after = w.arrive();
+  const id = [...after.created.values()][0]!.id;
+  assert.equal(w.line('新的').blockId, id, 'the id lands on the block it was written for, where it is now');
+  assert.equal(w.line('上').blockId, null);
+  const next = planSave(w.saved, readRows(w.state.doc)).batch.ops;
+  assert.deepEqual(next.map((o) => o.kind).sort(), ['add', 'edit']);
+  assert.deepEqual(next.find((o) => o.kind === 'edit'), { kind: 'edit', id, rev: 1, text: '新的' });
+  settled(store, w);
+  assert.equal(store.get(ids.z!)!.deletedAt, null);
+});
+
+test('a save not waited for: a new block made a to-do, indented or moved meanwhile still gets its id', () => {
+  for (const change of ['type', 'indent', 'down', 'outdent'] as const) {
+    const { store } = seeded();
+    const w = editing(store);
+    const p = w.line('子一');
+    w.apply(w.state.tr.insert(p.pos + w.state.doc.nodeAt(p.pos)!.nodeSize, fresh(w.state, '新')));
+    w.send();
+    w.caret('新');
+    if (change === 'type') w.apply(setType(w.state.tr, w.line('新').pos, { kind: 'todo', done: false }));
+    else w.run(change === 'indent' ? indent : change === 'down' ? moveDown : outdent);
+    const id = [...w.arrive().created.values()][0]!.id;
+    assert.equal(w.line('新').blockId, id, change);
+    assert.ok(planSave(w.saved, readRows(w.state.doc)).batch.ops.every((o) => o.kind !== 'add' && o.kind !== 'delete'), `${change}: it is changed or moved, not written again`);
+    settled(store, w, change);
+  }
+});
+
+test('a save not waited for: a new block deleted, or joined onto the line above, meanwhile gets no id, and the next save deletes what was written', () => {
+  for (const change of ['delete', 'join'] as const) {
+    const { store } = seeded();
+    const w = editing(store);
+    const z = w.line('最后一句');
+    w.apply(w.state.tr.insert(z.pos + w.state.doc.nodeAt(z.pos)!.nodeSize, fresh(w.state, '新')));
+    w.send();
+    const n = w.line('新');
+    if (change === 'delete') w.apply(w.state.tr.delete(n.pos, n.pos + w.state.doc.nodeAt(n.pos)!.nodeSize));
+    else w.apply(w.state.tr.delete(w.line('最后一句').pos + 2 + '最后一句'.length, n.pos + 2));
+    w.arrive();
+    assert.ok(readRows(w.state.doc).every((r) => r.blockId !== null), change);
+    assert.deepEqual(planSave(w.saved, readRows(w.state.doc)).batch.ops.map((o) => o.kind), change === 'delete' ? ['delete'] : ['edit', 'delete']);
+    settled(store, w, change);
+  }
+});
+
+test('a save not waited for, the editor having lost track meanwhile: no id is placed, and the next save writes the block again and deletes the first copy', () => {
+  const { store } = seeded();
+  const w = editing(store);
+  const z = w.line('最后一句');
+  w.apply(w.state.tr.insert(z.pos + w.state.doc.nodeAt(z.pos)!.nodeSize, fresh(w.state, '新')));
+  w.send();
+  w.arrive(true);
+  assert.equal(w.line('新').blockId, null);
+  assert.deepEqual(planSave(w.saved, readRows(w.state.doc)).batch.ops.map((o) => o.kind), ['add', 'delete']);
+  settled(store, w);
+});
+
+test('a save not waited for: a block refused for a stale rev is marked 未存 where it is when the answer comes', () => {
+  const { store, ids } = seeded();
+  const w = editing(store);
+  const a = w.line('甲乙丙丁');
+  w.apply(w.state.tr.insertText('戊', a.pos + 2 + 4));
+  store.update(ids.a!, 1, { content: text('别处改的') }); // changed elsewhere first
+  w.send();
+  w.apply(w.state.tr.insert(0, fresh(w.state, '上'))); // it moved down meanwhile
+  const after = w.arrive();
+  assert.equal(after.failedRows.length, 1);
+  const marked = (w.landed!.getMeta(unsavedKey) as DecorationSet).find();
+  assert.deepEqual(marked.map((d) => d.from), [w.line('甲乙丙丁戊').pos], 'the mark is on that block, where it is now');
+  assert.equal(plainText(store.get(ids.a!)!.content), '别处改的', 'not overwritten');
+});
+
+// A random change, made as the editor makes it: real transactions and the
+// page's own commands. False if it could not be made here.
+function randomChange(w: ReturnType<typeof editing>, rnd: (n: number) => number, word: { n: number }): boolean {
+  const st = w.state;
+  const rows = readRows(st.doc);
+  const r = rows[rnd(rows.length)]!;
+  const node = st.doc.nodeAt(r.pos)!;
+  const lineEnd = r.pos + 2 + node.firstChild!.content.size;
+  const blank = { type: st.schema.nodes.block!, attrs: { blockId: null, createdAt: null, blockType: null } };
+  const at = (k: number) => r.pos + 2 + Math.min(k, node.firstChild!.content.size);
+  const caret = () => w.apply(st.tr.setSelection(TextSelection.create(st.doc, at(rnd(node.firstChild!.content.size + 1)))));
+  try {
+    switch (rnd(13)) {
+      case 0: case 1: w.apply(st.tr.insertText(`字${word.n++}`, at(rnd(r.text.length + 1)))); return true; // typing
+      case 2: w.apply(st.tr.split(at(rnd(r.text.length + 1)), 2, [blank, { type: st.schema.nodes.line! }])); return true; // Enter in the line
+      case 3: w.apply(st.tr.insert(r.pos, fresh(st, rnd(2) ? `上${word.n++}` : ''))); return true; // Enter at the start
+      case 4: w.apply(st.tr.insert(r.pos + 1 + node.firstChild!.nodeSize, fresh(st, `子${word.n++}`))); return true; // a new first child
+      case 5: { // Backspace at the start: onto the line above
+        const i = rows.indexOf(r);
+        if (i === 0) return false;
+        const prev = rows[i - 1]!;
+        w.apply(st.tr.delete(prev.pos + 2 + st.doc.nodeAt(prev.pos)!.firstChild!.content.size, r.pos + 2));
+        return true;
+      }
+      case 6: if (st.doc.childCount < 2 && r.depth === 0) return false; w.apply(st.tr.delete(r.pos, r.pos + node.nodeSize)); return true; // delete with what is under it
+      case 7: caret(); return w.run([indent, outdent, moveUp, moveDown][rnd(4)]!);
+      case 8: { // a kind, or plain text again
+        const types: (BlockType | null)[] = [null, { kind: 'heading', level: 2 }, { kind: 'todo', done: false }, { kind: 'todo', done: true }, { kind: 'quote' }];
+        w.apply(setType(st.tr, r.pos, types[rnd(types.length)]!));
+        return true;
+      }
+      case 9: { // dragged before another block (not into itself)
+        const to = rows[rnd(rows.length)]!.pos;
+        if (to >= r.pos && to < r.pos + node.nodeSize) return false;
+        const tr = st.tr;
+        if (!moveBlock(tr, r.pos, to)) return false;
+        w.apply(tr);
+        return true;
+      }
+      case 10: return w.run(undo);
+      case 11: return w.run(redo);
+      default: w.apply(st.tr.delete(at(0), lineEnd).insertText(`改${word.n++}`, at(0))); return true; // the line typed over
+    }
+  } catch {
+    return false; // a step this document refuses
+  }
+}
+
+test('random editing while saves are out: whatever changes before an answer comes back, the database ends up showing exactly what the page shows', () => {
+  const rnd = generator(2468);
+  let landed = 0, lost = 0;
+  for (let round = 0; round < 300; round++) {
+    const store = round % 2 ? deepSeeded() : seeded().store;
+    const w = editing(store);
+    const word = { n: 0 };
+    let out = false;
+    let meanwhile = 0;
+    for (let step = 0; step < 40; step++) {
+      randomChange(w, rnd, word);
+      assert.doesNotThrow(() => w.state.doc.check());
+      if (!out && rnd(3) === 0) {
+        const adds = w.send().batch.ops.filter((o) => o.kind === 'add').length;
+        out = true;
+        meanwhile = rnd(4);
+        if (adds === 0) meanwhile = 0;
+      } else if (out && meanwhile-- <= 0) {
+        const after = w.arrive();
+        out = false;
+        landed += after.created.size;
+        lost += [...after.created.values()].filter((c) => !readRows(w.state.doc).some((r) => r.blockId === c.id)).length;
+        if (rnd(4) === 0) settled(store, w, `(round ${round}, step ${step})`);
+      }
+    }
+    if (out) w.arrive();
+    settled(store, w, `(round ${round}, end)`);
+  }
+  // A block placed nowhere is one deleted, joined or dragged while its save was out (or undone).
+  assert.ok(landed > 500, `${landed} new blocks written while the page kept changing`);
+  assert.ok(lost < landed / 3, `${lost} of ${landed} found no block to land on`);
 });

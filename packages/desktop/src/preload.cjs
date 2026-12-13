@@ -7,8 +7,12 @@ contextBridge.exposeInMainWorld('wastebook', {
   before: (id) => ipcRenderer.invoke('page:before', id),
   /** The rows just below block `id`: { parent, rows, atBottom }. */
   after: (id) => ipcRenderer.invoke('page:after', id),
-  /** Write the page's changes: { ops: [...] } in, what was done out. Waits for the answer. */
-  save: (batch) => ipcRenderer.sendSync('page:save', batch),
+  /** Write the page's changes: { ops: [...] } in, what was done out, when done. `seq` names this save for `settle`. */
+  save: (batch, seq) => ipcRenderer.invoke('page:save', batch, seq),
+  /** The same, waiting for the answer: on close, and before folding, jumping or answering. */
+  saveNow: (batch) => ipcRenderer.sendSync('page:saveNow', batch),
+  /** The answer to save `seq`, sent and not answered yet (main has written it: it reads messages in order). Waits for the answer. */
+  settle: (seq) => ipcRenderer.sendSync('page:settle', seq),
   /** Fold or unfold a block: { id, collapsed, fit } in; { ok, below } or { ok: false, reason } out. Waits for the answer. */
   fold: (req) => ipcRenderer.sendSync('page:fold', req),
   // Step 17: links and references.

@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store, systemZone } from '@wastebook/core';
 import { imageFile, ImageError, parseBytes, putImage } from './images.ts';
-import { APPEARANCES, THEMES, type AgentId, type Command, type ImageType, type PutImage, type Settings } from './rows.ts';
+import { APPEARANCES, THEMES, type AgentId, type Command, type ImageType, type PutImage, type SaveResult, type Settings } from './rows.ts';
 import { loadLocal, parsePatch, saveLocal, type LocalSettings } from './settings.ts';
 import { appOf, installSkill, parseAgent, skillFolders, skillStatus, type SkillSource } from './skill.ts';
 import { CHUNK_ROWS, dayStarts, foldRequest, openLink, pageAfter, pageAround, pageBefore, parseAnchor, parseFold, parseId, parseIds, refCounts, referrersOf, refTargets, searchBlocks } from './page.ts';
@@ -32,6 +32,8 @@ export type OpenOptions = {
   skills?: Record<AgentId, string>;
   /** How often, in ms, to look whether the panel changed (step 22). Default 2000; the window tests give less. */
   panelEvery?: number;
+  /** Answer each routine save this many ms after writing it (the window tests: a save still out when the window closes or folds). Default 0. */
+  lateSaves?: number;
 };
 
 // The window asks for images by name at wb-file://img/<name> (step 18c): the
@@ -192,16 +194,31 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
   }
   ipcMain.handle('page:before', (_e, id: unknown) => pageBefore(store, parseAnchor(id), CHUNK_ROWS));
   ipcMain.handle('page:after', (_e, id: unknown) => pageAfter(store, parseAnchor(id), CHUNK_ROWS));
-  // Synchronous on purpose: the page waits the millisecond or so a save takes,
-  // so it never edits while a save is in flight, and a save started as the
-  // window closes is finished before it goes. It must always answer, or the
-  // page would wait forever.
-  ipcMain.on('page:save', (e, batch: unknown) => {
+  // Saving. The routine save is answered when written (`page:save`); the
+  // page keeps typing meanwhile and puts the answer in when it comes
+  // (autosave.ts). Main reads the page's messages in the order they were
+  // sent, so by the time a synchronous message arrives every save sent
+  // before it is written: `page:settle` hands back the answer to the last
+  // one, for a page that cannot wait for it (closing, or about to fold,
+  // jump or answer), which then saves the rest with `page:saveNow`. The
+  // synchronous ones must always answer, or the page would wait forever.
+  const save = (batch: unknown): SaveResult => {
     try {
-      e.returnValue = applySave(store, parseBatch(batch));
+      return applySave(store, parseBatch(batch));
     } catch (err) {
-      e.returnValue = { ok: false, error: (err as Error).message };
+      return { ok: false, error: (err as Error).message };
     }
+  };
+  let lastSave: { seq: number; result: SaveResult } | null = null;
+  ipcMain.handle('page:save', async (_e, batch: unknown, seq: unknown) => {
+    const result = save(batch); // written now, before any later message is read
+    lastSave = Number.isSafeInteger(seq) ? { seq: seq as number, result } : null;
+    if (opts.lateSaves) await new Promise((done) => setTimeout(done, opts.lateSaves));
+    return result;
+  });
+  ipcMain.on('page:saveNow', (e, batch: unknown) => { e.returnValue = save(batch); });
+  ipcMain.on('page:settle', (e, seq: unknown) => {
+    e.returnValue = lastSave !== null && lastSave.seq === seq ? lastSave.result : { ok: false, error: `save ${String(seq)} not found` };
   });
 
   // Step 17: links and references. Reading only, except `page:around`.

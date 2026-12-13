@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { existsSync, mkdtempSync, readlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { Store, handIn, lastLseq, text, uuidv7, respond, comment, type HandIn } from '@wastebook/core';
+import { Store, handIn, lastLseq, plainText, text, uuidv7, respond, comment, type HandIn } from '@wastebook/core';
 
 // These open the real Electron window on a scratch database and act on it
 // like a person: real key events, real typed text. Electron needs a screen:
@@ -32,7 +32,7 @@ type Seen = { bars: Bar[]; days: string[]; rows: Row[]; types: string[]; lineHei
   db: string[] }; // the database, read by a second connection just before the window closes
 
 let built = false;
-async function open(db: string, actions: unknown[] = []): Promise<Seen> {
+async function open(db: string, actions: unknown[] = [], lateSaves = 0): Promise<Seen> {
   if (!built) {
     const { build } = await import('vite'); // the page the window loads is Vite's output
     await build({ configFile: new URL('../vite.config.ts', import.meta.url).pathname, logLevel: 'warn' });
@@ -41,7 +41,7 @@ async function open(db: string, actions: unknown[] = []): Promise<Seen> {
   const electron = createRequire(import.meta.url)('electron') as string; // the path to the Electron binary
   const smoke = new URL('./smoke-main.ts', import.meta.url).pathname;
   const out = execFileSync(electron, [smoke], {
-    env: { ...process.env, WASTEBOOK_DB: db, WASTEBOOK_ACTIONS: JSON.stringify(actions) },
+    env: { ...process.env, WASTEBOOK_DB: db, WASTEBOOK_ACTIONS: JSON.stringify(actions), WASTEBOOK_LATE_SAVES: String(lateSaves) },
     encoding: 'utf8',
     timeout: 30_000,
   });
@@ -79,7 +79,7 @@ test('the window shows the bottom of the page in an editor, nested, and the page
   assert.equal(seen.atBottom, true, 'opens at the bottom, where you left off');
   assert.equal(seen.focusedAtOpen, true, 'ready to type at once');
   assert.equal(seen.notice, '', 'nothing to warn about');
-  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'onSettings', 'onCommand', 'onInsertImage'] });
+  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'onSettings', 'onCommand', 'onInsertImage'] });
 });
 
 test('typing goes into the line; Enter at the end starts a new block below', { skip }, async () => {
@@ -229,6 +229,36 @@ test('closing the window saves what was typed just before', { skip }, async () =
   assert.deepEqual(seen.db, ['早上'], 'not saved yet when the window starts closing');
   const after = new Store(db);
   assert.deepEqual(after.outline(after.tail(10)).map((r) => r.block.content), [text('早上，然后马上关窗口'), text('最后一句')]);
+  after.close();
+});
+
+test('closing the window while a save is out: its answer is taken in first, so nothing is written twice, and what was typed after it is saved too', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('早上'), { now: at(6, 8, 0) });
+  store.close();
+  // Main answers each routine save 5 s after writing it: the window closes while the first is out.
+  const seen = await open(db, [{ caret: 0, at: 'end' }, { key: 'Enter' }, { type: '新的一句' }, { key: 'Enter' }, { type: '第二句' }, { wait: 700 }, { type: '，又打了几个字' }, { key: 'Enter' }, { type: '第三句' }], 5000);
+  assert.deepEqual(seen.db, ['早上', '新的一句', '第二句'], 'the routine save was written, its answer not back yet');
+  assert.deepEqual(view(seen.rows), ['早上', '新的一句', '第二句，又打了几个字', '第三句']);
+  assert.deepEqual(seen.rows.map((r) => r.id === null), [false, true, true, true], 'no ids on the page yet');
+  const after = new Store(db);
+  assert.deepEqual(after.outline(after.tail(10)).map((r) => r.block.content), [text('早上'), text('新的一句'), text('第二句，又打了几个字'), text('第三句')], 'each block once');
+  after.close();
+});
+
+test('folding while a save is out: the answer is taken in, the rest saved, then it folds', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('父'), { now: at(6, 8, 0) });
+  store.add(text('后面'), { now: at(6, 8, 1) });
+  store.close();
+  const seen = await open(db, [{ caret: 0, at: 'end' }, { key: 'Enter' }, { key: 'Tab' }, { type: '子' }, { wait: 700 }, { type: '女' }, { caret: 0, at: 'end' }, { key: 'Up', meta: true }], 5000);
+  assert.deepEqual(view(seen.rows), ['父', '后面']);
+  assert.deepEqual(seen.folded, [{ text: '父', holds: 0 }]);
+  assert.equal(seen.notice, '');
+  const after = new Store(db);
+  const p = after.outline(after.tail(10))[0]!.block;
+  assert.equal(p.collapsed, true);
+  assert.deepEqual(after.outline(after.tail(10), { insideFolded: true }).map((r) => `${'  '.repeat(r.depth)}${plainText(r.block.content)}`), ['父', '  子女', '后面'], 'the child once, with what was typed after its save');
   after.close();
 });
 
@@ -519,7 +549,7 @@ test('in development the window loads the page from Vite\'s server; when the pag
     assert.equal(seen.urlAtEnd, url, 'and went nowhere else, not even elsewhere on the dev server');
     assert.equal(seen.rows.at(-1)!.text, '第 4 句，刷新前刚打的', 'after the reload, it is on the page: it was saved as the page went');
     assert.equal(seen.db.at(-1), '第 4 句，刷新前刚打的');
-    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
+    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
     assert.deepEqual(seen.logs.filter((l) => /Content.Security.Policy|Refused/i.test(l)), [], 'nothing the CSP had to refuse');
   } finally {
     await server.close();

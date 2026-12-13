@@ -29,7 +29,9 @@ declare global {
     wastebook: {
       before(id: string | null): Promise<PageChunk>;
       after(id: string | null): Promise<PageBelow>;
-      save(batch: SaveBatch): SaveResult;
+      save(batch: SaveBatch, seq: number): Promise<SaveResult>;
+      saveNow(batch: SaveBatch): SaveResult;
+      settle(seq: number): SaveResult;
       fold(req: FoldRequest): FoldResult;
       // Step 17: links and references.
       openLink(url: string): Promise<boolean>;
@@ -152,7 +154,7 @@ async function start(): Promise<void> {
     const writing = <R>(send: (req: R) => AnswerResult) => {
       const go = (req: R): void => {
         if (editor.view.composing) { editor.view.dom.addEventListener('compositionend', () => setTimeout(() => go(req)), { once: true }); return; }
-        autosave.flush();
+        autosave.flushNow();
         const r = send(req);
         if (!r.ok) { warn(NOT_ANSWERED[r.reason]); void api.panel().then((p) => panel.show(p)); return; } // what changed meanwhile, shown
         panel.show(r.panel);
@@ -168,7 +170,7 @@ async function start(): Promise<void> {
     follow.act = (req) => acting?.(req);
     follow.jump = (id) => refs.jump?.(id) ?? false;
     follow.panel = () => panel.current();
-    follow.flush = () => autosave.flush();
+    follow.flush = () => autosave.flushNow();
     follow.reveal = (item) => panel.reveal(item);
     // Step 25b: 还没完 on an item's card (the panel no longer has it): written as on the panel, then the panel opens at it.
     follow.reopen = (item) => { answering?.({ item, answer: 'not_done' }); panel.reveal(item); };
@@ -178,7 +180,7 @@ async function start(): Promise<void> {
     // through where it is (if loaded), outside undo, and autosave knows it as saved.
     withdrawing = (req) => {
       if (editor.view.composing) { editor.view.dom.addEventListener('compositionend', () => setTimeout(() => withdrawing!(req)), { once: true }); return; }
-      autosave.flush();
+      autosave.flushNow();
       const r = api.withdraw(req);
       if (!r.ok) { warn(NOT_WITHDRAWN); void api.panel().then((p) => panel.show(p)); return; }
       panel.show(r.panel);
