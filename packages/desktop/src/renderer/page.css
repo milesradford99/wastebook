@@ -290,6 +290,18 @@ main {
 [data-theme="craft"] main { margin-top: calc(var(--top-h) + 12px); padding-top: 16px; border-radius: var(--page-radius) var(--page-radius) 0 0; box-shadow: var(--page-shadow); }
 /* Loading rows above keeps the screen still by measuring and scrolling itself (load.ts): only one thing moves the screen. */
 html { overflow-anchor: none; scroll-padding-top: var(--top-h); } /* what the browser scrolls into view (a jump centres its block) is placed in the page's part, below the top bar and the panel */
+/* --top-h changes each time the panel comes or goes (panel.ts). Inherited,
+   as custom properties are, a change restyled every element of the page and
+   the panel (about 3,000, 6 ms in the click's frame); registered as not
+   inherited, only the elements below that ask for it are restyled. Anything
+   new that reads it must ask for it here, along with every ancestor up to body. */
+@property --top-h { syntax: '<length>'; inherits: false; initial-value: 38px; }
+body, body > main, body > .topbar, body > .path, body > .notice, body > .day-rail { --top-h: inherit; }
+/* The page, the path and the panel move with the panel's edge (on the
+   compositor, panel.ts). Each is a layer of its own for good: made one only
+   for a slide, the whole page was painted again as it started and as it
+   ended. Nothing fixed sits inside them (menus and boxes go on body). */
+main, .path, .topbar > .pane { will-change: transform; }
 /* No scrollbars anywhere (step 18c, asked for at its review): the day rail
    on the right is how you find your place. Scrolling still works; with no
    scrollbar taking room, the centred column never moves sideways when the
@@ -879,6 +891,10 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   display: flex;
   flex-direction: column;
   user-select: none;
+  /* Its size never follows what it holds: laying out the panel (shown, or
+     measured while hidden) stops here and leaves the page alone. Not paint:
+     the hairline's 12px and the grip hang below it. */
+  contain: size layout style;
 }
 .topbar > .bar {
   flex: none;
@@ -1198,7 +1214,13 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
      it, so it needs none; and the property is inherited, so no-drag here was
      one more region for every row, and while sliding it lay under the bar. */
 }
-.topbar > .pane[hidden] { display: none; }
+/* Hidden, it keeps its layout (perf-feel): with display: none every showing
+   built its 4,000 boxes again, 15 ms before the first frame could move.
+   Hidden this way its boxes are kept, and laid out again only when shown:
+   it takes no room (the bar takes the top bar's whole height), is not
+   seen, read out or hit. Not visibility: inherited, it restyled all 2,600
+   elements each time (4 ms). */
+.topbar > .pane[hidden] { content-visibility: hidden; border-bottom-width: 0; }
 /* While its edge slides (panel.ts), the panel keeps one height out of the flow and is moved, rows and all, under the bar: transforms only, no layout (step 23's fourth round). */
 .topbar > .pane.sliding { position: absolute; top: var(--bar-h); left: 0; right: 0; flex: none; will-change: transform; box-sizing: border-box; } /* border-box: the height it is given counts its hairline, as in the flow (step 25b: it was a pixel taller while sliding, and hopped up by one at the end) */
 .pane .list {

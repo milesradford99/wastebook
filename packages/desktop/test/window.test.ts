@@ -17,7 +17,7 @@ type Peek = { paneBg: string; pageBg: string; paneEdge: string; button: string; 
 type Box = { top: number; bottom: number; left: number; right: number };
 type Crumb = { depth: number; time: string; text: string };
 type Bar = { whilePressed?: boolean; shown?: boolean; side?: 'above' | 'below' | null; pressed?: string[]; disabled?: string[]; selected?: string; focused?: boolean; clear?: boolean; centred?: boolean; inWindow?: boolean; underPath?: boolean };
-type Seen = { bars: Bar[]; days: string[]; rows: Row[]; types: string[]; lineHeights: number[]; marked: string[]; stubs: string[]; editing: string[]; indents: number[]; folded: { text: string; holds: number }[]; bullets: { text: string; kind: 'folded' | 'open' | 'leaf'; ring: boolean }[]; toggles: { text: string; state: 'open' | 'closed'; shown: boolean; left: boolean }[]; path: Crumb[]; pathBottom: number; topRow: string | null; images: number; scrollY: number; atBottom: boolean; notice: string;
+type Seen = { bars: Bar[]; days: string[]; rows: Row[]; types: string[]; lineHeights: number[]; marked: string[]; stubs: string[]; editing: string[]; indents: number[]; folded: { text: string; holds: number }[]; bullets: { text: string; kind: 'folded' | 'open' | 'leaf'; ring: boolean }[]; toggles: { text: string; state: 'open' | 'closed'; shown: boolean; left: boolean }[]; path: Crumb[]; pathBottom: number; pathTop: number; topEdge: number; topRow: string | null; images: number; scrollY: number; atBottom: boolean; notice: string;
   focusedAtOpen: boolean; page: { require: string; process: string; api: string[] };
   scrolls: { id: string; before: number; after: number }[];
   sweep: { stops: number; misses: unknown[] };
@@ -341,6 +341,28 @@ test('reading inside a block whose line has scrolled away: a path at the top sho
 
   const top = await open(db, [{ scrollTo: 0 }]);
   assert.deepEqual(top.path, [], 'at the top every line is in view: no path');
+});
+
+test('the panel\'s edge dragged up or down: the path hangs from it, for the row now under it', { skip }, async () => {
+  // Found after trying perf-feel (2026-12-13): dragged up, the path stayed
+  // where the edge had been, floating over the page. It moved only on a
+  // scroll, which dragging down often caused and dragging up never did.
+  const { db, store } = scratch();
+  for (let i = 0; i < 20; i++) store.add(text(`没勾的待办 ${i}`), { kind: 'todo', props: { done: false }, now: at(5, 7, i) }); // more than the panel's share holds
+  const a = store.add(text('项目 A'), { now: at(5, 9, 0) });
+  const b = store.add(text('第二层'), { parent: a.id, now: at(5, 9, 1) });
+  for (let i = 0; i < 80; i++) store.add(text(`第 ${i} 条`), { parent: b.id, now: at(5, 10, 0) + i * 1000 });
+  for (let i = 0; i < 40; i++) store.add(text(`后面第 ${i} 句`), { now: at(5, 11, 0) + i * 1000 });
+  store.close();
+  // In the middle of the page, so the page has room to stay where it is (at its end, a shorter top let the browser scroll it, and the path followed the scroll).
+  for (const to of [250, 520]) {
+    const seen = await open(db, [{ peek: true }, { scrollTo: 900 }, { grip: to }]);
+    assert.equal(seen.panels[0]!.open, true, 'the panel is shown');
+    assert.ok(Math.abs(seen.topEdge - to) <= 2, `its edge went where it was dragged (${seen.topEdge}, to ${to}; it was at ${seen.panels[0]!.topBottom})`);
+    assert.equal(seen.pathTop, seen.topEdge, `dragged to ${to}: the path starts at the edge`);
+    assert.deepEqual(seen.path.map((c) => c.text), ['项目 A', '第二层'], 'and is for the row under it');
+    assert.match(seen.topRow ?? '', /^第 \d+ 条$/);
+  }
 });
 
 test('anywhere on the page, the path holds every block the row just below it sits in', { skip }, async () => {

@@ -16,6 +16,7 @@
     "desktop": "npm run -s build:renderer && electron packages/desktop",
     "dev": "node packages/desktop/dev.ts",
     "demo": "node packages/desktop/demo.ts",
+    "perf": "node packages/desktop/perf.ts",
     "build:renderer": "vite build --config packages/desktop/vite.config.ts",
     "package": "node packages/desktop/package.ts"
   },

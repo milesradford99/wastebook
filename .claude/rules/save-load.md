@@ -33,6 +33,8 @@ paths:
 ## The path bar (path.ts)
 
 - Fixed at the top under the top bar: the lines of the blocks the row just below it sits in (`pathAt`), outermost first, laid out like the page. Never shifts the page. Crumbs have class `crumb`, never `stub`.
+- It hangs from the top bar's bottom (the panel's edge) and the notice's, and follows them in the same frame (a `ResizeObserver` on both), not only on scroll: found after trying perf-feel, the panel's edge dragged up left it floating where the edge had been.
+- Cheap per frame (perf-feel): the row under it is the line across that height, found by halving the lines' boxes (lines run to the column's edge, in page order); the page is hit-tested only between lines, one hit before the list that looks through. Tries are not drawn: a crumb's height and the box's round them are learned from the last draw (drawn and measured again if a guess was wrong). An edit made wholly of replacements after where it was last read from (`upTo`: the row's line's end) leaves it alone; any other step reads it again.
 - Solid (`--path-bg`), never see-through, at `z-index: 2`. Its height is its crumbs plus the 1px rule, no padding: `startPath` settles the path by the rows that height uncovers, and the sweep test fails with any other height.
 
 ## Folding

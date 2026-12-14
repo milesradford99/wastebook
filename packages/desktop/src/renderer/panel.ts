@@ -255,17 +255,27 @@ export type PanelActs = { answer(req: AnswerRequest): void; withdraw(req: Withdr
 
 /**
  * How far along a slide of the panel's edge is, at `u` (0 to 1) of
- * `SLIDE_MS`: an ease-out (quartic), fast at first and slowing into its
- * place, never past it. Found in 0.18.3 (steps 24 and 25): the spring of
- * step 23's third round went 1.5% past its place, and since the panel keeps
- * one height while it slides, going past opened a gap under the bar where
- * the page showed through. Forward only, and exactly 1 at u = 1.
+ * `SLIDE_MS`: the curve `cubic-bezier(0.32, 0.72, 0, 1)`, a drawer's ease-out
+ * (decided after trying perf-feel, 2026-12-13: the quartic of 420 ms went
+ * four tenths of the way in its first 50 ms and then crept for 300, which
+ * read as stiff). It starts less abruptly and settles sooner. Never past its
+ * place. Found in 0.18.3 (steps 24 and 25): the spring of step 23's third
+ * round went 1.5% past its place, and since the panel keeps one height
+ * while it slides, going past opened a gap under the bar where the page
+ * showed through. Forward only, and exactly 1 at u = 1.
  */
 export function ease(u: number): number {
+  if (u <= 0) return 0;
   if (u >= 1) return 1;
-  return 1 - (1 - u) ** 4;
+  // The curve's x and y at t, for control points (0.32, 0.72) and (0, 1).
+  const x = (t: number) => 3 * (1 - t) ** 2 * t * 0.32 + t ** 3;
+  const y = (t: number) => 3 * (1 - t) ** 2 * t * 0.72 + 3 * (1 - t) * t ** 2 + t ** 3;
+  // x rises with t: find the t where x is u by halving.
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (x(mid) < u) lo = mid; else hi = mid; }
+  return Math.min(1, y((lo + hi) / 2));
 }
-export const SLIDE_MS = 420;
+export const SLIDE_MS = 260;
 const CARET_ROOM = 24; // px kept under the caret's line when the panel pushes the page down
 
 export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: (id: string) => boolean, acts: PanelActs): { button: HTMLButtonElement; redraw(): void; update(s: Settings): void; show(p: Panel): void; current(): Panel; reveal(item: string): boolean } {
@@ -290,10 +300,10 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
 
   let shown = first;
   let s = settings;
-  let at = bar.offsetHeight; // where its edge is seen, in px (between two heights while it slides; --top-h is already the end's then)
+  let at = bar.offsetHeight; // where its edge is seen, in px, as of the last slide's end or stop (--top-h is already the end's while it slides)
   let placed = false; // the first placing comes before the page has anything to move
   // riders: what moves with the edge on its frames (step 25b: a box of an item's blocks growing), called with how far along it is.
-  let sliding: { goal: number; stop(): void; riders: ((e: number) => void)[] } | null = null;
+  let sliding: { goal: number; stop(): void; ride(r: (e: number) => void): void } | null = null;
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
   const setTop = (h: number) => root.style.setProperty('--top-h', `${h}px`); // CSSOM, which the CSP allows
 
@@ -334,19 +344,25 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     list.style.transform = to?.rows ? `translateY(${to.rows}px)` : '';
     list.style.clipPath = to?.rows ? `inset(0 0 ${to.rows}px 0)` : '';
     page.style.transform = to && to.page ? `translateY(${to.page}px)` : '';
-    page.style.willChange = to ? 'transform' : '';
     if (path) path.style.transform = to && to.path ? `translateY(${to.path}px)` : '';
     if (!to) pane.style.height = '';
   };
   // From where it is to `goal` on the ease (step 23's fourth round: it
   // dropped frames). The layout jumps to the end at once, the one layout of
-  // the slide; then each frame only moves what is seen with transforms, so a
-  // frame is drawn without laying out or painting the page again. The page
+  // the slide; then only what is seen moves, with transforms. The page
   // moves with the edge until it has moved as far as the end puts it (never
   // further: the caret's line stays in sight; at the page's end it stays).
   // Shown before and after (a draft block grown or gone, blocks opened or
   // closed: step 25b, where it jumped), its rows hold still and only its
   // edge moves; coming or going, its rows ride on the edge.
+  //
+  // Coming or going, the transforms are handed to the compositor as one
+  // animation per element (`perf-feel`: driven from the page's frames, half
+  // of a slide's frames at 120 Hz went out without the page's part, and the
+  // panel stood still on them). The compositor moves them on every frame
+  // whatever the page is doing. Shown before and after, the rows' clip
+  // changes too, which the compositor cannot run: those slides keep
+  // stepping on the page's frames.
   const slide = (goal: number, show: boolean, inPlace = false) => {
     const content = (page.firstElementChild as HTMLElement | null) ?? page;
     const bar0 = bar.offsetHeight, h0 = at;
@@ -362,26 +378,78 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     const full = Math.max(h0, goal) - bar0;
     pane.style.height = `${full}px`;
     pane.classList.add('sliding');
-    const t0 = performance.now();
-    let stopped = false;
-    const step = () => {
-      if (stopped) return;
-      const u = Math.min(1, (performance.now() - t0) / SLIDE_MS);
+    // Where the edge is, and what is lifted how far, at `u` of the way.
+    const when = (u: number) => {
       const h = u >= 1 ? goal : Math.max(bar0, h0 + (goal - h0) * ease(u));
-      for (const r of riders) r(ease(u));
       const so = Math.min(Math.max(h - h0, Math.min(0, moved)), Math.max(0, moved));
-      at = h;
-      if (u >= 1) { sliding = null; settle(show); return; }
-      lift({ pane: h - bar0 - full, page: so - moved, path: h - goal, ...(inPlace ? { rows: full - (h - bar0) } : {}) });
-      // A frame, or, where frames do not come (a window not on screen), a moment.
+      return { h, lift: { pane: h - bar0 - full, page: so - moved, path: h - goal, ...(inPlace ? { rows: full - (h - bar0) } : {}) } };
+    };
+    const t0 = performance.now();
+    const riders: ((e: number) => void)[] = [];
+    let done = false;
+    let anims: Animation[] = [];
+    const along = () => Math.min(1, (anims.length ? Number(anims[0]!.currentTime ?? 0) : performance.now() - t0) / SLIDE_MS);
+    const end = () => {
+      if (done) return;
+      done = true;
+      at = goal;
+      for (const r of riders) r(1);
+      sliding = null;
+      settle(show);
+      for (const a of anims) a.cancel(); // after settle: the layout is the end's, which is where they leave everything
+    };
+    // The riders (step 25b: a box of an item's blocks growing) change
+    // heights, so they need the page's frames; started only when one comes.
+    let riding = false;
+    const ride = () => {
+      if (done) return;
+      const e = ease(along());
+      for (const r of riders) r(e);
       let ran = false;
-      const go = () => { if (!ran) { ran = true; step(); } };
+      const go = () => { if (!ran) { ran = true; ride(); } };
       requestAnimationFrame(go);
       setTimeout(go, 50);
     };
-    const riders: ((e: number) => void)[] = [];
-    sliding = { goal, stop: () => { stopped = true; sliding = null; for (const r of riders) r(1); }, riders };
-    step();
+    const stop = () => {
+      if (done) return;
+      done = true;
+      const { h, lift: l } = when(along());
+      at = h;
+      for (const a of anims) a.cancel();
+      lift(l); // held where it is seen: the next slide starts from here
+      sliding = null;
+      for (const r of riders) r(1);
+    };
+    sliding = { goal, stop, ride: (r) => { riders.push(r); if (!riding && !inPlace) { riding = true; ride(); } } };
+    if (inPlace) {
+      const step = () => {
+        if (done) return;
+        const u = along();
+        const { h, lift: l } = when(u);
+        for (const r of riders) r(ease(u));
+        at = h;
+        if (u >= 1) { end(); return; }
+        lift(l);
+        // A frame, or, where frames do not come (a window not on screen), a moment.
+        let ran = false;
+        const go = () => { if (!ran) { ran = true; step(); } };
+        requestAnimationFrame(go);
+        setTimeout(go, 50);
+      };
+      step();
+      return;
+    }
+    const N = 40; // points on the curve; straight between them (the quartic's first tenth is the steepest: 1.6% of the way between two)
+    const marks = Array.from({ length: N + 1 }, (_, i) => when(i / N).lift);
+    const track = (el: HTMLElement | null, of: (l: { pane: number; page: number; path: number }) => number): Animation | null =>
+      el ? el.animate(marks.map((l, i) => ({ offset: i / N, transform: `translateY(${of(l)}px)` })), { duration: SLIDE_MS, easing: 'linear', fill: 'forwards' }) : null;
+    anims = [track(pane, (l) => l.pane), track(page, (l) => l.page), track(document.querySelector<HTMLElement>('.path'), (l) => l.path)].filter((a): a is Animation => a !== null);
+    // While it slides the edge is wherever the compositor has it; `at` is
+    // read only once it ends or is stopped.
+    void anims[0]!.finished.then(end, () => {});
+    // Where frames do not come (a window not on screen) the animations may
+    // not run: it ends on time all the same.
+    setTimeout(end, SLIDE_MS + 50);
   };
 
   // How tall it is with nothing scrolled away: its rows, the list's padding
@@ -617,7 +685,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     if (reduce.matches || from === to) return;
     if (sliding) {
       box.style.height = `${from}px`; // CSSOM, which the CSP allows
-      sliding.riders.push((e) => { box.style.height = e >= 1 ? '' : `${from + (to - from) * e}px`; });
+      sliding.ride((e) => { box.style.height = e >= 1 ? '' : `${from + (to - from) * e}px`; });
       return;
     }
     box.animate(Array.from({ length: 21 }, (_, i) => ({ height: `${from + (to - from) * ease(i / 20)}px` })), { duration: SLIDE_MS, easing: 'linear' });

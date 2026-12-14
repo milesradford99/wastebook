@@ -346,7 +346,9 @@ test('the panel comes and goes on an ease-out: fast at first, slowing into its p
   assert.equal(xs[100], 1, 'exactly there at the end');
   assert.ok(xs[25]! > 0.6, `more than half the way in the first quarter of the time (${xs[25]})`);
   for (let i = 1; i <= 100; i++) assert.ok(xs[i]! >= xs[i - 1]! && xs[i]! <= 1, 'only forward, never past its place');
-  assert.ok(xs[90]! > 0.999, 'all but settled well before the end');
+  assert.ok(xs[90]! > 0.998, `all but settled well before the end: within half a pixel of a 450px slide (${xs[90]})`);
+  // Decided after trying perf-feel (2026-12-13): the quartic was a third of the way there in the first tenth, and read as stiff.
+  assert.ok(xs[10]! < 0.3, `not most of the way at the very start (${xs[10]})`);
 });
 
 test('step 25b: an item\'s blocks, more than two, show the first and the last until opened', async () => {

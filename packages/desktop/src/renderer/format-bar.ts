@@ -101,7 +101,7 @@ export function startFormatBar(editor: Editor, bar: HTMLElement, covers: () => n
   let pressing = false; // the mouse is down in the editor: still selecting
   let dismissed: { from: number; to: number } | null = null; // Escape, for this selection
 
-  const hide = (): void => { bar.hidden = true; };
+  const hide = (): void => { if (!bar.hidden) bar.hidden = true; }; // every transaction comes here: setting it again restyled the page each keystroke
   const update = (): void => {
     const sel = view.state.selection;
     if (dismissed && (dismissed.from !== sel.from || dismissed.to !== sel.to)) dismissed = null;

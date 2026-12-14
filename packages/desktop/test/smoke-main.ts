@@ -1060,6 +1060,8 @@ app.whenReady().then(async () => {
     }),
     path: [...document.querySelectorAll('.path > .crumb')].map((c) => ({ depth: Number(c.dataset.depth), time: c.dataset.time, text: c.textContent })),
     pathBottom: document.querySelector('.path')?.getBoundingClientRect().bottom ?? 0,
+    pathTop: document.querySelector('.path')?.getBoundingClientRect().top ?? 0,
+    topEdge: document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0,
     // The first line whose bottom is below the path: the row you are reading at the top of the window.
     topRow: (() => { const y = document.querySelector('.path')?.getBoundingClientRect().bottom ?? 0;
       return lt([...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => l.getBoundingClientRect().bottom > y)) ?? null; })(),
