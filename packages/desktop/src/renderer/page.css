@@ -50,7 +50,7 @@
   --day-weight: 600;
   --day-ink: var(--ink);
   --day-align: left;
-  --day-rule: 1px solid var(--rule);
+  --day-rule: none;           /* look-surfaces (B, 2026-12-13): a day is told by its space, not a line under it */
   --time-opacity: 0.45;
   --radius: 4px;
   --bar-h: 38px;              /* the window's top bar */
@@ -58,13 +58,34 @@
   /* The path (and the top bar while the path shows): solid, so nothing on
      the page shows through it, and a shade off the page, just enough to tell
      it from the lines scrolling under it. From each theme's own colours. */
-  --path-bg: color-mix(in srgb, var(--page-bg) 96%, rgb(from var(--ink) r g b / 1)); /* the ink without its alpha: dark ink is see-through */
+  --path-bg: var(--raise-1);
   --path-ink: color-mix(in srgb, var(--ink) 82%, var(--path-bg));
   /* The panel (and the bar above it while it shows): a touch of the theme's
      own colour in the page's (C of four drawn, decided 2026-12-09 at steps
      24 and 25's second round: the ink's grey read as dirty), with a hairline
-     where they meet. Opaque: the colour without any alpha. Dark: more of it. */
-  --pane-bg: color-mix(in srgb, var(--bg) 96%, rgb(from var(--accent) r g b / 1));
+     where they meet. Opaque: the colour without any alpha. Dark: a lighter
+     shade of it, as anything above the page (look-surfaces). */
+  --pane-bg: color-mix(in oklch, var(--bg) 97%, rgb(from var(--accent) r g b / 1));
+  /*
+   * Look-surfaces (B of three drawn, chosen 2026-12-13, after Linear): one
+   * scale for everything that is the window's and not the page's, from each
+   * theme's own colours. Layers are told apart by how light they are, not by
+   * lines or colour: a shade off the page (`--raise-1`), the boxes over it
+   * (`--bar-bg`, lighter than the page when dark), and two lifts. A theme's
+   * `--radius` stays the page's own (tags, code, pictures).
+   */
+  --raise-1: color-mix(in oklch, var(--page-bg) 97%, rgb(from var(--ink) r g b / 1)); /* the ink without its alpha: dark ink is see-through */
+  --r-s: 4px;                 /* keys, small buttons */
+  --r-m: 6px;                 /* a row in a menu, a button in the bar */
+  --r-l: 10px;                /* menus, the format bar */
+  --r-xl: 12px;               /* search, settings */
+  --lift-1: 0 0 0 1px color-mix(in srgb, var(--ink) 9%, transparent), 0 4px 14px -4px rgb(0 0 0 / 0.14);
+  --lift-2: 0 0 0 1px color-mix(in srgb, var(--ink) 9%, transparent), 0 18px 48px -10px rgb(0 0 0 / 0.3);
+  --quick: 120ms;             /* under the pointer */
+  --enter: 180ms;             /* a box coming in */
+  --drawer: cubic-bezier(0.32, 0.72, 0, 1); /* the panel's curve, for boxes coming in too */
+  --chosen: color-mix(in srgb, var(--ink) 7%, transparent); /* the row a menu's keys are on: a shade, not the accent */
+  --dim: rgb(0 0 0 / 0.05);   /* the page behind search and settings */
 }
 /* Bear: Red Graphite. Avenir Next, red bullets, links and marks. */
 [data-theme="bear"] {
@@ -112,7 +133,6 @@
   --head-weight: 700;
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
   --day-weight: 700;
-  --day-rule: none;
   --radius: 6px;
 }
 /* Things: clean white, blue, rounded check boxes, bold day titles. */
@@ -158,7 +178,6 @@
   --font: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
   --day-size: 22px;
   --day-weight: 600;
-  --day-rule: none;
 }
 /* Apple Notes: SF, yellow, round check boxes, the date small and centred. */
 [data-theme="notes"] {
@@ -183,7 +202,6 @@
   --day-weight: 500;
   --day-ink: var(--muted);
   --day-align: center;
-  --day-rule: none;
   --radius: 6px;
 }
 @media (prefers-color-scheme: dark) {
@@ -202,37 +220,43 @@
     --note-bg: rgb(135 131 120 / 0.15);
     --code-ink: #ff7369;
     --warn: #ffb35c;
-    --bar-bg: #252525;
+    --bar-bg: color-mix(in oklch, var(--page-bg) 93%, white); /* above the page, so lighter; no more, or grey words in it read less than before (measured 2026-12-13) */
+    --raise-1: color-mix(in oklch, var(--page-bg) 94%, white);
+    --chosen: rgb(255 255 255 / 0.07);
+    --dim: rgb(0 0 0 / 0.3);
+    /* A lighter top edge and a dark ring: dark boxes are lifted by light, not shadow. */
+    --lift-1: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0 0 1px rgb(0 0 0 / 0.5), 0 6px 18px -4px rgb(0 0 0 / 0.5);
+    --lift-2: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 0 0 1px rgb(0 0 0 / 0.5), 0 24px 60px -10px rgb(0 0 0 / 0.6);
     --chrome-bg: rgb(25 25 25 / 0.86);
     --bullet: rgb(255 255 255 / 0.75);
     --check-line: rgb(255 255 255 / 0.6);
-    --pane-bg: color-mix(in srgb, var(--bg) 92%, rgb(from var(--accent) r g b / 1));
+    --pane-bg: color-mix(in oklch, var(--bg) 95%, color-mix(in oklch, white 50%, rgb(from var(--accent) r g b / 1)));
   }
   [data-theme="bear"] {
     --bullet: var(--accent); --code-ink: var(--accent);
     --bg: #1f2023; --ink: #d4d4d4; --muted: #8b8e92; --rule: #34363a; --accent: #e3605f;
     --selected: rgb(227 96 95 / 0.25); --editing: rgb(255 255 255 / 0.03); --note-bg: #2c2e32;
-    --bar-bg: #2a2c30; --chrome-bg: rgb(31 32 35 / 0.86); --check-line: #6a6d72; --head-ink: #e8e8e8;
+    --chrome-bg: rgb(31 32 35 / 0.86); --check-line: #6a6d72; --head-ink: #e8e8e8;
   }
   [data-theme="craft"] {
     --bg: #121212; --page-bg: #1e1e1e; --page-shadow: 0 0 0 1px rgb(255 255 255 / 0.05); --ink: #ececec; --muted: #8e8e8e;
     --rule: rgb(255 255 255 / 0.08); --accent: #8080f0; --link-line: rgb(128 128 240 / 0.35); --selected: rgb(128 128 240 / 0.25);
-    --note-bg: rgb(255 255 255 / 0.07); --code-ink: #fb923c; --bar-bg: #262626; --chrome-bg: rgb(18 18 18 / 0.86); --bullet: #6b6b6b; --check-line: #5c5c5c;
+    --note-bg: rgb(255 255 255 / 0.07); --code-ink: #fb923c; --chrome-bg: rgb(18 18 18 / 0.86); --bullet: #6b6b6b; --check-line: #5c5c5c;
   }
   [data-theme="things"] {
     --bg: #1f2125; --ink: #e6e8eb; --muted: #8b9099; --rule: #33363b; --accent: #4a8fff; --link-line: rgb(74 143 255 / 0.35);
-    --selected: rgb(74 143 255 / 0.25); --note-bg: #2a2d32; --code-ink: #e6e8eb; --bar-bg: #2a2d31; --chrome-bg: rgb(31 33 37 / 0.86);
+    --selected: rgb(74 143 255 / 0.25); --note-bg: #2a2d32; --code-ink: #e6e8eb; --chrome-bg: rgb(31 33 37 / 0.86);
     --bullet: #5b6068; --check-line: #5b6068;
   }
   [data-theme="logseq"] {
     --bg: #002b36; --ink: #a4b5b6; --muted: #6b8a8f; --rule: #0e4553; --accent: #8ec2c2; --link-line: rgb(142 194 194 / 0.35);
     --selected: rgb(142 194 194 / 0.2); --editing: rgb(142 194 194 / 0.06); --ring: #0b4a5a; --ring-hover: #13627a;
-    --note-bg: #073642; --code-ink: #e0b671; --bar-bg: #073642; --chrome-bg: rgb(0 43 54 / 0.88); --bullet: #8aa3a6; --quote-bar: #2a6170; --check-line: #5f8288;
+    --note-bg: #073642; --code-ink: #e0b671; --chrome-bg: rgb(0 43 54 / 0.88); --bullet: #8aa3a6; --quote-bar: #2a6170; --check-line: #5f8288;
   }
   [data-theme="notes"] {
     --bg: #1e1e1e; --ink: #e5e5e7; --muted: #98989d; --rule: #38383a; --accent: #ffd60a; --on-accent: #1e1e1e; --link: #ffd60a;
     --link-line: rgb(255 214 10 / 0.4); --selected: rgb(255 214 10 / 0.25); --editing: rgb(255 214 10 / 0.06); --note-bg: #2c2c2e;
-    --code-ink: #e5e5e7; --bar-bg: #2c2c2e; --chrome-bg: rgb(30 30 30 / 0.86); --bullet: var(--ink); --check-line: #636366; --check-on: #ffd60a;
+    --code-ink: #e5e5e7; --chrome-bg: rgb(30 30 30 / 0.86); --bullet: var(--ink); --check-line: #636366; --check-on: #ffd60a;
   }
 }
 body {
@@ -286,8 +310,8 @@ h2 {
   align-items: baseline;
   justify-content: var(--day-align);
   gap: 8px;
-  margin: 30px 0 8px;
-  padding-bottom: 6px;
+  margin: 34px 0 8px;
+  padding-bottom: 2px;
   border-bottom: var(--day-rule);
   font-size: var(--day-size);
   line-height: 1.3;
@@ -299,7 +323,7 @@ h2 {
 }
 h2 .near {
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--accent);
   letter-spacing: 0.02em;
 }
@@ -342,7 +366,7 @@ h2 .near {
   font-variant-numeric: tabular-nums;
   user-select: none;
   pointer-events: none;
-  transition: opacity 0.12s;
+  transition: opacity var(--quick);
 }
 .block:has(> .line:hover)::after, .block:has(> .line.editing)::after { opacity: 1; }
 /* The line keeps clear of the time on its right. */
@@ -410,7 +434,7 @@ h2 .near {
   user-select: none;
   white-space: nowrap;
 }
-.item-tag { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 600; }
+.item-tag { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 500; }
 .answer { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); }
 /* A response taken back (step 23): struck through, its tag and its words, a step lighter. The tag is
    an inline box, which a line's own line-through does not reach. */
@@ -474,7 +498,7 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
   border-left: 6px solid var(--muted);
   border-top: 4px solid transparent;
   border-bottom: 4px solid transparent;
-  transition: transform 0.12s;
+  transition: transform var(--quick);
 }
 .toggle[data-state="open"]::before { transform: rotate(90deg); }
 .block:has(> .line:hover) > .toggle, .toggle:hover, .block[data-folded] > .toggle { opacity: 1; }
@@ -580,9 +604,8 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
   gap: 1px;
   padding: 3px;
   background: var(--bar-bg);
-  border-radius: 8px;
-  /* A hairline ring and a soft drop, as the other boxes over the page. */
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 10%, transparent), 0 6px 16px -4px rgb(0 0 0 / 0.16);
+  border-radius: var(--r-l);
+  box-shadow: var(--lift-1); /* as the other menus */
 }
 .format-bar[hidden] { display: none; }
 /* Four square buttons, each the same kind of line icon as the top bar's, in one colour. */
@@ -596,7 +619,7 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
   border-radius: 5px;
   background: none;
   color: var(--muted);
-  transition: background-color 0.12s, color 0.12s;
+  transition: background-color var(--quick), color var(--quick);
 }
 .format-bar svg { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .format-bar [data-mark="bold"] svg { stroke-width: 1.8; }
@@ -646,7 +669,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   white-space: pre-wrap;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
-  transition: background-color 0.12s, color 0.12s;
+  transition: background-color var(--quick), color var(--quick);
 }
 .line .ref::before {
   content: '↗';
@@ -684,7 +707,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   cursor: pointer;
   user-select: none;
   z-index: 1;
-  transition: background-color 0.12s, color 0.12s;
+  transition: background-color var(--quick), color var(--quick);
 }
 .block > .cited:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
 /* The line keeps clear of the number too. */
@@ -701,17 +724,16 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   overflow-y: auto;
   box-sizing: border-box;
   padding: 6px;
-  border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent);
-  border-radius: 12px;
+  border-radius: var(--r-l);
   background: var(--bar-bg);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 12px 32px -6px rgb(0 0 0 / 0.22);
-  font-size: 13.5px;
-  animation: picker-in 0.12s ease-out;
+  box-shadow: var(--lift-1);
+  font-size: 13px;
+  animation: picker-in var(--enter) var(--drawer);
 }
 @keyframes picker-in { from { opacity: 0; transform: translateY(-4px); } }
-.picker .head { padding: 6px 10px 6px; color: var(--muted); font-size: 11.5px; font-weight: 600; letter-spacing: 0.02em; }
-.picker .item { padding: 6px 10px; border-radius: 8px; cursor: pointer; }
-.picker .item.chosen { background: color-mix(in srgb, var(--accent) 11%, transparent); }
+.picker .head { padding: 6px 10px 6px; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; }
+.picker .item { padding: 6px 10px; border-radius: var(--r-m); cursor: pointer; }
+.picker .item.chosen { background: var(--chosen); }
 .picker .words {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -723,18 +745,18 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 }
 .picker .words.empty { color: var(--muted); font-style: italic; }
 .picker .words mark { background: none; color: var(--accent); font-weight: 600; }
-.picker .meta, .search-box .meta { display: flex; gap: 8px; margin-top: 1px; color: var(--muted); font-size: 11.5px; min-width: 0; }
+.picker .meta, .search-box .meta { display: flex; gap: 8px; margin-top: 1px; color: var(--muted); font-size: 12px; min-width: 0; }
 .picker .where, .search-box .where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .picker .when, .search-box .when { flex: none; font-variant-numeric: tabular-nums; }
 .picker .where + .when::before, .search-box .where + .when::before { content: '·'; margin-right: 8px; }
 .picker .hint { padding: 4px 10px 8px; color: var(--muted); }
 /* The / menu (slash.ts): narrower, one line an item: its icon, its name, the marker typing takes for it. */
-.picker.slash { width: 220px; padding: 4px; border-radius: 10px; }
-.picker.slash .item { display: flex; align-items: center; gap: 10px; padding: 5px 8px; border-radius: 6px; }
+.picker.slash { width: 220px; padding: 4px; }
+.picker.slash .item { display: flex; align-items: center; gap: 10px; padding: 5px 8px; border-radius: var(--r-m); }
 .picker.slash svg { flex: none; color: var(--muted); fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .picker.slash .item.chosen svg { color: var(--ink); }
 .picker.slash .name { flex: 1; color: var(--ink); }
-.picker.slash .key { color: var(--muted); font: 11.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.picker.slash .key { color: var(--muted); font: 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .picker .foot {
   position: sticky;
   bottom: -6px;
@@ -745,7 +767,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   padding: 7px 16px;
   border-top: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 /* The search box (search.ts, step 18): ⌘K, over the page, the page dimmed
@@ -755,10 +777,10 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   position: fixed;
   inset: 0;
   z-index: 4;
-  background: rgb(0 0 0 / 0.14);
-  animation: search-dim 0.12s ease-out;
+  background: var(--dim); /* a little: the box is lifted by its own edge and shadow */
+  animation: search-dim var(--quick) ease-out;
 }
-@media (prefers-color-scheme: dark) { .search-box, .settings-box, .lightbox { background: rgb(0 0 0 / 0.45); } }
+@media (prefers-color-scheme: dark) { .lightbox { background: rgb(0 0 0 / 0.45); } }
 .search-box[hidden] { display: none; }
 @keyframes search-dim { from { opacity: 0; } }
 .search-box .panel {
@@ -772,12 +794,11 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   display: flex;
   flex-direction: column;
   transform-origin: top center;
-  border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent);
-  border-radius: 14px;
+  border-radius: var(--r-xl);
   background: var(--bar-bg);
-  box-shadow: 0 2px 4px rgb(0 0 0 / 0.06), 0 24px 60px -12px rgb(0 0 0 / 0.35);
+  box-shadow: var(--lift-2);
   overflow: hidden;
-  animation: drop-in 0.18s cubic-bezier(0.2, 0.9, 0.3, 1);
+  animation: drop-in var(--enter) var(--drawer);
 }
 /* Down from the top bar. Centred by margins, not a transform: an animated
    transform would replace the centring one while it runs. */
@@ -787,7 +808,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   align-items: center;
   gap: 10px;
   padding: 14px 16px;
-  border-bottom: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
+  border-bottom: 1px solid transparent; /* the results under it are told by their place */
 }
 .search-box .icon { position: relative; flex: none; width: 16px; height: 16px; }
 .search-box .icon::before { content: ''; position: absolute; left: 1px; top: 1px; width: 9px; height: 9px; border: 1.75px solid var(--muted); border-radius: 50%; }
@@ -800,13 +821,13 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   background: none;
   color: var(--ink);
   font: inherit;
-  font-size: 17px;
+  font-size: 16px;
 }
 .search-box input::placeholder { color: var(--muted); }
 .search-box .results { flex: 1; min-height: 0; overflow-y: auto; padding: 6px; font-size: 14px; }
 .search-box .results:empty { display: none; } /* nothing typed: the box is just the field */
-.search-box .item { padding: 8px 12px; border-radius: 8px; cursor: pointer; }
-.search-box .item.chosen { background: color-mix(in srgb, var(--accent) 11%, transparent); }
+.search-box .item { padding: 8px 12px; border-radius: var(--r-m); cursor: pointer; }
+.search-box .item.chosen { background: var(--chosen); }
 .search-box .words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 1.45; overflow-wrap: anywhere; }
 .search-box .words.empty { color: var(--muted); font-style: italic; }
 .search-box .words mark { background: none; color: var(--accent); font-weight: 600; }
@@ -818,7 +839,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   padding: 8px 16px;
   border-top: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .search-box .foot[hidden] { display: none; }
 .search-box kbd, .picker .foot kbd {
@@ -826,7 +847,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   min-width: 1.4em;
   margin-right: 5px;
   padding: 0 4px;
-  border-radius: 4px;
+  border-radius: var(--r-s);
   background: color-mix(in srgb, var(--ink) 7%, transparent);
   color: var(--ink);
   font: 500 11px/1.5 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
@@ -871,7 +892,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   -webkit-backdrop-filter: saturate(180%) blur(14px);
   backdrop-filter: saturate(180%) blur(14px);
   border-bottom: 1px solid transparent;
-  transition: border-color 0.15s, background-color 0.15s;
+  transition: border-color var(--quick), background-color var(--quick);
   -webkit-app-region: drag;
   position: relative;
   z-index: 1; /* over the panel while it slides up under it */
@@ -906,11 +927,11 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   place-items: center;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-m);
   background: none;
   color: var(--muted);
   cursor: default;
-  transition: background-color 0.12s, color 0.12s;
+  transition: background-color var(--quick), color var(--quick);
 }
 .tool:hover { background: var(--hover); color: var(--ink); }
 .tool[aria-pressed="true"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); }
@@ -925,8 +946,8 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   position: fixed;
   inset: 0;
   z-index: 5;
-  background: rgb(0 0 0 / 0.14);
-  animation: search-dim 0.12s ease-out;
+  background: var(--dim);
+  animation: search-dim var(--quick) ease-out;
 }
 .settings-box[hidden] { display: none; }
 .settings-box .panel {
@@ -940,23 +961,21 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   overflow-y: auto;
   box-sizing: border-box;
   padding: 6px 24px 22px;
-  border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent);
-  border-radius: 14px;
+  border-radius: var(--r-xl);
   background: var(--bar-bg);
   color: var(--ink);
-  box-shadow: 0 2px 4px rgb(0 0 0 / 0.06), 0 24px 60px -12px rgb(0 0 0 / 0.35);
-  font-size: 14px;
+  box-shadow: var(--lift-2);
+  font-size: 13px;
   line-height: 1.5;
-  animation: drop-in 0.18s cubic-bezier(0.2, 0.9, 0.3, 1);
+  animation: drop-in var(--enter) var(--drawer);
 }
 .settings-box .head { position: sticky; top: -6px; z-index: 1; display: flex; align-items: center; justify-content: space-between; margin: 0 -24px; padding: 14px 24px 8px; background: var(--bar-bg); }
-.settings-box h3 { margin: 0; font-size: 17px; font-weight: 650; }
-.settings-box .close { border: 0; border-radius: 4px; padding: 0 6px; background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--muted); font: 500 11px/1.6 -apple-system, BlinkMacSystemFont, sans-serif; }
-.settings-box section { padding: 14px 0 4px; border-top: 1px solid var(--rule); }
-.settings-box .head + section { border-top: 0; }
-.settings-box h4 { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.02em; }
-.segmented { display: inline-flex; padding: 2px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 7%, transparent); }
-.segmented button { min-width: 84px; padding: 4px 12px; border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; font-size: 13px; }
+.settings-box h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.settings-box .close { border: 0; border-radius: var(--r-s); padding: 0 6px; background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--muted); font: 500 11px/1.6 -apple-system, BlinkMacSystemFont, sans-serif; }
+.settings-box section { padding: 14px 0 4px; } /* told apart by their titles and the space, no line */
+.settings-box h4 { margin: 0 0 8px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.segmented { display: inline-flex; padding: 2px; border-radius: var(--r-m); background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.segmented button { min-width: 84px; padding: 4px 12px; border: 0; border-radius: var(--r-s); background: none; color: var(--ink); font: inherit; font-size: 13px; }
 .segmented button[aria-checked="true"] { background: var(--bar-bg); box-shadow: 0 1px 3px rgb(0 0 0 / 0.14); font-weight: 600; }
 .themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 /* Each card is drawn in its own theme's colours: data-theme on it picks the tokens. */
@@ -968,7 +987,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   height: 72px;
   box-sizing: border-box;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--r-l);
   background: var(--page-bg);
   border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
   box-shadow: inset 0 0 0 4px var(--bg);
@@ -980,14 +999,14 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .theme-card .s-dot { flex: none; width: var(--bullet-size); height: var(--bullet-size); border-radius: 50%; background: var(--bullet); }
 .theme-card .s-line { height: 5px; flex: 1; border-radius: 3px; background: color-mix(in srgb, var(--ink) 30%, transparent); }
 .theme-card .s-line.short { flex: 0 0 55%; background: var(--accent); opacity: 0.75; }
-.theme-card .name { padding-left: 2px; font-size: 12.5px; }
+.theme-card .name { padding-left: 2px; font-size: 12px; }
 /* The card itself stays in the page's colours; only its sample is the theme's. */
 .settings-box .theme-card .name { color: inherit; }
-.theme-card[aria-checked="true"] .sample { outline: 2px solid var(--accent); outline-offset: 2px; }
+.theme-card[aria-checked="true"] .sample { outline: 1.5px solid var(--accent); outline-offset: 2px; }
 .settings-box .theme-card { color: var(--ink); }
 .zone-now { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; }
 .zone-now strong { font-size: 15px; font-weight: 600; }
-.offset { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.offset { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .link-button { display: block; margin: 0 0 8px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; }
 .link-button[hidden] { display: none; }
 /* Step 18d: the skill for agents. Paths are long: they wrap anywhere. */
@@ -996,16 +1015,16 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .skill .segmented button { min-width: 112px; white-space: nowrap; }
 /* Where the four do not fit on one row: two rows of two. */
 @media (max-width: 540px) { .skill .segmented { display: grid; grid-template-columns: 1fr 1fr; } }
-.skill-state { margin: 0 0 6px; font-size: 13.5px; }
+.skill-state { margin: 0 0 6px; font-size: 13px; }
 .skill-state.error { color: var(--warn); }
-.skill-details { display: grid; gap: 2px; margin-bottom: 8px; font-size: 12.5px; overflow-wrap: anywhere; }
+.skill-details { display: grid; gap: 2px; margin-bottom: 8px; font-size: 12px; overflow-wrap: anywhere; }
 .skill-details div { display: grid; grid-template-columns: 3em 1fr; gap: 8px; }
 .zone-filter {
   box-sizing: border-box;
   width: 100%;
   padding: 7px 10px;
   border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
-  border-radius: 8px;
+  border-radius: var(--r-m);
   outline: none;
   background: var(--page-bg);
   color: var(--ink);
@@ -1014,8 +1033,8 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .zone-filter:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
 .zones { max-height: 200px; overflow-y: auto; margin-top: 6px; }
 .zones[hidden] { display: none; }
-.zone { display: flex; justify-content: space-between; gap: 12px; width: 100%; padding: 6px 10px; border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; font-size: 13.5px; text-align: left; }
-.zone:hover, .zone[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 11%, transparent); }
+.zone { display: flex; justify-content: space-between; gap: 12px; width: 100%; padding: 6px 10px; border: 0; border-radius: var(--r-m); background: none; color: var(--ink); font: inherit; font-size: 13px; text-align: left; }
+.zone:hover, .zone[aria-selected="true"] { background: var(--chosen); }
 .settings-box button:focus-visible, .tool:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /*
@@ -1034,8 +1053,8 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 7%, transparent);
 }
 .block > .image.missing img { min-height: 48px; }
-.block > .image.missing::after { content: '图片文件缺失'; display: block; margin-top: -32px; padding-left: 12px; color: var(--muted); font-size: 12.5px; line-height: 24px; }
-.block[data-kind="image"] > .line { color: var(--muted); font-size: 13.5px; }
+.block > .image.missing::after { content: '图片文件缺失'; display: block; margin-top: -32px; padding-left: 12px; color: var(--muted); font-size: 12px; line-height: 24px; }
+.block[data-kind="image"] > .line { color: var(--muted); font-size: 13px; }
 /* The bullet beside the picture's top, not its caption's. */
 .block[data-kind="image"]::before { top: calc(4px + var(--lh) / 2 - var(--bullet-size) / 2); }
 .line.caption-empty::after { content: '说明'; color: var(--muted); opacity: 0.55; pointer-events: none; }
@@ -1048,7 +1067,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   place-items: center;
   background: rgb(0 0 0 / 0.7);
   cursor: zoom-out;
-  animation: search-dim 0.12s ease-out;
+  animation: search-dim var(--quick) ease-out;
 }
 .lightbox img { max-width: 94vw; max-height: 92vh; border-radius: 6px; box-shadow: 0 20px 60px rgb(0 0 0 / 0.4); }
 
@@ -1075,7 +1094,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   height: 2px;
   border-radius: 1px;
   background: color-mix(in srgb, var(--ink) 20%, transparent);
-  transition: background-color 0.15s;
+  transition: background-color var(--quick);
 }
 .day-rail .tick.here { width: 18px; background: color-mix(in srgb, var(--ink) 70%, transparent); }
 .day-rail:hover .tick { background: color-mix(in srgb, var(--ink) 32%, transparent); }
@@ -1088,16 +1107,15 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   overflow-y: auto;
   box-sizing: border-box;
   padding: 0 8px 8px;
-  border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent);
-  border-radius: 12px;
+  border-radius: var(--r-l);
   background: var(--bar-bg);
   color: var(--ink);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 12px 32px -6px rgb(0 0 0 / 0.22);
-  font-size: 12.5px;
+  box-shadow: var(--lift-1);
+  font-size: 12px;
   opacity: 0;
   visibility: hidden;
   transform: translate(8px, -50%);
-  transition: opacity 0.14s, transform 0.14s, visibility 0s linear 0.14s;
+  transition: opacity var(--enter) var(--drawer), transform var(--enter) var(--drawer), visibility 0s linear var(--enter);
 }
 .day-rail:hover .panel, .day-rail:focus-within .panel {
   opacity: 1;
@@ -1228,10 +1246,10 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   line-height: 1;
   user-select: none;
 }
-.pane .row.item .label { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 600; }
-.pane .row.closed .label { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); font-weight: 600; } /* done with: the page's grey tag */
+.pane .row.item .label { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 500; }
+.pane .row.closed .label { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); font-weight: 500; } /* done with: the page's grey tag */
 .pane .row.closed .title { color: var(--muted); }
-.pane .row.later .label { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); font-weight: 600; }
+.pane .row.later .label { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); font-weight: 500; }
 /* An item's blocks hang from its tag on a thread, as blocks inside a block
    hang from its bullet on the page (the guide line, --rule): a dot of the
    page's bullet in the tag's middle, hollow where it started, solid for what
@@ -1252,7 +1270,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 }
 .pane .text { grid-area: text; display: flex; align-items: baseline; min-width: 0; overflow: hidden; }
 .pane .title { flex: none; max-width: 80%; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
-.pane .now { flex: 1; min-width: 0; margin-left: 10px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 13px; }
+.pane .now { flex: 1; min-width: 0; margin-left: 10px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 12px; }
 .pane .words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pane .words.empty { color: var(--muted); font-style: italic; }
 .pane .row.gone .words { color: var(--muted); text-decoration: line-through; }
@@ -1321,7 +1339,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   border-radius: var(--radius);
   background: none;
   color: var(--muted);
-  font: 12.5px/22px var(--font);
+  font: 12px/22px var(--font);
   cursor: pointer;
 }
 .pane .act:hover, .pane .act.asking { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
@@ -1374,19 +1392,19 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 
 /* Its bottom edge: a grip, shown as a short handle in the middle when the pointer is on it. */
 .pane .grip { position: absolute; left: 0; right: 0; bottom: -5px; height: 9px; z-index: 1; cursor: row-resize; }
-.pane .grip::after { content: ''; position: absolute; left: 50%; top: 2.5px; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--muted); opacity: 0; transition: opacity 0.12s; }
+.pane .grip::after { content: ''; position: absolute; left: 50%; top: 2.5px; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--muted); opacity: 0; transition: opacity var(--quick); }
 .pane .grip:hover::after, body[data-resizing] .pane .grip::after { opacity: 0.45; }
 body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user-select: none; }
 
 /* Its button, first of the bar's buttons: their height, on their line, the
    same rounding. Each part a word and its number, the number in ink. Shown,
-   the panel's button keeps a light ground; hidden, none, like the others. */
-.tool.count { width: auto; display: flex; align-items: center; gap: 12px; padding: 0 9px; font: 12.5px/1 var(--font); white-space: nowrap; }
+   its words are in ink; hidden, grey, like the others. */
+.tool.count { width: auto; display: flex; align-items: center; gap: 12px; padding: 0 9px; font: 13px/1 var(--font); white-space: nowrap; }
 .tool.count[hidden] { display: none; }
 .tool.count .part { display: flex; align-items: baseline; gap: 4px; }
 .tool.count .n { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
-.tool.count[aria-pressed="true"] { background: var(--hover); color: var(--muted); }
-.tool.count[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.tool.count[aria-pressed="true"] { background: none; color: var(--ink); } /* shown: its words in ink, no ground (look-surfaces) */
+.tool.count[aria-pressed="true"]:hover { background: var(--hover); }
 
 /* Step 24: an item's two ends on the page (follow.ts). */
 /* The way back (second round, decided 2026-12-09): on the topmost block an
@@ -1415,7 +1433,7 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   user-select: none;
-  transition: background-color 0.12s, color 0.12s;
+  transition: background-color var(--quick), color var(--quick);
 }
 .block > .imark svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .block > .imark.closed { background: color-mix(in srgb, var(--muted) 10%, transparent); color: var(--muted); } /* done or dropped: grey, as the panel's closed tags */
@@ -1462,7 +1480,7 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
 .follow-menu { width: auto; min-width: 180px; max-width: 400px; }
 .follow-menu.block-menu .item, .follow-menu.pick-item .item { padding: 5px 10px; }
 .follow-menu .item.quiet .words { color: var(--muted); }
-.follow-menu .item.chosen { background: color-mix(in srgb, var(--accent) 11%, transparent); }
+.follow-menu .item.chosen { background: var(--chosen); }
 /* The mark's list: each item's name over its follow-ups; words that say how many lie under it, nothing to press. */
 .follow-menu .item.title .words { font-weight: 600; }
 .follow-menu .item.title:not(.info) .words { color: var(--accent); }
