@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { WITHOUT_STEP_23 } from '../../core/test/older.ts';
+import { WITHOUT_STEP_39 } from '../../core/test/older.ts';
 
 const main = new URL('../src/main.ts', import.meta.url).pathname;
 
@@ -223,7 +223,7 @@ test('read only (as the skill runs it): every command that writes is refused and
 test('help: every reading command and the rules; the commands that write only outside read-only', () => {
   const wb = cli();
   const help = wb('help');
-  for (const c of ['tail', 'day', 'show', 'search', 'trash', 'log', 'tz']) assert.match(help, new RegExp(`wb ${c}\\b`), c);
+  for (const c of ['tail', 'day', 'show', 'search', 'trash', 'log', 'tz', 'habits']) assert.match(help, new RegExp(`wb ${c}\\b`), c);
   assert.match(help, /Database: .*cli\.db/);
   assert.match(help, /do not write them/);
   assert.match(help, /WRITE/);
@@ -242,9 +242,9 @@ test('wb opens the data as the app does: a copy before an upgrade, and a newer d
   const db = join(dir, 'wastebook.db');
   const run = on(db);
   run('add', '旧版本写的');
-  // As the last version left it: one migration short (step 23's, as core's tests take it off).
+  // As the last version (0.18.8) left it: one migration short (step 39's, as core's tests take it off).
   const raw = new DatabaseSync(db);
-  raw.exec(`BEGIN; ${WITHOUT_STEP_23}
+  raw.exec(`BEGIN; ${WITHOUT_STEP_39}
     PRAGMA user_version = ${(raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version - 1}; COMMIT;`);
   raw.close();
   assert.equal(parse(run('tail').trim()).text, '旧版本写的');
@@ -550,4 +550,41 @@ test('step 25, second round: wb review done refuses a review that passed a block
   assert.match(day, new RegExp(`^\\+ .*${dinner!.ref}  r1  晚上和小周吃饭`, 'm'), 'the block passed over is there to read again');
   assert.match(day, /^Hand it in with "based_on": 1, "seen": 2 /m, 'handed in on the newest version as ever');
   assert.match(ro('help'), /wb review --from <n\|YYYY-MM-DD>/);
+});
+
+test('step 39: wb kind makes a habit; its logs print what they are; wb habits counts the day, the 8 weeks and the two numbers; a review leaves logs out', async () => {
+  const { Store, markHabit, nudge, answerNudge } = await import('@wastebook/core');
+  const db = db0();
+  const wb = on(db);
+  wb('tz', 'Asia/Shanghai');
+  wb('add', '倒完水，提肛 30 次');
+  wb('add', '喝一杯水');
+  const [a, b] = wb('tail').trim().split('\n').map(parse);
+  assert.match(wb('kind', a!.ref, 'habit', '3'), /\{habit 3\/day\} 倒完水，提肛 30 次$/m);
+  for (const bad of [['habit'], ['habit', '0'], ['habit', '21'], ['habit', '2.5'], ['todo', '3']]) {
+    assert.throws(() => wb('kind', b!.ref, ...bad), refused(/wb kind/), bad.join(' '));
+  }
+  wb('kind', b!.ref, 'habit', '4');
+  const day = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10); // today in Shanghai
+  const s = new Store(db);
+  const ids = s.tail(2).map((x) => x.id);
+  const n = nudge(s, ids[0]!);
+  answerNudge(s, n, 'done', { log: markHabit(s, ids[0]!, { by: 'reminder', amount: 25, words: '少做了几个' }).id });
+  markHabit(s, ids[0]!, { by: 'self' });
+  answerNudge(s, nudge(s, ids[1]!), 'skipped');
+  s.close();
+  const lines = wb('tail').trim().split('\n').map(parse);
+  assert.equal(lines.at(-2)!.text, `{did ${a!.ref} 25, after a nudge, ${day}} 少做了几个`);
+  assert.equal(lines.at(-1)!.text, `{did ${a!.ref}, self, ${day}}`); // no words: the line ends there (trimmed)
+  assert.match(wb('show', lines.at(-1)!.ref), new RegExp(`^a time of habit ${a!.ref}: 倒完水，提肛 30 次$`, 'm'));
+  const habits = wb('habits').trim().split('\n');
+  assert.match(habits[0]!, new RegExp(`^HABITS ON ${day} \\(Asia/Shanghai\\)`));
+  assert.match(habits[1]!, new RegExp(`^  ${a!.ref}  2/3  (·{7} ){7}·{6}◐  倒完水，提肛 30 次$`));
+  assert.match(habits[2]!, new RegExp(`^  ${b!.ref}  0/4  (·{7} ){7}·{7}  喝一杯水$`));
+  assert.equal(habits[3], `THE 14 DAYS TO ${day}: nudged 2 times, done after 1 (50%); done 2 times, 1 unasked (50%)`);
+  assert.throws(() => wb('habits', 'today'), refused(/wb habits: usage/));
+  assert.match(on(db, { WASTEBOOK_READONLY: '1' })('habits'), /HABITS ON/, 'reading habits is reading');
+  const review = on(db, { WASTEBOOK_READONLY: '1' })('review');
+  assert.doesNotMatch(review, /\{did /, 'the times done are not in what a review reads');
+  assert.match(review, /\{habit 3\/day\} 倒完水/, 'the habits are, marked as such');
 });

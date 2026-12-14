@@ -11,7 +11,7 @@
 import { BLOCK_ID } from './content.ts';
 import { dayOk } from './time.ts';
 
-export const KINDS = ['text', 'heading', 'todo', 'quote', 'image', 'item', 'response'] as const;
+export const KINDS = ['text', 'heading', 'todo', 'quote', 'image', 'item', 'response', 'habit', 'habit_log'] as const;
 export type Kind = (typeof KINDS)[number];
 
 /**
@@ -35,7 +35,30 @@ export type Answer = (typeof ANSWERS)[number];
  * struck through. Deleting the block takes it back too (ADR 0004 decision
  * 7). Triggers hold this too (migrations 12 and 13).
  */
-export const FIXED_KINDS: readonly Kind[] = ['item', 'response'];
+export const FIXED_KINDS: readonly Kind[] = ['item', 'response', 'habit_log'];
+
+/**
+ * Micro-habits (step 39, ADR 0006). A habit is a block the user wrote ("倒完水，
+ * 提肛 30 次": its words are its name, the moment it hangs on included), and
+ * says how many times a day; it may say for how long (a timer on the bar),
+ * how much is usual (the bar's count starts there), and that it is paused.
+ * An ordinary kind: a block becomes one and back, each change an edit.
+ *
+ * A habit log is one time it was done: which habit, the day it counts for
+ * (stored, so a later change of time zone moves no log to another day),
+ * who started it (after a nudge, or the user's own hand), and how much. It
+ * sits at the top level and is fixed once made (FIXED_KINDS), like a
+ * response: made only by `markHabit` (habits.ts). A skip is not a log: it
+ * says the nudge was passed over, nothing about the user's day (decided
+ * 2026-12-14), and lives in the nudges table.
+ */
+export const HABIT_TIMES_MAX = 20;
+export const HABIT_SECONDS_MIN = 10;
+export const HABIT_SECONDS_MAX = 3600;
+export const HABIT_AMOUNT_MAX = 9999;
+export const HABIT_BY = ['reminder', 'self'] as const;
+export type HabitBy = (typeof HABIT_BY)[number];
+const whole = (v: unknown, lo: number, hi: number): v is number => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
 
 /**
  * Exactly the keys the kind needs: `level` for a heading, `done` for a to-do;
@@ -58,6 +81,18 @@ export type Props = {
   day?: string;
   /** A response taken back (step 23): it stays, struck through, and no longer counts. Never on one just made. */
   withdrawn?: true;
+  /** A habit (step 39): how many times a day, 1 to HABIT_TIMES_MAX. */
+  times?: number;
+  /** A habit: how long one time takes, in seconds. */
+  seconds?: number;
+  /** A habit: how much is usual; a habit log: how much was done. A whole number, 1 to HABIT_AMOUNT_MAX. */
+  amount?: number;
+  /** A habit paused: no nudges, not on the panel; its logs stay. */
+  paused?: true;
+  /** A habit log: the habit block it is a time of. */
+  habit?: string;
+  /** A habit log: who started it. */
+  by?: HabitBy;
 };
 
 /**
@@ -130,6 +165,27 @@ export function checkKind(kind: unknown, props: unknown = {}): { kind: Kind; pro
       }
       if (p.day !== undefined) throw new KindError('only a later response has a day');
       return { kind: 'response', props: { answer: p.answer as Answer, ...off } };
+    }
+    case 'habit': {
+      only('times', 'seconds', 'amount', 'paused');
+      if (!whole(p.times, 1, HABIT_TIMES_MAX)) throw new KindError(`a habit says how many times a day, 1 to ${HABIT_TIMES_MAX}`);
+      if (p.seconds !== undefined && !whole(p.seconds, HABIT_SECONDS_MIN, HABIT_SECONDS_MAX)) throw new KindError(`a habit's seconds are ${HABIT_SECONDS_MIN} to ${HABIT_SECONDS_MAX}`);
+      if (p.amount !== undefined && !whole(p.amount, 1, HABIT_AMOUNT_MAX)) throw new KindError(`an amount is a whole number, 1 to ${HABIT_AMOUNT_MAX}`);
+      if (p.paused !== undefined && p.paused !== true) throw new KindError('paused is true, or left out');
+      return { kind: 'habit', props: {
+        times: p.times as number,
+        ...(p.seconds !== undefined ? { seconds: p.seconds as number } : {}),
+        ...(p.amount !== undefined ? { amount: p.amount as number } : {}),
+        ...(p.paused ? { paused: true as const } : {}),
+      } };
+    }
+    case 'habit_log': {
+      only('habit', 'day', 'by', 'amount');
+      if (typeof p.habit !== 'string' || !BLOCK_ID.test(p.habit)) throw new KindError('a habit log needs the id of its habit');
+      if (!dayOk(p.day)) throw new KindError('a habit log needs its day, YYYY-MM-DD');
+      if (!(HABIT_BY as readonly unknown[]).includes(p.by)) throw new KindError(`a habit log says who started it: ${HABIT_BY.join(' or ')}`);
+      if (p.amount !== undefined && !whole(p.amount, 1, HABIT_AMOUNT_MAX)) throw new KindError(`an amount is a whole number, 1 to ${HABIT_AMOUNT_MAX}`);
+      return { kind: 'habit_log', props: { habit: p.habit, day: p.day, by: p.by as HabitBy, ...(p.amount !== undefined ? { amount: p.amount as number } : {}) } };
     }
     default:
       only();

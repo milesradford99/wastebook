@@ -342,7 +342,8 @@ export function checkReview(store: Store, h: HandIn, naming: Naming = {}): Revie
  * account for (step 25, second round): those written, changed or restored in
  * between, still in sight, with words, and not the user's own words on an
  * item (an item block, a response, or anything under an item block: the
- * review reads those as the item's).
+ * review reads those as the item's), and not a habit or a habit log (step 39:
+ * not items, ADR 0006 decision 9).
  */
 export function toAccount(store: Store, from: number, to: number): string[] {
   const ids = store.db.prepare(`SELECT DISTINCT entity_id FROM ops WHERE space_id = ? AND lseq > ? AND lseq <= ? AND entity = 'block'
@@ -350,7 +351,7 @@ export function toAccount(store: Store, from: number, to: number): string[] {
   const out: string[] = [];
   for (const { entity_id: id } of ids) {
     const b = store.get(id);
-    if (!b || b.deletedAt !== null || b.kind === 'item' || b.kind === 'response' || plainText(b.content).trim() === '') continue;
+    if (!b || b.deletedAt !== null || b.kind === 'item' || b.kind === 'response' || b.kind === 'habit' || b.kind === 'habit_log' || plainText(b.content).trim() === '') continue; // step 39: habits are not items (ADR 0006)
     const up = store.ancestors(id);
     if (up.some((a) => a.deletedAt !== null || a.kind === 'item')) continue;
     out.push(id);

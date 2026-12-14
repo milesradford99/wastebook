@@ -11,7 +11,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { WITHOUT_STEP_23 } from './older.ts';
+import { WITHOUT_STEP_23, WITHOUT_STEP_39 } from './older.ts';
 import { Store, text, plainText, uuidv7, handIn, lastLseq, answers, shown, respond, RespondError, KindError, withdraw, SCHEMA_VERSION } from '../src/index.ts';
 
 const day = (d: number, h = 10) => Date.UTC(2026, 11, d, h - 8); // 2026-12-d h:00 in Shanghai
@@ -160,7 +160,7 @@ test('a database from step 22 upgrades in place: its responses can be withdrawn 
   const r = before.add(text('理由'), { parent: ib.id, kind: 'response', props: { answer: 'drop' }, now: day(1) });
   before.close();
   const db = new DatabaseSync(path);
-  db.exec(`BEGIN; ${WITHOUT_STEP_23} PRAGMA user_version = ${SCHEMA_VERSION - 1}; COMMIT;`);
+  db.exec(`BEGIN; ${WITHOUT_STEP_39} ${WITHOUT_STEP_23} PRAGMA user_version = 12; COMMIT;`); // later steps off first
   db.close();
   const after = new Store(path);
   assert.deepEqual(after.get(r.id), r, 'as it was');

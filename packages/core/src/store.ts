@@ -587,6 +587,68 @@ const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
        AND json_type(OLD.props, '$.withdrawn') IS NULL AND json_type(NEW.props, '$.withdrawn') = 'true'
        AND json_remove(NEW.props, '$.withdrawn') = json(OLD.props))
    BEGIN SELECT RAISE(ABORT, 'blocks: an item block or a response stays as it was made; a response may only be withdrawn'); END;`,
+  // 14 (step 39, ADR 0006): micro-habits. Two new kinds of block: a habit
+  // (a block the user wrote, saying how many times a day) and a habit log
+  // (one time it was done: which habit, the day it counts for, who started
+  // it, how much). A log sits at the top level, so counting it never asks
+  // whether a block above it was deleted; once made it never changes kind,
+  // props or level (deleted, it stops counting). The index counts a habit's
+  // logs by day without reading the page (0.008 ms for a day, 0.09 ms for
+  // eight weeks among 65,000 blocks, tried 2026-12-14).
+  // habit_nudges: what the app did to remind the user, and what they did
+  // with it. Not blocks, not in the op log, never synced: the app's own
+  // record, rebuilt from nothing if lost (the rates start over).
+  `DROP TRIGGER blocks_kind_known; DROP TRIGGER blocks_kind_known_update;
+   CREATE TRIGGER blocks_kind_known BEFORE INSERT ON blocks
+   WHEN NEW.kind NOT IN ('text', 'heading', 'todo', 'quote', 'image', 'item', 'response', 'habit', 'habit_log')
+   BEGIN SELECT RAISE(ABORT, 'blocks: unknown kind'); END;
+   CREATE TRIGGER blocks_kind_known_update BEFORE UPDATE OF kind ON blocks
+   WHEN NEW.kind NOT IN ('text', 'heading', 'todo', 'quote', 'image', 'item', 'response', 'habit', 'habit_log')
+   BEGIN SELECT RAISE(ABORT, 'blocks: unknown kind'); END;
+   CREATE TRIGGER blocks_habit_log_made BEFORE INSERT ON blocks
+   WHEN NEW.kind = 'habit_log' AND NOT (
+     NEW.parent_id IS NULL
+     AND json_type(NEW.props, '$.habit') = 'text'
+     AND EXISTS (SELECT 1 FROM blocks WHERE id = json_extract(NEW.props, '$.habit') AND space_id = NEW.space_id
+       AND kind = 'habit' AND deleted_at IS NULL)
+     AND json_type(NEW.props, '$.day') = 'text'
+     AND json_extract(NEW.props, '$.day') GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
+     AND json_extract(NEW.props, '$.by') IN ('reminder', 'self')
+     AND (json_type(NEW.props, '$.amount') IS NULL
+       OR (json_type(NEW.props, '$.amount') = 'integer' AND json_extract(NEW.props, '$.amount') BETWEEN 1 AND 9999))
+     AND (SELECT count(*) FROM json_each(NEW.props)) = 3 + (json_type(NEW.props, '$.amount') IS NOT NULL))
+   BEGIN SELECT RAISE(ABORT, 'blocks: a habit log sits at the top level and names a habit there is, its day, and who started it'); END;
+   CREATE TRIGGER blocks_habit_log_fixed BEFORE UPDATE OF kind, props, parent_id ON blocks
+   WHEN (OLD.kind = 'habit_log' OR NEW.kind = 'habit_log')
+     AND (NEW.kind IS NOT OLD.kind OR NEW.props IS NOT OLD.props OR NEW.parent_id IS NOT NULL)
+   BEGIN SELECT RAISE(ABORT, 'blocks: a habit log stays as it was made, at the top level; delete it instead'); END;
+   CREATE INDEX blocks_habit_logs ON blocks (space_id, json_extract(props, '$.habit'), json_extract(props, '$.day'))
+   WHERE kind = 'habit_log';
+
+   CREATE TABLE habit_nudges (
+     id       TEXT PRIMARY KEY,                       -- UUIDv7
+     space_id TEXT NOT NULL REFERENCES spaces(id),
+     nudge    TEXT NOT NULL,                          -- the nudge this row is about: its shown row's id
+     habit    TEXT NOT NULL,                          -- the habit block; no foreign key: it may go, this stays as history
+     what     TEXT NOT NULL CHECK (what IN ('shown', 'done', 'later', 'skipped')),
+     log      TEXT,                                   -- done: the habit log it made
+     at       INTEGER NOT NULL,
+     CHECK ((what = 'shown') = (nudge = id)),
+     CHECK ((what = 'done') = (log IS NOT NULL))
+   );
+   CREATE INDEX habit_nudges_at ON habit_nudges(space_id, at);
+   CREATE INDEX habit_nudges_nudge ON habit_nudges(nudge);
+   CREATE TRIGGER habit_nudges_answer BEFORE INSERT ON habit_nudges
+   WHEN NEW.what <> 'shown' AND NOT (
+     EXISTS (SELECT 1 FROM habit_nudges WHERE id = NEW.nudge AND what = 'shown' AND habit = NEW.habit AND space_id = NEW.space_id)
+     AND NOT EXISTS (SELECT 1 FROM habit_nudges WHERE nudge = NEW.nudge AND what <> 'shown')
+     AND (NEW.log IS NULL OR EXISTS (SELECT 1 FROM blocks WHERE id = NEW.log AND kind = 'habit_log'
+       AND json_extract(props, '$.habit') = NEW.habit)))
+   BEGIN SELECT RAISE(ABORT, 'habit_nudges: one answer to a nudge that was shown; done names a log of its habit'); END;
+   CREATE TRIGGER habit_nudges_no_update BEFORE UPDATE ON habit_nudges
+   BEGIN SELECT RAISE(ABORT, 'habit_nudges are append-only'); END;
+   CREATE TRIGGER habit_nudges_no_delete BEFORE DELETE ON habit_nudges
+   BEGIN SELECT RAISE(ABORT, 'habit_nudges are append-only'); END;`,
 ];
 
 /** The schema version a fully upgraded database has. */
@@ -694,6 +756,13 @@ export class Store {
       // Step 19: a response answers the item block it sits right under; an
       // item block starts from a block that is there. (Triggers check the first too.)
       if (kind === 'response' && (parentId === null || this.get(parentId)?.kind !== 'item')) throw new KindError('a response goes right under an item block');
+      // Step 39: a habit log sits at the top level and is a time of a habit
+      // that is there. (Triggers check both too.)
+      if (kind === 'habit_log') {
+        if (parentId !== null) throw new KindError('a habit log sits at the top level');
+        const h = this.get(props.habit!);
+        if (!h || h.deletedAt !== null || h.kind !== 'habit') throw new NotFoundError(`habit ${props.habit}`);
+      }
       if (kind === 'item') {
         const start = this.get(props.start!);
         if (!start || start.deletedAt !== null) throw new NotFoundError(`block ${props.start} (where the item started)`);
@@ -739,7 +808,7 @@ export class Store {
       const was = this.get(id)!;
       if (patch.kind !== undefined && (FIXED_KINDS.includes(was.kind) || FIXED_KINDS.includes(patch.kind))
         && (patch.kind !== was.kind || JSON.stringify(patch.props) !== JSON.stringify(was.props))) {
-        throw new KindError('an item block or a response stays as it was made; delete it instead');
+        throw new KindError('an item block, a response or a habit log stays as it was made; delete it instead');
       }
       return patch;
     });
@@ -781,6 +850,8 @@ export class Store {
       // it would stop answering without a word. To take it back, delete it.
       const b = this.get(id)!;
       if (b.kind === 'response' && parentId !== b.parentId) throw new KindError('a response stays under its item block; delete it instead');
+      // Step 39: a habit log sits at the top level, so counting it never asks about the blocks above it.
+      if (b.kind === 'habit_log' && parentId !== null) throw new KindError('a habit log sits at the top level');
       return { parent_id: parentId, order_key: orderKey };
     });
   }

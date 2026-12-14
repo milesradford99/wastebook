@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { longRefs, MIN_REF } from './refs.ts';
 import { readHandIn } from './hand-in.ts';
-import { Store, ConflictError, CycleError, NotFoundError, NewerDatabaseError, MigrationError, text, plainText, dayKey, dayOk, clockTime, systemZone, zoneOk, type Block, type Content, type Kind, type Place, type Props, type Answer, KindError, checkReview, handIn, goBack, shown, answers, versions, itemIds, lastLseq, sinceSeen, ReviewError, type Review, type ItemRow, type Problem } from '@wastebook/core';
+import { Store, ConflictError, CycleError, NotFoundError, NewerDatabaseError, MigrationError, text, plainText, dayKey, dayOk, clockTime, systemZone, zoneOk, type Block, type Content, type Kind, type Place, type Props, type Answer, KindError, checkReview, handIn, habitsOn, habitDays, habitRates, dayStart, HABIT_TIMES_MAX, goBack, shown, answers, versions, itemIds, lastLseq, sinceSeen, ReviewError, type Review, type ItemRow, type Problem } from '@wastebook/core';
 
 // `npm run package` builds this file into the app and defines this as true
 // (package.ts). Run from there, wb finds the data where the app keeps it
@@ -112,10 +112,25 @@ READ
          why, in their words. ', withdrawn' after it ('{done, withdrawn} '):
          they took that answer back; it no longer counts, the one before it
          does.
+         '{habit 3/day, 90s, 30} ' a micro-habit (wb habits): its text is its
+         name, the moment it hangs on included; 3 times a day, 90 seconds a
+         time, 30 as the usual count; ', paused' when it is paused.
+         '{did <ref> 30, self, 2026-12-14} ' one time habit <ref> was done
+         (30 of it), by the user's own hand ('after a nudge': the app had
+         reminded them), counted on that day; its text is what they wrote.
+         Habits and these are not items: a review leaves them out.
   ends   '  〔item e1: mention〕' after a block an item on the panel holds (its
          code and the block's role; several, separated by ';'), and
          '  〔item e1〕' after that item's item blocks: rg e1 finds both ends.
   Output is plain lines: pipe it into rg, grep, head as you like.
+
+HABITS
+  wb habits [date]       every micro-habit (default today): code, done/asked
+                         that day, the last 8 weeks oldest first (● as many
+                         times as asked, ◐ some, · none), its name; then, over
+                         the 14 days before, how often a nudge (the app's
+                         reminder) was followed, and how often the user did a
+                         habit unasked: the second rising is a habit forming
 
 THE PANEL
   wb items [all]         the newest version of the panel: its number (a review
@@ -192,6 +207,7 @@ WRITE (your own terminal; refused when WASTEBOOK_READONLY=1, as the skill runs w
   wb add [--after <ref> | --under <ref>] <text...>
   wb edit [--rev <r>] <ref> <text...>     (plain text: marks go)
   wb kind <ref> text|h1|h2|h3|todo|done|quote
+  wb kind <ref> habit <times>             (a micro-habit, 1 to 20 times a day)
   wb move <ref> --after <ref2> | --under <ref2> | --top
   wb rm <ref>, wb restore <ref>, wb fold <ref>, wb unfold <ref>
   wb tz <zone>                            (an IANA name, e.g. Asia/Shanghai)`;
@@ -210,6 +226,10 @@ function marker(kind: Kind, props: Props): string {
   // the block it started from, the one thing here a ref can find.
   if (kind === 'item') return `{item ${itemRef(props.item!)} from ${ref(props.start!)}} `;
   if (kind === 'response') return `{${ANSWER_WORDS[props.answer!]}${props.day ? ' ' + props.day : ''}${props.withdrawn ? ', withdrawn' : ''}} `;
+  // Step 39: a habit (its words: its name) and one time it was done (its
+  // words, if any: what the user wrote on the bar), naming its habit's block.
+  if (kind === 'habit') return `{habit ${props.times}/day${props.seconds ? `, ${props.seconds}s` : ''}${props.amount ? `, ${props.amount}` : ''}${props.paused ? ', paused' : ''}} `;
+  if (kind === 'habit_log') return `{did ${ref(props.habit!)}${props.amount ? ' ' + props.amount : ''}, ${props.by === 'self' ? 'self' : 'after a nudge'}, ${props.day}} `;
   return '';
 }
 
@@ -358,8 +378,10 @@ const HOW = `HOW TO REVIEW
   - an item the user started (no title yet): give it a title and progress
   - what they wrote under an item block is about that item: read it all
   - why: quote or name the words it rests on
-  - every block marked + ~ or ^ below (but those under an item block) goes
-    on an item, or in unrelated: none may be passed over in silence
+  - every block marked + ~ or ^ below (but those under an item block, and
+    habits) goes on an item, or in unrelated: none may be passed over in
+    silence. A {habit} block is a micro-habit, not an item; the times one
+    was done ({did}) are left out of what changed
   What is below may not be enough: wb show, wb search and wb day reach the
   rest of the notes. Never write into the notes.`;
 
@@ -416,6 +438,8 @@ function bundle(store: Store, from?: number): void {
 
   // What changed, where it sits: marked lines, and the lines they sit in.
   const shownIds = new Set<string>();
+  // Step 39: the times a habit was done are not read by a review (ADR 0006 decision 9): many a day, never items.
+  for (const [id, how] of [...changed]) if (store.get(id)?.kind === 'habit_log') changed.delete(id);
   for (const [id, how] of changed) {
     if (how === 'deleted') continue;
     shownIds.add(id);
@@ -592,11 +616,14 @@ if (cmd === 'add') {
     store.close();
   }
 } else if (cmd === 'kind') {
-  const [code, name] = args;
-  const usage = `wb kind: usage: wb kind <ref> ${Object.keys(KIND_NAMES).join(' | ')}`;
+  const [code, name, times] = args;
+  const usage = `wb kind: usage: wb kind <ref> ${Object.keys(KIND_NAMES).join(' | ')} | habit <times>`;
   if (!code || !name) fail(usage);
-  const to = KIND_NAMES[name];
-  if (!to) fail(usage);
+  // Step 39: a micro-habit says how many times a day; the rest (seconds, amount, paused) is set in the window.
+  const n = Number(times);
+  if (name === 'habit' && !(Number.isInteger(n) && n >= 1 && n <= HABIT_TIMES_MAX)) fail(`wb kind: habit <times>: how many times a day, 1 to ${HABIT_TIMES_MAX}`);
+  const to = name === 'habit' ? { kind: 'habit' as const, props: { times: n } } : KIND_NAMES[name];
+  if (!to || (name !== 'habit' && times !== undefined)) fail(usage);
   const id = resolve('wb kind', code);
   const store = open();
   try {
@@ -634,8 +661,30 @@ if (cmd === 'add') {
   if (b.deletedAt !== null) times.push(`deleted (in the trash) ${stamp(b.deletedAt)}`);
   console.log(`${ref(id)}  r${b.rev}  ${times.join(', ')}`);
   if (b.kind === 'item') console.log(`item ${b.props.item}, started from ${ref(b.props.start!)}`); // step 19
+  if (b.kind === 'habit_log') { const h = store.get(b.props.habit!); console.log(`a time of habit ${ref(b.props.habit!)}${h ? ': ' + markdown(h.content) : ''}`); } // step 39
   up.forEach((a, depth) => console.log(line(a, depth)));
   for (const { block, depth } of store.outline([b], { insideFolded: true })) console.log(line(block, up.length + depth));
+  store.close();
+} else if (cmd === 'habits') {
+  // Step 39 (ADR 0006): each habit, that day and the 8 weeks before; then the two numbers.
+  const store = open();
+  const day = args[0] ?? dayKey(Date.now(), zone);
+  if (args.length > 1 || !dayOk(day)) { store.close(); fail('wb habits: usage: wb habits [YYYY-MM-DD]'); }
+  const back = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') - n * 86_400_000).toISOString().slice(0, 10);
+  const days = Array.from({ length: 56 }, (_, i) => back(day, 55 - i));
+  const habits = habitsOn(store, day);
+  if (habits.length === 0) console.error('wb habits: no habits (wb kind <ref> habit <times> makes one)');
+  else console.log(`HABITS ON ${day} (${zone}); the last 8 weeks, oldest first: ● as many times as asked  ◐ some  · none`);
+  for (const { block, done } of habits) {
+    const by = habitDays(store, block.id, days[0]!, day);
+    const grid = days.map((d, i) => (i % 7 === 0 && i > 0 ? ' ' : '') + ((by.get(d) ?? 0) >= block.props.times! ? '●' : by.has(d) ? '◐' : '·')).join('');
+    console.log(`  ${ref(block.id)}  ${done}/${block.props.times}${block.props.paused ? ' paused' : ''}  ${grid}  ${markdown(block.content)}`);
+  }
+  if (habits.length > 0) {
+    const r = habitRates(store, dayStart(back(day, 13), zone), dayStart(back(day, -1), zone)).all;
+    const pct = (a: number, b: number) => (b === 0 ? '' : ` (${Math.round((100 * a) / b)}%)`);
+    console.log(`THE 14 DAYS TO ${day}: nudged ${r.shown} times, done after ${r.doneAfterNudge}${pct(r.doneAfterNudge, r.shown)}; done ${r.done} times, ${r.bySelf} unasked${pct(r.bySelf, r.done)}`);
+  }
   store.close();
 } else if (cmd === 'day') {
   const store = open();
