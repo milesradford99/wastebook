@@ -116,12 +116,20 @@ type Action =
   | { pickCard: string }
   | { imark: string } // the item mark at the right end of the row with these words (second round)
   | { rightClick: string }
-  | { pickMenu: string };
+  | { pickMenu: string }
+  // Step 40: the habit form open: note its fields (`forms`), then type into
+  // the fields given (each selected first), click 停一阵 or 不再是微习惯, or
+  // press Enter. And the page's habits as drawn (`habitViews`): each row's
+  // own words, the count at its end, what is in front of a record, its top.
+  | { habitForm: { times?: string; seconds?: string; amount?: string; paused?: true; off?: true; escape?: true } }
+  | { habitsSeen: true };
 
 // A block's kind as Markdown would start its line (step 16c): '## ', '[ ] ', '[x] ', '> ', or nothing for text.
 const mark = (r: { type?: { kind: string; level?: number; done?: boolean; answer?: string; day?: string } }): string =>
   !r.type ? '' : r.type.kind === 'heading' ? '#'.repeat(r.type.level ?? 1) + ' ' : r.type.kind === 'todo' ? (r.type.done ? '[x] ' : '[ ] ')
     : r.type.kind === 'image' ? `![${(r.type as { w?: number }).w}x${(r.type as { h?: number }).h}] ` // an image (step 18c): its size, then its caption
+    : r.type.kind === 'habit' ? `{habit ${(r.type as { times?: number }).times}${(r.type as { seconds?: number }).seconds ? `, ${(r.type as { seconds?: number }).seconds}s` : ''}${(r.type as { amount?: number }).amount ? `, ${(r.type as { amount?: number }).amount}` : ''}${(r.type as { paused?: true }).paused ? ', paused' : ''}} ` // step 40
+    : r.type.kind === 'habit_log' ? '{did} '
     : r.type.kind === 'item' ? '{item} ' : r.type.kind === 'response' ? `{${r.type.answer}${r.type.day ? ' ' + r.type.day : ''}${(r.type as { withdrawn?: true }).withdrawn ? ', withdrawn' : ''}} ` // step 19
     : '> ';
 
@@ -189,6 +197,8 @@ app.whenReady().then(async () => {
   const answered: unknown[] = []; // step 23: per answer action
   const menus: unknown[] = []; // step 24 and 25: per menu opened
   const cards: unknown[] = []; // step 25b: per item block pressed, its card (null: none, the panel opened at it)
+  const forms: unknown[] = []; // step 40: per habit form filled, its fields as it opened
+  const habitViews: unknown[] = []; // step 40: per look, the page's habits as drawn
   const look = async () => ({
     pinned: win.isAlwaysOnTop(),
     themeSource: nativeTheme.themeSource,
@@ -362,7 +372,8 @@ app.whenReady().then(async () => {
       continue;
     }
     if ('itemLine' in a || 'pickCard' in a || 'imark' in a || 'rightClick' in a || 'pickMenu' in a) {
-      const rowOf = (words: string) => `[...document.querySelectorAll('.block:not(.stub)')].find((b) => b.querySelector(':scope > .line').textContent === ${JSON.stringify(words)})`;
+      // A row by its words: all its line's text, or its own (step 40: without the count at a habit's end).
+      const rowOf = (words: string) => `[...document.querySelectorAll('.block:not(.stub)')].find((b) => { const l = b.querySelector(':scope > .line'); const c = l.cloneNode(true); c.querySelectorAll('[contenteditable=false]').forEach((x) => x.remove()); return l.textContent === ${JSON.stringify(words)} || c.textContent === ${JSON.stringify(words)}; })`;
       const target = 'itemLine' in a ? `${rowOf(a.itemLine)}?.querySelector(':scope > .line')`
         : 'pickCard' in a ? `[...document.querySelectorAll('.item-card .brow, .item-card .into, .item-card .act')].find((i) => (i.querySelector('.words')?.textContent ?? i.textContent) === ${JSON.stringify(a.pickCard)})`
         : 'imark' in a ? `${rowOf(a.imark)}?.querySelector(':scope > .imark')`
@@ -390,6 +401,63 @@ app.whenReady().then(async () => {
         menus.push(await js(`(() => { const m = document.querySelector('.follow-menu'); return m ? { head: m.querySelector('.head')?.textContent ?? null,
           entries: [...m.querySelectorAll('.item')].map((i) => (i.classList.contains('title') ? '# ' : '') + [...i.querySelectorAll('.words, .where')].map((x) => x.textContent).join(' ')) } : null; })()`));
       }
+      continue;
+    }
+    if ('habitForm' in a) {
+      const f = a.habitForm;
+      forms.push(await js(`(() => { const f = document.querySelector('.habit-form'); if (!f) return null;
+        const shown = (e) => !!e && !e.hidden && e.getClientRects().length > 0;
+        const group = (n) => { const g = f.querySelector('.opts[data-name=' + n + ']'); const box = g.querySelector('.other-box');
+          return { question: g.previousElementSibling.textContent, choices: [...g.querySelectorAll('.opt')].map((b) => b.textContent), chosen: g.querySelector('.opt[aria-checked=true]')?.textContent ?? null,
+            box: shown(box) ? g.querySelector('input').value + ' ' + box.querySelector('.unit').textContent : null }; };
+        const line = [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => { const c = l.cloneNode(true); c.querySelectorAll('[contenteditable=false]').forEach((x) => x.remove()); return c.textContent === f.querySelector('.name').textContent; });
+        const a = f.querySelector('.amount'); const r = f.getBoundingClientRect();
+        return { name: f.querySelector('.name').textContent, sum: f.querySelector('.sum').textContent, times: group('times'), seconds: group('seconds'),
+          amount: { question: a.previousElementSibling.textContent, value: a.querySelector('input').value, none: shown(a.querySelector('.unit')) ? a.querySelector('.unit').textContent : null },
+          pause: f.querySelector('.pause span').textContent + '=' + f.querySelector('.switch').getAttribute('aria-checked'), off: f.querySelector('.off').textContent,
+          focus: document.activeElement === f ? 'form' : document.activeElement?.closest('.habit-form') ? (document.activeElement.textContent || document.activeElement.name) : null,
+          inView: r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth,
+          underLine: line ? (r.top >= line.getBoundingClientRect().bottom || r.bottom <= line.getBoundingClientRect().top) && Math.abs(r.left - line.getBoundingClientRect().left) < 2 : null }; })()`));
+      const press = async (sel: string, words?: string) => {
+        const p = await js(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((x) => ${JSON.stringify(words ?? null)} === null || x.textContent === ${JSON.stringify(words ?? null)});
+          if (!e) return null; const r = e.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+        if (!p) throw new Error(`habitForm: nothing to press at ${sel} ${words ?? ''}`);
+        wc.sendInputEvent({ type: 'mouseDown', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+        wc.sendInputEvent({ type: 'mouseUp', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+        await sleep(80);
+      };
+      // A choice by its words; anything else through 其他… and its box.
+      for (const k of ['times', 'seconds'] as const) {
+        const want = f[k];
+        if (want === undefined) continue;
+        const has = await js(`[...document.querySelectorAll('.habit-form .opts[data-name=${k}] .opt')].some((b) => b.textContent === ${JSON.stringify(want)})`);
+        if (has) { await press(`.habit-form .opts[data-name=${k}] .opt`, want); continue; }
+        await press(`.habit-form .opts[data-name=${k}] .opt.other`);
+        await js(`document.querySelector('.habit-form input[name=${k}]').select()`);
+        await wc.insertText(want);
+        await sleep(60);
+      }
+      if (f.amount !== undefined) {
+        await press('.habit-form input[name=amount]');
+        await js(`document.querySelector('.habit-form input[name=amount]').select()`);
+        await wc.insertText(f.amount);
+        await sleep(60);
+      }
+      if (f.paused) await press('.habit-form .switch');
+      if (f.off) await press('.habit-form .off');
+      else {
+        const k = f.escape ? 'Escape' : 'Enter';
+        wc.sendInputEvent({ type: 'keyDown', keyCode: k });
+        wc.sendInputEvent({ type: 'keyUp', keyCode: k });
+      }
+      await sleep(400); // saved, and the counts read again (200 ms after)
+      continue;
+    }
+    if ('habitsSeen' in a) {
+      habitViews.push(await js(`(() => ({ form: !!document.querySelector('.habit-form'), caretIn: getSelection()?.anchorNode?.parentElement?.closest('.ProseMirror') ? true : false,
+        rows: [...document.querySelectorAll('.block:not(.stub)')].map((b) => { const l = b.querySelector(':scope > .line'); const c = l.cloneNode(true); c.querySelectorAll('[contenteditable=false]').forEach((x) => x.remove());
+          const r = l.getBoundingClientRect(); return { text: c.textContent, kind: b.dataset.kind ?? null, tag: l.querySelector('.tag') ? [...l.querySelector('.tag').classList].filter((c) => c !== 'tag' && !c.startsWith('ProseMirror')).join(' ') + ':' + l.querySelector('.tag').textContent : null, count: l.querySelector('.hcount')?.textContent ?? null, dots: [...l.querySelectorAll('.hdots > span')].map((d) => (d.classList.contains('on') ? '●' : '○')).join(''), time: getComputedStyle(b, '::after').display === 'none' ? null : getComputedStyle(b, '::after').content, log: l.querySelector('.hlog')?.textContent ?? null,
+            top: Math.round(r.top), left: Math.round(r.left), h: Math.round(r.height), depth: (() => { let d = 0; for (let e = b.parentElement?.closest('.block'); e; e = e.parentElement?.closest('.block')) d++; return d; })(), unsaved: b.classList.contains('unsaved'), bullet: getComputedStyle(b, '::before').display !== 'none' ? (getComputedStyle(b, '::before').transform === 'none' ? 'dot' : 'tick') : null }; }) }))()`));
       continue;
     }
     if ('point' in a) {
@@ -1110,7 +1178,7 @@ app.whenReady().then(async () => {
   const files = existsSync(join(dbDir, 'files')) ? readdirSync(join(dbDir, 'files')) : [];
   const settingsFile = existsSync(join(dbDir, 'settings.json')) ? JSON.parse(readFileSync(join(dbDir, 'settings.json'), 'utf8')) : null;
   const zone = (() => { const st = new Store(process.env.WASTEBOOK_DB!); try { return st.timeZone(); } finally { st.close(); } })();
-  console.log('SMOKE ' + JSON.stringify({ ...seen, regions, looks, panels, answered, menus, cards, folds, slides, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
+  console.log('SMOKE ' + JSON.stringify({ ...seen, regions, looks, panels, answered, menus, cards, forms, habitViews, folds, slides, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
   app.quit();
 }).catch((e: Error) => {
   console.error(`SMOKE-FAILED ${e.message}`);

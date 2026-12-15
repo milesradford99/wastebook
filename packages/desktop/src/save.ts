@@ -46,6 +46,8 @@ export function parseBatch(x: unknown): SaveBatch {
         if (o.type !== undefined) { const t = type(o.type); if (t === null) bad('a new block\'s type is a type or absent'); add.type = t!; }
         // Step 19: item blocks and responses are made on the panel (step 23), never by the page's own editing.
         if (add.type?.kind === 'item' || add.type?.kind === 'response') bad('an item block or a response is not made on the page');
+        // Step 40: one time a habit was done comes only from the bar (step 41), written by main.
+        if (add.type?.kind === 'habit_log') bad('a habit log is not made on the page');
         return add;
       }
       case 'restore': return { kind: 'restore', id: str(o.id, 'id'), rev: rev(o.rev) };

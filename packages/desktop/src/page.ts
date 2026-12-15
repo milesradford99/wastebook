@@ -15,6 +15,9 @@ export function typeOf(b: Pick<Block, 'kind' | 'props'>): BlockType | null {
   if (b.kind === 'image') return { kind: 'image', file: b.props.file!, w: b.props.w!, h: b.props.h! }; // step 18c
   if (b.kind === 'item') return { kind: 'item', item: b.props.item!, start: b.props.start! }; // step 19
   if (b.kind === 'response') return { kind: 'response', answer: b.props.answer!, ...(b.props.day !== undefined ? { day: b.props.day } : {}), ...(b.props.withdrawn ? { withdrawn: true as const } : {}) };
+  // Step 40: a habit and one time it was done (step 39).
+  if (b.kind === 'habit') return { kind: 'habit', times: b.props.times!, ...(b.props.seconds !== undefined ? { seconds: b.props.seconds } : {}), ...(b.props.amount !== undefined ? { amount: b.props.amount } : {}), ...(b.props.paused ? { paused: true as const } : {}) };
+  if (b.kind === 'habit_log') return { kind: 'habit_log', habit: b.props.habit!, day: b.props.day!, by: b.props.by!, ...(b.props.amount !== undefined ? { amount: b.props.amount } : {}) };
   return null;
 }
 
@@ -26,6 +29,8 @@ export function kindOf(t: BlockType | null): { kind: Kind; props: Props } {
   if (t.kind === 'image') return { kind: 'image', props: { file: t.file, w: t.w, h: t.h } };
   if (t.kind === 'item') return { kind: 'item', props: { item: t.item, start: t.start } };
   if (t.kind === 'response') return { kind: 'response', props: { answer: t.answer, ...(t.day !== undefined ? { day: t.day } : {}), ...(t.withdrawn ? { withdrawn: true as const } : {}) } };
+  if (t.kind === 'habit') return { kind: 'habit', props: { times: t.times, ...(t.seconds !== undefined ? { seconds: t.seconds } : {}), ...(t.amount !== undefined ? { amount: t.amount } : {}), ...(t.paused ? { paused: true as const } : {}) } };
+  if (t.kind === 'habit_log') return { kind: 'habit_log', props: { habit: t.habit, day: t.day, by: t.by, ...(t.amount !== undefined ? { amount: t.amount } : {}) } };
   return { kind: t.kind, props: {} };
 }
 

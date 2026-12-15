@@ -49,15 +49,16 @@ export function markerAt(text: string): { type: BlockType; marker: string } | nu
  * marker, a command or a paste, and never changed into another kind or back.
  */
 export const isFixed = (t: BlockType | null | undefined): boolean =>
-  t?.kind === 'image' || t?.kind === 'item' || t?.kind === 'response';
+  t?.kind === 'image' || t?.kind === 'item' || t?.kind === 'response' || t?.kind === 'habit_log'; // step 40: one time a habit was done, from the bar only
 
 /**
- * What the tag in front of an item block or a response says (step 19); the
- * panel makes them (step 23). An answer's words are the panel's buttons'
+ * What the tag in front of an item block, a response or a habit says (steps
+ * 19 and 40); the panel makes the first two (step 23). An answer's words are the panel's buttons'
  * (decided at step 23's review: three characters each), later with its day.
  */
 export function tagOf(t: BlockType | null | undefined): string | null {
   if (t?.kind === 'item') return '事项';
+  if (t?.kind === 'habit') return '习惯'; // step 40: the same tag as an item's, so the two read as one family
   if (t?.kind !== 'response') return null;
   if (t.answer === 'later') {
     const [, m, d] = (t.day ?? '').split('-').map(Number);
@@ -156,6 +157,42 @@ export const keepFixed = new Plugin({
   }),
 });
 
+/**
+ * Step 40: one time a habit was done stays at the top level of the page, as
+ * the database keeps it (it counts a log by the log alone, never by the
+ * blocks above it). An indent, a drag or a paste that would put one inside
+ * another block is refused here, before a save the database would refuse.
+ *
+ * It runs on every change, keystrokes too, so it looks only at the top-level
+ * blocks a change touched (and one each side): a log can only end up inside
+ * a block by a step whose edges are in that block.
+ */
+export const keepLogsTop = new Plugin({
+  filterTransaction: (tr) => {
+    if (!tr.docChanged) return true;
+    const doc = tr.doc;
+    const top = new Set<number>();
+    tr.steps.forEach((step, i) => {
+      const rest = tr.mapping.slice(i + 1);
+      step.getMap().forEach((_a, _b, from, to) => {
+        const lo = Math.max(0, Math.min(doc.content.size, rest.map(from, -1)));
+        const hi = Math.max(lo, Math.min(doc.content.size, rest.map(to, 1)));
+        for (let k = doc.resolve(lo).index(0) - 1; k <= doc.resolve(hi).index(0) + 1; k++) if (k >= 0 && k < doc.childCount) top.add(k);
+      });
+    });
+    for (const k of top) {
+      let inside = false;
+      doc.child(k).descendants((n) => {
+        if (inside || n.type.name === 'line') return false;
+        if ((n.attrs.blockType as BlockType | null | undefined)?.kind === 'habit_log') inside = true;
+        return !inside;
+      });
+      if (inside) return false;
+    }
+    return true;
+  },
+});
+
 /** Transaction meta: a response taken back on the panel, shown so on the page (step 23, main.ts). */
 export const WITHDRAWN = 'wastebook-withdrawn';
 
@@ -245,6 +282,7 @@ export const BlockKinds = Extension.create({
   }),
   addProseMirrorPlugins: () => [
     keepFixed,
+    keepLogsTop,
     keepItemWords,
     keepAnswers,
     // The box in front of a to-do's line. A decoration: never part of the
@@ -259,16 +297,17 @@ export const BlockKinds = Extension.create({
             const type = node.attrs.blockType as BlockType | null | undefined;
             const tag = node.type.name === 'block' ? tagOf(type) : null;
             if (tag !== null) {
+              const paused = type?.kind === 'habit' && type.paused === true;
               // Step 19: the tag of an item block or a response, inline at the
               // start of its line (pos + 2: inside the block, inside its line),
               // before the caret's place there, so it never takes a line of its own.
               decos.push(Decoration.widget(pos + 2, () => {
                 const el = document.createElement('span');
-                el.className = type?.kind === 'item' ? 'tag item-tag' : 'tag answer';
+                el.className = type?.kind === 'item' ? 'tag item-tag' : type?.kind === 'habit' ? `tag habit-tag${paused ? ' paused' : ''}` : 'tag answer';
                 el.contentEditable = 'false';
                 el.textContent = tag;
                 return el;
-              }, { side: -1, key: `tag-${tag}`, ignoreSelection: true, marks: [] }));
+              }, { side: -1, key: `tag-${tag}${paused ? '-paused' : ''}`, ignoreSelection: true, marks: [] }));
               return true;
             }
             if (node.type.name !== 'block' || type?.kind !== 'todo') return true;

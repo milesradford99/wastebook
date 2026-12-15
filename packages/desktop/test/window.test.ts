@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { existsSync, mkdtempSync, readlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { Store, handIn, lastLseq, plainText, text, uuidv7, respond, comment, type HandIn } from '@wastebook/core';
+import { Store, handIn, lastLseq, plainText, text, uuidv7, respond, comment, markHabit, type HandIn } from '@wastebook/core';
 
 // These open the real Electron window on a scratch database and act on it
 // like a person: real key events, real typed text. Electron needs a screen:
@@ -79,7 +79,7 @@ test('the window shows the bottom of the page in an editor, nested, and the page
   assert.equal(seen.atBottom, true, 'opens at the bottom, where you left off');
   assert.equal(seen.focusedAtOpen, true, 'ready to type at once');
   assert.equal(seen.notice, '', 'nothing to warn about');
-  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'onSettings', 'onCommand', 'onInsertImage'] });
+  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'habits', 'onSettings', 'onCommand', 'onInsertImage'] });
 });
 
 test('typing goes into the line; Enter at the end starts a new block below', { skip }, async () => {
@@ -549,7 +549,7 @@ test('in development the window loads the page from Vite\'s server; when the pag
     assert.equal(seen.urlAtEnd, url, 'and went nowhere else, not even elsewhere on the dev server');
     assert.equal(seen.rows.at(-1)!.text, '第 4 句，刷新前刚打的', 'after the reload, it is on the page: it was saved as the page went');
     assert.equal(seen.db.at(-1), '第 4 句，刷新前刚打的');
-    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
+    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'habits', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
     assert.deepEqual(seen.logs.filter((l) => /Content.Security.Policy|Refused/i.test(l)), [], 'nothing the CSP had to refuse');
   } finally {
     await server.close();
@@ -1754,9 +1754,9 @@ test('steps 24 and 25: an item\'s two ends on the page, 写一句 on the panel, 
   type Ends = { text: string; mark?: Mark; story?: string }[];
   const x = seen as unknown as { ends: Ends; menus: ({ head: string | null; entries: string[] } | null)[]; panels: { open: boolean; found: string | null; foundIn: boolean | null }[] };
   const [quoteMenu, , collectMenu, startMenu, topMenu] = x.menus;
-  assert.deepEqual(quoteMenu, { head: null, entries: ['算进…', '另起事项'] }, 'a block on no item: put it on one, or start one from it');
+  assert.deepEqual(quoteMenu, { head: null, entries: ['算进…', '另起事项', '设成微习惯…'] }, 'a block on no item: put it on one, or start one from it (step 40: or make it a habit)');
   assert.deepEqual(collectMenu!.entries, ['# 给老王报价', '老王说下周也行 · 晚上和小周吃饭，他说老王那边其实不急', '不属于这件'], 'a mark pressed: its item\'s name, its follow-ups, newest first, with what was said; then 不属于这件');
-  assert.deepEqual(startMenu, { head: null, entries: ['算进…', '另起事项'] }, 'where an item started: no 不属于 (that is 非事项, on the panel)');
+  assert.deepEqual(startMenu, { head: null, entries: ['算进…', '另起事项', '设成微习惯…'] }, 'where an item started: no 不属于 (that is 非事项, on the panel)');
   assert.deepEqual(topMenu!.entries.slice(0, 1).concat(topMenu!.entries.slice(-1)), ['# 给老王报价', '下面还有 1 块也在这件上'], 'the topmost block of an item says how many under it the item holds; no 不属于 where it started');
   const opened = x.panels.at(-1)!;
   assert.deepEqual([opened.open, opened.found, opened.foundIn], [true, '给老王报价', true], 'its name pressed: the panel shown again, though it was hidden, at that item, in sight');
@@ -1880,4 +1880,71 @@ test('steps 24 and 25, second round: a long line keeps clear of its item mark', 
   const e = seen.ends.find((x) => x.text.startsWith('测试出现问题了'));
   assert.deepEqual([e?.mark?.h, e?.mark?.clear, e?.mark?.title], [18, true, '测试 Wastebook 24+25 步并升级生产版'], 'one small mark, however long the title; the words wrap before it');
   assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
+});
+
+test('step 40: a habit shows its settings; set, changed and taken back from the right-click form; each record its own line', { skip }, async () => {
+  const { db, store } = scratch();
+  const DAY = 86_400_000;
+  const now = Date.now();
+  const look = store.add(text('远眺 20 秒'), { kind: 'habit', props: { times: 4, seconds: 20 }, now: now - 2 * DAY });
+  store.add(text('倒完水，提肛 30 次'), { now: now - 2 * DAY + 60_000 });
+  markHabit(store, look.id, { by: 'self', now: now - DAY }); // yesterday's, the last block of its day
+  markHabit(store, look.id, { by: 'reminder', words: '眼睛有点干', now: now - 120_000 });
+  markHabit(store, look.id, { by: 'self', amount: 2, now: now - 60_000 });
+  store.add(text('下午和财务对了数'), { now: now - 30_000 });
+  store.close();
+  const shots = process.env.WASTEBOOK_SHOTS;
+  const seen = await open(db, [
+    { habitsSeen: true },
+    { rightClick: '倒完水，提肛 30 次' }, { pickMenu: '设成微习惯…' }, { habitForm: { times: '2', amount: '30' } }, // a choice, then the box
+    { habitsSeen: true },
+    { rightClick: '倒完水，提肛 30 次' }, { pickMenu: '微习惯…' }, { habitForm: { seconds: '5' } }, // 其他…: not a length a habit takes, nothing changes
+    { rightClick: '倒完水，提肛 30 次' }, { pickMenu: '微习惯…' }, { habitForm: { seconds: '90', paused: true } }, // 其他…: one it takes
+    { rightClick: '下午和财务对了数' }, { pickMenu: '设成微习惯…' }, { habitForm: { off: true } },
+    { rightClick: '眼睛有点干' }, // a record: no menu
+    { caret: 3, at: 'end' }, { key: 'Tab' }, { wait: 700 }, // Tab in a record: it stays at the top level
+    { habitsSeen: true },
+    ...(shots ? [{ shot: join(shots, '40-page-light.png'), theme: 'light' }, { shot: join(shots, '40-page-dark.png'), theme: 'dark' },
+      { rightClick: '远眺 20 秒' }, { pickMenu: '微习惯…' }, { shot: join(shots, '40-light.png'), theme: 'light' }, { shot: join(shots, '40-dark.png'), theme: 'dark' }, { habitForm: { escape: true } }] : []),
+  ]);
+  type Row = { text: string; kind: string | null; tag: string | null; count: string | null; dots: string; time: string | null; log: string | null; top: number; left: number; h: number; depth: number; unsaved: boolean; bullet: 'dot' | 'tick' | null };
+  type View = { form: boolean; caretIn: boolean; rows: Row[] };
+  type Group = { question: string; choices: string[]; chosen: string | null; box: string | null };
+  type Form = { name: string; sum: string; times: Group; seconds: Group; amount: { question: string; value: string; none: string | null }; pause: string; off: string; focus: string | null; inView: boolean; underLine: boolean | null };
+  const x = seen as unknown as { menus: ({ entries: string[] } | null)[]; forms: Form[]; habitViews: View[]; db: string[]; logs: string[] };
+  const [first, after, last] = x.habitViews;
+  const row = (v: View, t: string, kind = 'habit_log') => v.rows.find((r) => r.text === t && r.kind === kind)!;
+  const habit = row(first!, '远眺 20 秒', 'habit');
+  assert.deepEqual([habit.dots, habit.count], ['●●○○', '今天 2/4 · 每天 4 次 · 每次 20 秒'], 'today\'s two, yesterday\'s not; then what it is set to');
+  assert.equal(habit.tag, 'habit-tag:习惯', 'tagged as an item is');
+  assert.deepEqual(first!.rows.filter((r) => r.kind !== 'habit').map((r) => r.tag), [null, null, null, null, null], 'no tag on anything else here: records have their ✓');
+  const logs = first!.rows.filter((r) => r.kind === 'habit_log');
+  assert.deepEqual(logs.map((l) => [l.log, l.text]), [['远眺 20 秒', ''], ['远眺 20 秒 · ', '眼睛有点干'], ['远眺 20 秒 · 做了 2', '']], 'its habit, how many, then its own words');
+  assert.deepEqual(logs.map((l) => l.bullet), ['tick', 'tick', 'tick'], 'a ✓ where the bullet would be');
+  assert.ok(logs.every((l) => l.time !== null && /\d\d:\d\d/.test(l.time)), 'its time on the right, as any block\'s');
+  assert.ok(logs[2]!.top >= logs[1]!.top + 24 && logs[2]!.left === logs[1]!.left, 'each record its own line');
+  assert.deepEqual(logs.map((l) => l.h), [24, 24, 24], 'a record\'s line is a line');
+  assert.deepEqual(x.menus.slice(0, 5).map((m) => m?.entries ?? null), [ // (a sixth, for the pictures)
+    ['另起事项', '设成微习惯…'], ['另起事项', '微习惯…'], ['另起事项', '微习惯…'], ['另起事项', '设成微习惯…'], null,
+  ], 'on a block: 设成微习惯…; on a habit: 微习惯…; on a record: nothing');
+  assert.deepEqual(x.forms[0], {
+    name: '倒完水，提肛 30 次', sum: '每天 3 次',
+    times: { question: '每天提醒几次', choices: ['1', '2', '3', '4', '6', '8', '其他…'], chosen: '3', box: null },
+    seconds: { question: '每次做多久', choices: ['不计时', '20 秒', '1 分钟', '2 分钟', '5 分钟', '其他…'], chosen: '不计时', box: null },
+    amount: { question: '每次做多少', value: '', none: '不记' },
+    pause: '暂停提醒=false', off: '不再是微习惯', focus: 'form', inView: true, underLine: true,
+  }, 'it opens on 3 a day, under the habit\'s line, ready for Esc or Enter');
+  assert.deepEqual([x.forms[1]!.sum, x.forms[1]!.times.chosen, x.forms[1]!.amount], ['每天 2 次 · 每次做 30', '2', { question: '每次做多少', value: '30', none: null }]);
+  assert.deepEqual([x.forms[2]!.seconds.chosen, x.forms[2]!.seconds.box], ['不计时', null], '5 seconds was never taken');
+  const changed = row(after!, '倒完水，提肛 30 次', 'habit');
+  assert.deepEqual([changed.dots, changed.count], ['○○', '今天 0/2 · 每天 2 次 · 每次做 30']);
+  assert.deepEqual([after!.form, after!.caretIn], [false, true], 'Enter closes it; the caret is back on the page');
+  const paused = row(last!, '倒完水，提肛 30 次', 'habit');
+  assert.deepEqual([paused.dots, paused.count], ['', '已暂停 · 每天 2 次 · 每次 1 分 30 秒 · 每次做 30'], 'paused: no count for today');
+  assert.equal(paused.tag, 'habit-tag paused:习惯', 'paused: its tag grey');
+  assert.equal(row(last!, '下午和财务对了数', null as unknown as string)?.tag ?? null, null, '不再是微习惯: no tag left');
+  assert.deepEqual(last!.rows.filter((r) => r.kind === 'habit_log').map((r) => [r.depth, r.unsaved]), [[0, false], [0, false], [0, false]], 'Tab in a record did nothing: still at the top level, nothing left unsaved');
+  assert.deepEqual(x.db, ['{habit 4, 20s} 远眺 20 秒', '{habit 2, 90s, 30, paused} 倒完水，提肛 30 次', '{did} ', '{did} 眼睛有点干', '{did} ', '下午和财务对了数'],
+    'each change saved; 5 seconds never written; 不再是微习惯 made it text again');
+  assert.deepEqual(x.logs.filter((l) => /^(error|warning)/.test(l)), []);
 });

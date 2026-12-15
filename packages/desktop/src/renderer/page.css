@@ -33,6 +33,8 @@
   --note-bg: rgb(135 131 120 / 0.15); /* code, the notice */
   --code-ink: #eb5757;
   --warn: #b25000;
+  --done: #2f9e5c;            /* a habit done: its ✓ and dots (step 40) */
+  --danger: #d44c47;          /* an action that takes something away (不再是微习惯) */
   --bar-bg: #ffffff;          /* boxes over the page: format bar, (( box, search, settings */
   --chrome-bg: rgb(255 255 255 / 0.86); /* the top bar */
   --bullet: rgb(55 53 47 / 0.85);
@@ -220,6 +222,8 @@
     --note-bg: rgb(135 131 120 / 0.15);
     --code-ink: #ff7369;
     --warn: #ffb35c;
+    --done: #4fbf7e;
+    --danger: #ff7369;
     --bar-bg: color-mix(in oklch, var(--page-bg) 93%, white); /* above the page, so lighter; no more, or grey words in it read less than before (measured 2026-12-13) */
     --raise-1: color-mix(in oklch, var(--page-bg) 94%, white);
     --chosen: rgb(255 255 255 / 0.07);
@@ -448,6 +452,9 @@ h2 .near {
 }
 .item-tag { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 500; }
 .answer { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); }
+/* Step 40: a habit's tag, green as its done dots; grey while paused, as an answer's. */
+.habit-tag { background: color-mix(in srgb, var(--done) 14%, transparent); color: var(--done); font-weight: 500; }
+.habit-tag.paused { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); font-weight: 400; }
 /* A response taken back (step 23): struck through, its tag and its words, a step lighter. The tag is
    an inline box, which a line's own line-through does not reach. */
 .block[data-withdrawn] > .line, .block[data-withdrawn] > .line .tag {
@@ -1513,3 +1520,70 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
 .pane .row.found { animation: found 1.4s ease-out; }
 @keyframes found { from { background: color-mix(in srgb, var(--accent) 16%, transparent); } to { background: transparent; } }
 .pane .title.untitled { color: var(--muted); font-weight: 400; } /* step 25: started by the user, not titled yet: the words it started from */
+
+/* Step 40: micro-habits (habits.ts). After a habit's words, what it is set
+   to, so it reads without opening the form: today's count as dots, then the
+   same in words and its settings, small and muted, like a time. */
+.hcount { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; user-select: none; vertical-align: 1px; }
+.hdots { display: inline-flex; gap: 3px; }
+.hdots > span { width: 7px; height: 7px; box-sizing: border-box; border-radius: 50%; border: 1px solid var(--muted); }
+.hdots > span.on { background: var(--done); border-color: var(--done); }
+/* One time a habit was done: a line of its own, muted and a little smaller;
+   a ✓ where the bullet would be; its time on the right as any block's. */
+.block[data-kind="habit_log"] > .line { color: var(--muted); font-size: 13.5px; }
+.block[data-kind="habit_log"]::before, [data-theme="logseq"] .block[data-kind="habit_log"]::before {
+  width: 8px;
+  height: 4px;
+  left: calc(var(--pad) - 0.75em - 5px);
+  top: calc(var(--lh) / 2 - 4px);
+  border-radius: 0;
+  background: none;
+  border: solid var(--done);
+  border-width: 0 0 1.6px 1.6px;
+  transform: rotate(-45deg);
+  box-shadow: none;
+}
+.block[data-kind="habit_log"]:not(.stub):has(> .line:hover)::before { background: none; } /* the bullet's hover tint is not for a ✓ */
+.hlog { user-select: none; }
+
+/* The habit's settings, under its line (habits.ts): a question per setting
+   with its choices as buttons, the box for how many, the switch to pause,
+   then the way back to plain text, apart, in red. */
+.habit-form {
+  position: fixed;
+  z-index: 3;
+  width: 380px; /* the six lengths on one row */
+  box-sizing: border-box;
+  padding: 12px 14px 10px;
+  border-radius: var(--r-l);
+  background: var(--bar-bg);
+  box-shadow: var(--lift-1);
+  font-size: 13px;
+  color: var(--ink);
+  outline: none;
+  animation: picker-in var(--enter) var(--drawer);
+}
+.habit-form .head { padding-bottom: 10px; margin-bottom: 2px; border-bottom: 1px solid var(--rule); }
+.habit-form .name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.habit-form .sum { margin-top: 2px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.habit-form .q { margin: 12px 0 6px; }
+.habit-form .opts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.habit-form button { font: inherit; cursor: pointer; }
+.habit-form .opt { padding: 3px 9px; border: 0; border-radius: var(--r-m); background: var(--hover); color: var(--ink); font-variant-numeric: tabular-nums; transition: background var(--quick); }
+.habit-form .opt:hover { background: var(--ring); }
+.habit-form .opt[aria-checked="true"] { background: var(--accent); color: var(--on-accent); }
+.habit-form .opt:focus-visible, .habit-form .switch:focus-visible, .habit-form .off:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
+.habit-form .other-box, .habit-form .amount { display: inline-flex; align-items: center; gap: 6px; }
+.habit-form .other-box { margin-left: 2px; }
+.habit-form .other-box[hidden], .habit-form .unit[hidden] { display: none; }
+.habit-form input { width: 64px; height: 24px; box-sizing: border-box; padding: 0 8px; border: 1px solid transparent; border-radius: var(--r-m); background: var(--hover); color: var(--ink); font: inherit; text-align: right; font-variant-numeric: tabular-nums; }
+.habit-form input:focus { outline: none; border-color: var(--accent); background: transparent; }
+.habit-form input[aria-invalid="true"] { border-color: var(--warn); color: var(--warn); }
+.habit-form .unit { color: var(--muted); }
+.habit-form .pause { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--rule); }
+.habit-form .switch { position: relative; width: 30px; height: 18px; padding: 0; border: 0; border-radius: 9px; background: var(--ring-hover); transition: background var(--quick); }
+.habit-form .switch .knob { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.2); transition: transform var(--quick); }
+.habit-form .switch[aria-checked="true"] { background: var(--accent); }
+.habit-form .switch[aria-checked="true"] .knob { transform: translateX(12px); }
+.habit-form .off { display: block; margin-top: 8px; padding: 4px 0; border: 0; background: none; color: var(--danger); }
+.habit-form .off:hover { text-decoration: underline; }

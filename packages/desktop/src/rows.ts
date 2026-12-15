@@ -7,7 +7,7 @@
  * level, a to-do and whether it is done, or a quote. The database keeps this
  * in its own columns (kind, props), never in the text.
  */
-export type BlockType = { kind: 'heading'; level: 1 | 2 | 3 } | { kind: 'todo'; done: boolean } | { kind: 'quote' } | ImageType | ItemType | ResponseType;
+export type BlockType = { kind: 'heading'; level: 1 | 2 | 3 } | { kind: 'todo'; done: boolean } | { kind: 'quote' } | ImageType | ItemType | ResponseType | HabitType | HabitLogType;
 
 /**
  * An item block (step 19, ADR 0004 decision 4): made when the user answers
@@ -25,6 +25,30 @@ export type Answer = 'done' | 'later' | 'drop' | 'not_item' | 'not_done';
  * panel; it stays, struck through, and no longer counts.
  */
 export type ResponseType = { kind: 'response'; answer: Answer; day?: string; withdrawn?: true };
+
+/**
+ * A micro-habit (step 39, ADR 0006): its words are its name. How many times a
+ * day (1-20), optionally how long each time (10-3600 seconds), the usual count
+ * (1-9999) and paused. Set and changed on the page (step 40), like a to-do.
+ */
+export type HabitType = { kind: 'habit'; times: number; seconds?: number; amount?: number; paused?: true };
+
+/**
+ * One time a habit was done (step 39): which habit, the day it counts on, who
+ * started it (after a reminder, or the user), how much. Made only by the bar
+ * (step 41), always at the top level; its words may change, nothing else.
+ */
+export type HabitLogType = { kind: 'habit_log'; habit: string; day: string; by: 'reminder' | 'self'; amount?: number };
+
+/**
+ * What a habit takes (core's HABIT_* in kind.ts; the page may not import core,
+ * so this is the page's one copy, which test/habits.test.ts holds to core's):
+ * times a day, seconds each time, an amount. Inclusive.
+ */
+export const HABIT_LIMITS = { times: [1, 20], seconds: [10, 3600], amount: [1, 9999] } as const;
+
+/** A habit as the page shows it (step 40): its name, and how many times it was done today (in the notes' zone). */
+export type HabitInfo = { id: string; name: string; done: number };
 
 /**
  * An image (step 18c): a block of its own, its words the caption. `file` is

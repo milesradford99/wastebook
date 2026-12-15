@@ -37,6 +37,7 @@ import { icon, PATHS } from './icons.ts';
 import { ANSWER_TAGS } from './kinds.ts';
 import { LOADING } from './load.ts';
 import { CLOSED_TAGS } from './panel.ts';
+import { habitEntries } from './habits.ts';
 
 export type FollowApi = {
   items(ids: string[]): Promise<[string, ItemTag[]][]>;
@@ -318,7 +319,7 @@ function blockMenu(blockEl: HTMLElement, x: number, y: number, state: EditorStat
   const id = blockEl.dataset.blockId;
   if (!id) return;
   const kind = blockEl.dataset.kind;
-  if (kind === 'item' || kind === 'response') return; // already an item's
+  if (kind === 'item' || kind === 'response' || kind === 'habit_log') return; // already an item's; or one time a habit was done (step 40)
   const on = key.getState(state)?.tags.get(id) ?? [];
   const p = follow.panel?.();
   const items = p ? [...p.open, ...p.later].filter((i) => !on.some((t) => t.item === i.id) && i.say) : [];
@@ -337,6 +338,7 @@ function blockMenu(blockEl: HTMLElement, x: number, y: number, state: EditorStat
     if (roleOf(id, t.item) === 'start') continue;
     entries.push({ words: `不属于「${named(t.title)}」`, quiet: true, run: () => follow.act?.({ act: 'not_part', item: t.item, block: id }) });
   }
+  entries.push(...habitEntries(id, kind, x, y)); // step 40
   openMenu(x, y, null, entries, 'block-menu');
 }
 

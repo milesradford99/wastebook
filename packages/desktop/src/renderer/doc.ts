@@ -2,7 +2,7 @@
 // document (ADR 0002: block id + content, nothing editor-specific crosses).
 // Pure functions: no DOM, so tests run them in plain Node.
 import type { Node as PMNode } from '@tiptap/pm/model';
-import { MARKS, type Answer, type BlockType, type Mark, type PageBelow, type PageRow, type Run } from '../rows.ts';
+import { HABIT_LIMITS, MARKS, type Answer, type BlockType, type Mark, type PageBelow, type PageRow, type Run } from '../rows.ts';
 import { BLOCK_ID, linkOk } from './links.ts';
 
 /** ProseMirror's JSON for a node: what editor.getJSON() returns and setContent takes. */
@@ -118,6 +118,17 @@ export function parseType(v: unknown): BlockType | null {
     if (k === 'answer,kind' && typeof o.answer === 'string' && ['done', 'drop', 'not_item', 'not_done'].includes(o.answer)) return { kind: 'response', answer: o.answer as Answer, ...off };
     if (k === 'answer,day,kind' && o.answer === 'later' && dayOk(o.day)) return { kind: 'response', answer: 'later', day: o.day, ...off };
   }
+  // Step 39: a habit and one time it was done, by core's rules (HABIT_LIMITS, rows.ts).
+  const whole = (n: unknown, [lo, hi]: readonly [number, number]) => Number.isInteger(n) && (n as number) >= lo && (n as number) <= hi;
+  if (o.kind === 'habit' && whole(o.times, HABIT_LIMITS.times) && (o.seconds === undefined || whole(o.seconds, HABIT_LIMITS.seconds))
+    && (o.amount === undefined || whole(o.amount, HABIT_LIMITS.amount)) && (o.paused === undefined || o.paused === true)
+    && Object.keys(o).every((x) => ['kind', 'times', 'seconds', 'amount', 'paused'].includes(x))) {
+    return { kind: 'habit', times: o.times as number, ...(o.seconds !== undefined ? { seconds: o.seconds as number } : {}), ...(o.amount !== undefined ? { amount: o.amount as number } : {}), ...(o.paused ? { paused: true as const } : {}) };
+  }
+  if (o.kind === 'habit_log' && typeof o.habit === 'string' && BLOCK_ID.test(o.habit) && dayOk(o.day) && (o.by === 'reminder' || o.by === 'self')
+    && (o.amount === undefined || whole(o.amount, HABIT_LIMITS.amount)) && Object.keys(o).every((x) => ['kind', 'habit', 'day', 'by', 'amount'].includes(x))) {
+    return { kind: 'habit_log', habit: o.habit, day: o.day, by: o.by, ...(o.amount !== undefined ? { amount: o.amount as number } : {}) };
+  }
   return null;
 }
 
@@ -141,6 +152,8 @@ export function sameType(a: BlockType | null, b: BlockType | null): boolean {
   if (a.kind === 'image' && b.kind === 'image') return a.file === b.file && a.w === b.w && a.h === b.h;
   if (a.kind === 'item' && b.kind === 'item') return a.item === b.item && a.start === b.start;
   if (a.kind === 'response' && b.kind === 'response') return a.answer === b.answer && a.day === b.day && a.withdrawn === b.withdrawn;
+  if (a.kind === 'habit' && b.kind === 'habit') return a.times === b.times && a.seconds === b.seconds && a.amount === b.amount && a.paused === b.paused;
+  if (a.kind === 'habit_log' && b.kind === 'habit_log') return a.habit === b.habit && a.day === b.day && a.by === b.by && a.amount === b.amount;
   return a.kind === b.kind;
 }
 

@@ -4,7 +4,7 @@
 // shows the blocks the top row sits in at the top of the window, and floats
 // the format bar over selected words.
 import type { EditorView } from '@tiptap/pm/view';
-import type { ActRequest, ActResult, AgentId, AnswerRequest, AnswerResult, FollowUp, ItemCard, ItemTag, Story, Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus, WithdrawRequest, WithdrawResult } from '../rows.ts';
+import type { ActRequest, ActResult, AgentId, AnswerRequest, AnswerResult, FollowUp, HabitInfo, ItemCard, ItemTag, Story, Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus, WithdrawRequest, WithdrawResult } from '../rows.ts';
 import { SAVED, startAutosave, Unsaved } from './autosave.ts';
 import { rowsToDoc } from './doc.ts';
 import { createEditor, redrawTimes } from './editor.ts';
@@ -23,6 +23,7 @@ import { startPanel } from './panel.ts';
 import { startTitles } from './titles.ts';
 import { setType, WITHDRAWN } from './kinds.ts';
 import { follow, Follow, startFollow } from './follow.ts';
+import { habits, Habits, startHabits } from './habits.ts';
 
 declare global {
   interface Window {
@@ -64,6 +65,8 @@ declare global {
       stories(ids: string[]): Promise<Story[]>;
       followUps(id: string): Promise<FollowUp[]>;
       item(id: string): Promise<ItemCard | null>;
+      // Step 40: habits on the page.
+      habits(ids: string[]): Promise<HabitInfo[]>;
     };
   }
 }
@@ -120,7 +123,7 @@ async function start(): Promise<void> {
       },
     });
     const chunk = await api.before(null);
-    const editor = createEditor(page, rowsToDoc(chunk.rows, chunk.context), [Unsaved, Follow]);
+    const editor = createEditor(page, rowsToDoc(chunk.rows, chunk.context), [Unsaved, Follow, Habits]);
     editorView = editor.view;
     const autosave = startAutosave(editor, chunk, window.wastebook, notice);
     const path = document.querySelector<HTMLElement>('.path')!;
@@ -175,6 +178,8 @@ async function start(): Promise<void> {
     // Step 25b: 还没完 on an item's card (the panel no longer has it): written as on the panel, then the panel opens at it.
     follow.reopen = (item) => { answering?.({ item, answer: 'not_done' }); panel.reveal(item); };
     const ends = startFollow(editor, SAVED);
+    habits.api = api; // step 40
+    startHabits(editor, SAVED);
     // Step 23 (decided at its review): an answer taken back. Saved first, as
     // for an answer; main marks it withdrawn; on the page it is struck
     // through where it is (if loaded), outside undo, and autosave knows it as saved.
