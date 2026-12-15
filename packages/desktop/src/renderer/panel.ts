@@ -50,8 +50,9 @@
 // is all that shows folded (this computer's setting, `panelFolded`). Each
 // habit a row: the page's tag (grey while paused), its name, today's count as
 // dots and `2/4` where times end (`已暂停` when paused); paused ones last. A
-// press goes to it on the page; a right press opens its form (habits.ts)
-// under the row, written through main, as it may not be on the page.
+// press opens the bar at the window's bottom to do it now (step 41,
+// habit-bar.ts); a right press opens its form (habits.ts) under the row,
+// written through main, as it may not be on the page.
 // Asked for after trying it (2026-12-15): every part of the panel a section
 // so, 习惯, 事项, 待办, each led by its line at the tags' left edge, which
 // folds and opens it (`panelFolded`); 事项's line carries the review's words
@@ -59,6 +60,7 @@
 import { PANEL_SECTIONS, PANEL_SHARE, WORDS_MAX, type Answer, type AnswerRequest, type Found, type Panel, type PanelHabit, type PanelItem, type PanelSection, type Settings, type SettingsPatch, type WithdrawRequest } from '../rows.ts';
 import { dayOf, timeOf, weekdayOf, whenOf } from './clock.ts';
 import { panelSide, sectionWords } from './habit-words.ts';
+import { foot } from './foot.ts';
 import { icon, PATHS } from './icons.ts';
 import { ANSWER_TAGS } from './kinds.ts';
 
@@ -122,8 +124,8 @@ export const PANE_MIN = 72;
  * within what leaves the page its room. The share is a ceiling: dragged past
  * what it holds, it stops there.
  */
-export function paneHeight(share: number, height: number, bar: number, content = Infinity): number {
-  const most = height - bar - PAGE_MIN;
+export function paneHeight(share: number, height: number, bar: number, content = Infinity, foot = 0): number {
+  const most = height - bar - foot - PAGE_MIN; // step 41: the page keeps its room above the habit bar (`foot`, its height) too
   return Math.max(0, Math.min(Math.max(Math.round(share * height), PANE_MIN), Math.ceil(content), most));
 }
 
@@ -323,7 +325,7 @@ function habitRow(h: PanelHabit): HTMLElement {
 }
 
 /** What the panel's answers need from the page (main.ts): write one, take one back, and the editor's focus (the box's field takes it, and gives it back). */
-export type PanelActs = { answer(req: AnswerRequest): void; withdraw(req: WithdrawRequest): void; comment(req: { item: string; words: string }): void; editorHasFocus(): boolean; refocus(): void; caretBottom(): number | null; habitForm(h: PanelHabit, under: DOMRect, x: number, y: number): void };
+export type PanelActs = { answer(req: AnswerRequest): void; withdraw(req: WithdrawRequest): void; comment(req: { item: string; words: string }): void; editorHasFocus(): boolean; refocus(): void; caretBottom(): number | null; habitForm(h: PanelHabit, under: DOMRect, x: number, y: number): void; habitBar(id: string): void };
 
 /**
  * How far along a slide of the panel's edge is, at `u` (0 to 1) of
@@ -350,7 +352,7 @@ export function ease(u: number): number {
 export const SLIDE_MS = 260;
 const CARET_ROOM = 24; // px kept under the caret's line when the panel pushes the page down
 
-export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: (id: string) => boolean, acts: PanelActs): { button: HTMLButtonElement; redraw(): void; update(s: Settings): void; show(p: Panel): void; current(): Panel; reveal(item: string): boolean } {
+export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: (id: string) => boolean, acts: PanelActs): { button: HTMLButtonElement; redraw(): void; update(s: Settings): void; show(p: Panel): void; current(): Panel; refit(): void; reveal(item: string): boolean } {
   const top = document.querySelector<HTMLElement>('.topbar')!;
   const bar = top.querySelector<HTMLElement>('.bar')!;
   const root = document.documentElement;
@@ -388,7 +390,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
   const moveTo = (h: number) => {
     const d = h - at;
     const c = d > 0 ? acts.caretBottom() : null;
-    const room = c === null || c < at || c > window.innerHeight ? Infinity : Math.max(0, window.innerHeight - CARET_ROOM - c);
+    const room = c === null || c < at || c > window.innerHeight ? Infinity : Math.max(0, window.innerHeight - foot.h - CARET_ROOM - c);
     const over = Math.max(0, d - room);
     // Where to scroll, worked out first: the new height changes how far the
     // page can scroll, and the browser clamps to that before a scrollTo.
@@ -440,7 +442,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     const bar0 = bar.offsetHeight, h0 = at;
     const seen = content.getBoundingClientRect().top; // where the page is seen now, lifted or not
     const c = goal > h0 ? acts.caretBottom() : null;
-    const room = c === null || c < h0 || c > window.innerHeight ? Infinity : Math.max(0, window.innerHeight - CARET_ROOM - c);
+    const room = c === null || c < h0 || c > window.innerHeight ? Infinity : Math.max(0, window.innerHeight - foot.h - CARET_ROOM - c);
     const over = Math.max(0, goal - h0 - room);
     lift(null);
     const want = window.scrollY + over; // worked out first: the new height changes how far the page can scroll
@@ -553,7 +555,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     const show = s.panel && words.length > 0;
     button.hidden = words.length === 0;
     button.setAttribute('aria-pressed', String(show));
-    const next = bar.offsetHeight + (show ? paneHeight(s.panelShare, window.innerHeight, bar.offsetHeight, content()) : 0);
+    const next = bar.offsetHeight + (show ? paneHeight(s.panelShare, window.innerHeight, bar.offsetHeight, content(), foot.h) : 0);
     if (sliding?.goal === next) return; // on its way there already
     sliding?.stop();
     if (!show) closeDraft(false);
@@ -835,6 +837,8 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     if (fold) { foldOpen(fold); return; } // step 25b: open or close an item's blocks, no jump
     const quote = (e.target as HTMLElement).closest<HTMLElement>('.quote');
     if (quote) { quoteOpen(quote); return; }
+    const habit = (e.target as HTMLElement).closest<HTMLElement>('.row[data-habit]');
+    if (habit) { acts.habitBar(habit.dataset.habit!); return; } // step 41: the bar, to do it now (step 40b went to it)
     const r = (e.target as HTMLElement).closest<HTMLElement>('.row[data-id]');
     if (r) go(r.dataset.id!);
   });
@@ -892,6 +896,8 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     redraw: draw,
     show: (p) => { shown = p; draw(); },
     current: () => shown,
+    // Step 41: the habit bar came or went: the panel keeps the page its room above it.
+    refit: () => place(),
     // Steps 24 and 25, second round: a press on an item's name on the page
     // opens the panel (if hidden) at that item: its row scrolled into the
     // panel's middle and marked for a moment. False when it is not there.

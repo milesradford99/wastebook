@@ -4,7 +4,7 @@
 // shows the blocks the top row sits in at the top of the window, and floats
 // the format bar over selected words.
 import type { EditorView } from '@tiptap/pm/view';
-import type { ActRequest, ActResult, AgentId, AnswerRequest, AnswerResult, FollowUp, HabitInfo, HabitRequest, HabitResult, HabitType, PageRow, PanelHabit, ItemCard, ItemTag, Story, Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus, WithdrawRequest, WithdrawResult } from '../rows.ts';
+import type { ActRequest, ActResult, AgentId, AnswerRequest, AnswerResult, FollowUp, HabitBar, HabitDoneRequest, HabitDoneResult, HabitInfo, HabitRequest, HabitResult, HabitType, PageRow, PanelHabit, ItemCard, ItemTag, Story, Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus, WithdrawRequest, WithdrawResult } from '../rows.ts';
 import { SAVED, startAutosave, Unsaved } from './autosave.ts';
 import { rowsToDoc } from './doc.ts';
 import { createEditor, redrawTimes } from './editor.ts';
@@ -24,6 +24,7 @@ import { startTitles } from './titles.ts';
 import { setType, WITHDRAWN } from './kinds.ts';
 import { follow, Follow, startFollow } from './follow.ts';
 import { habits, Habits, showForm, startHabits } from './habits.ts';
+import { startBar } from './habit-bar.ts';
 
 declare global {
   interface Window {
@@ -69,6 +70,9 @@ declare global {
       habits(ids: string[]): Promise<HabitInfo[]>;
       // Step 40b: a habit's settings from the panel's form (synchronous).
       setHabit(req: HabitRequest): HabitResult;
+      // Step 41: the bar at the window's bottom.
+      habitBar(id: string): Promise<HabitBar | null>;
+      doneHabit(req: HabitDoneRequest): HabitDoneResult;
     };
   }
 }
@@ -93,6 +97,8 @@ const NOT_ANSWERED: Record<Extract<AnswerResult, { ok: false }>['reason'], strin
 const NOT_WITHDRAWN = '这条回应已不是最新的';
 // Step 40b: a habit's settings from the panel not written (it was deleted or made text meanwhile).
 const NOT_SET = '微习惯没改成';
+// Step 41: 做了 not written: the habit was deleted or made text meanwhile.
+const NOT_DONE = '这个微习惯已经不在了';
 
 async function start(): Promise<void> {
   try {
@@ -108,6 +114,7 @@ async function start(): Promise<void> {
     let withdrawing: ((req: WithdrawRequest) => void) | null = null;
     let acting: ((req: ActRequest) => void) | null = null;
     let settingHabit: ((id: string, t: HabitType | null) => boolean) | null = null;
+    let openBar: ((id: string) => void) | null = null;
     let editorView: EditorView | null = null;
     const panel = startPanel(api, await api.panel(), settings, (id) => refs.jump?.(id) ?? false, {
       answer: (req) => answering?.(req),
@@ -123,6 +130,7 @@ async function start(): Promise<void> {
         set: (t) => settingHabit?.(h.id, t) ?? false,
         under,
       }, x, y),
+      habitBar: (id: string) => openBar?.(id), // step 41
       caretBottom: () => {
         const v = editorView;
         if (!v?.hasFocus()) return null;
@@ -191,7 +199,41 @@ async function start(): Promise<void> {
     follow.reopen = (item) => { answering?.({ item, answer: 'not_done' }); panel.reveal(item); };
     const ends = startFollow(editor, SAVED);
     habits.api = api; // step 40
-    startHabits(editor, SAVED);
+    const habitMarks = startHabits(editor, SAVED);
+    // Step 41: the bar at the window's bottom, from a habit's row on the
+    // panel or what follows its words on the page. 做了 is written as an
+    // answer is: what the page holds saved first, then main writes the log;
+    // it goes on the page if the page holds its bottom; the panel and the
+    // page's counts are shown as they are now.
+    const habitBar = startBar({
+      read: (id) => api.habitBar(id),
+      done: (req) => {
+        autosave.flushNow();
+        const r = api.doneHabit(req);
+        if (!r.ok) {
+          if (r.reason === 'changed') { warn(NOT_DONE); void api.panel().then((p) => panel.show(p)); }
+          return r.reason;
+        }
+        panel.show(r.panel);
+        win.takeIn(r.parent, r.rows);
+        habitMarks.check();
+        return 'ok';
+      },
+      editorHasFocus: () => editor.view.hasFocus(),
+      refocus: () => editor.view.focus(),
+      caretBottom: () => {
+        const v = editor.view;
+        if (!v.hasFocus()) return null;
+        try {
+          const { node } = v.domAtPos(v.state.selection.head);
+          const line = (node.nodeType === 1 ? node as Element : node.parentElement)?.closest('.line');
+          return line ? line.getBoundingClientRect().bottom : v.coordsAtPos(v.state.selection.head).bottom;
+        } catch { return null; }
+      },
+      moved: () => panel.refit(),
+    });
+    openBar = (id) => habitBar.open(id);
+    habits.bar = openBar;
     // Step 23 (decided at its review): an answer taken back. Saved first, as
     // for an answer; main marks it withdrawn; on the page it is struck
     // through where it is (if loaded), outside undo, and autosave knows it as saved.

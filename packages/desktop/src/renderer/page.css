@@ -34,6 +34,7 @@
   --code-ink: #eb5757;
   --warn: #b25000;
   --done: #2f9e5c;            /* a habit done: its ✓ and dots (step 40) */
+  --on-done: #ffffff;         /* words on it (step 41: the bar's 做了) */
   --danger: #d44c47;          /* an action that takes something away (不再是微习惯) */
   --bar-bg: #ffffff;          /* boxes over the page: format bar, (( box, search, settings */
   --chrome-bg: rgb(255 255 255 / 0.86); /* the top bar */
@@ -223,6 +224,7 @@
     --code-ink: #ff7369;
     --warn: #ffb35c;
     --done: #4fbf7e;
+    --on-done: #14251b;
     --danger: #ff7369;
     --bar-bg: color-mix(in oklch, var(--page-bg) 93%, white); /* above the page, so lighter; no more, or grey words in it read less than before (measured 2026-12-13) */
     --raise-1: color-mix(in oklch, var(--page-bg) 94%, white);
@@ -287,7 +289,7 @@ body {
 main {
   max-width: 680px;
   margin: 0 auto;
-  padding: calc(var(--top-h) + 12px) 24px calc((100vh - var(--top-h)) * 0.4); /* room under the last line: 40% of the page's part of the window */
+  padding: calc(var(--top-h) + 12px) 24px calc((100vh - var(--top-h) - var(--foot-h)) * 0.4 + var(--foot-h)); /* room under the last line: 40% of the page's part of the window (step 41: above the habit bar, when it is there) */
   background: var(--page-bg);
 }
 /* Craft draws the column as a card on a grey ground. */
@@ -301,6 +303,9 @@ html { overflow-anchor: none; scroll-padding-top: var(--top-h); } /* what the br
    new that reads it must ask for it here, along with every ancestor up to body. */
 @property --top-h { syntax: '<length>'; inherits: false; initial-value: 38px; }
 body, body > main, body > .topbar, body > .path, body > .notice, body > .day-rail { --top-h: inherit; }
+/* Step 41: what the habit bar at the bottom takes (habit-bar.ts sets it on body; 0 without it). Not inherited either: only these ask. */
+@property --foot-h { syntax: '<length>'; inherits: false; initial-value: 0px; }
+body > main, body > .day-rail { --foot-h: inherit; }
 /* The page, the path and the panel move with the panel's edge (on the
    compositor, panel.ts). Each is a layer of its own for good: made one only
    for a slide, the whole page was painted again as it started and as it
@@ -1103,7 +1108,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .day-rail {
   position: fixed;
   right: 0;
-  top: calc(var(--top-h) + (100vh - var(--top-h)) / 2); /* the middle of the page's part of the window */
+  top: calc(var(--top-h) + (100vh - var(--top-h) - var(--foot-h)) / 2); /* the middle of the page's part of the window */
   z-index: 2;
   transform: translateY(-50%);
   padding: 16px 10px 16px 14px;
@@ -1619,3 +1624,66 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
 .habit-form .switch[aria-checked="true"] .knob { transform: translateX(12px); }
 .habit-form .off { display: block; margin-top: 8px; padding: 4px 0; border: 0; background: none; color: var(--danger); }
 .habit-form .off:hover { text-decoration: underline; }
+
+/* Step 41: the habit bar (habit-bar.ts), along the window's bottom: the
+   window's, as the panel is (its shade, a hairline where it meets the page),
+   its words on the page's column with the habit's tag hung left of them, as
+   on the panel. Three lines of 24px: the name and the last four weeks; when
+   and the timer; the count, the line's words and the buttons. */
+.habit-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  background: var(--pane-bg);
+  border-top: 1px solid var(--rule);
+  animation: bar-in var(--enter) var(--drawer);
+}
+@keyframes bar-in { from { transform: translateY(100%); } }
+@media (prefers-reduced-motion: reduce) { .habit-bar { animation: none; } }
+.habit-bar .in {
+  --tag-w: 34px;
+  --tag-gap: 8px;
+  display: grid;
+  grid-template-columns: var(--tag-w) minmax(0, 1fr) auto;
+  grid-template-areas: "tag name weeks" ". l2 l2" ". l3 l3";
+  column-gap: var(--tag-gap);
+  align-items: center;
+  box-sizing: border-box;
+  max-width: calc(680px + 2 * 24px);
+  margin: 0 auto;
+  /* Left by the tag and its gap, less the page's 1.5em bullet column, so the words start at the page's. */
+  padding: 12px 24px 12px calc(24px + 1.5 * var(--fs) - var(--tag-w) - var(--tag-gap));
+  font-size: 14px;
+  line-height: 24px;
+  color: var(--ink);
+}
+.habit-bar .tag { grid-area: tag; justify-self: stretch; margin: 0; text-align: center; }
+.habit-bar .name { grid-area: name; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.habit-bar .name.empty { color: var(--muted); font-weight: 400; }
+.habit-bar .weeks { grid-area: weeks; display: inline-flex; gap: 6px; }
+.habit-bar .wk { display: inline-flex; gap: 2px; }
+.habit-bar .d { width: 8px; height: 8px; box-sizing: border-box; border-radius: 2px; border: 1px solid color-mix(in srgb, var(--muted) 45%, transparent); }
+.habit-bar .d.full { background: var(--done); border-color: var(--done); }
+.habit-bar .d.some { background: linear-gradient(to top, var(--done) 50%, transparent 50%); border-color: var(--done); }
+.habit-bar .d.later { display: none; } /* this week's days to come: not drawn, so today's square ends where the page's times end */
+.habit-bar .l2 { grid-area: l2; display: flex; align-items: center; gap: 12px; min-width: 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.habit-bar .when { flex: none; }
+.habit-bar .timer { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; }
+.habit-bar .track { flex: 1; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--muted) 22%, transparent); overflow: hidden; }
+.habit-bar .run { display: block; height: 100%; background: var(--done); transform: scaleX(0); transform-origin: left; transition: transform 1s linear; }
+.habit-bar .left { flex: none; min-width: 4em; text-align: right; }
+.habit-bar.up .left { color: var(--done); }
+.habit-bar .l3 { grid-area: l3; display: flex; align-items: center; gap: 6px; margin-top: 4px; min-width: 0; }
+.habit-bar input { height: 26px; box-sizing: border-box; padding: 0 8px; border: 1px solid transparent; border-radius: var(--r-m); background: var(--hover); color: var(--ink); font: inherit; }
+.habit-bar input:focus { outline: none; border-color: var(--accent); background: var(--page-bg); }
+.habit-bar input.amount { width: 64px; flex: none; text-align: right; font-variant-numeric: tabular-nums; }
+.habit-bar input.amount[aria-invalid="true"] { border-color: var(--warn); color: var(--warn); }
+.habit-bar input.words { flex: 1; min-width: 0; }
+.habit-bar button { flex: none; height: 26px; padding: 0 12px; border: 0; border-radius: var(--r-m); font: inherit; cursor: pointer; transition: background var(--quick); }
+.habit-bar .skip { background: none; color: var(--muted); }
+.habit-bar .skip:hover { background: var(--hover); color: var(--ink); }
+.habit-bar .done { background: var(--done); color: var(--on-done); font-weight: 500; }
+.habit-bar .done:hover { background: color-mix(in srgb, var(--done) 88%, var(--ink)); }
+.habit-bar button:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }

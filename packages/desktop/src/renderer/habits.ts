@@ -16,6 +16,9 @@
 //
 // Step 40b: the same form opens from a habit's row on the panel, where the
 // habit may not be on the page: there each change is written by main (main.ts).
+//
+// Step 41: a press on what follows a habit's words opens the bar at the
+// window's bottom (habit-bar.ts), to do it now.
 import { Extension, type Editor } from '@tiptap/core';
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { ReplaceStep } from '@tiptap/pm/transform';
@@ -28,8 +31,8 @@ import { LOADING } from './load.ts';
 
 export { durationWords, habitWords, logWords, MAX_DOTS, settingsWords } from './habit-words.ts';
 
-/** What this needs from the page (main.ts). */
-export const habits: { api: { habits(ids: string[]): Promise<HabitInfo[]> } | null } = { api: null };
+/** What this needs from the page (main.ts); step 41: `bar` opens the habit bar for a habit (habit-bar.ts). */
+export const habits: { api: { habits(ids: string[]): Promise<HabitInfo[]> } | null; bar: ((id: string) => void) | null } = { api: null, bar: null };
 
 type State = Map<string, HabitInfo>;
 const key = new PluginKey<{ info: State; decos: DecorationSet }>('habits');
@@ -123,7 +126,24 @@ export const Habits = Extension.create({
           return { info: prev.info, decos: decorate(state.doc, prev.info) };
         },
       },
-      props: { decorations: (state) => key.getState(state)?.decos ?? null },
+      props: {
+        decorations: (state) => key.getState(state)?.decos ?? null,
+        handleDOMEvents: {
+          // Step 41 (ADR 0006 decision 4): a press on what follows a habit's
+          // words (today's dots and its settings) opens the bar, as a press on
+          // its row on the panel does; taken before the editor puts the caret
+          // there. Only a plain left press, on a habit already saved.
+          mousedown: (_view, e) => {
+            if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return false;
+            const mark = (e.target as HTMLElement).closest?.('.hcount');
+            const id = (mark?.closest('.block') as HTMLElement | null)?.dataset.blockId;
+            if (!mark || !id || !habits.bar) return false;
+            e.preventDefault();
+            habits.bar(id);
+            return true;
+          },
+        },
+      },
     }),
   ],
 });

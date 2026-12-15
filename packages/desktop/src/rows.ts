@@ -381,3 +381,22 @@ export type HabitRequest = { id: string; type: HabitType | null };
 export type HabitResult =
   | { ok: true; row: PageRow; panel: Panel }
   | { ok: false; reason: 'changed' | 'request' };
+
+/** Step 41: how many days the bar's squares go back (today the last): four weeks, so the first is always the Monday that starts them. */
+export const BAR_DAYS = 28;
+
+/**
+ * Step 41: one habit as the bar at the window's bottom shows it: its name
+ * (its words, one line), its settings, today's count, the day it is in the
+ * notes' zone, and how many times it was done on each of the last BAR_DAYS
+ * days, the oldest first, today last.
+ */
+export type HabitBar = { id: string; name: string; type: HabitType; done: number; today: string; days: number[] };
+
+/** Step 41: 做了 on the bar: which habit, how many (optional, the habit's range), and the line's words (optional, at most WORDS_MAX). */
+export type HabitDoneRequest = { habit: string; amount?: number; words?: string };
+
+/** What 做了 wrote: the log at the bottom of the page (as an answer's rows), and the panel now. */
+export type HabitDoneResult =
+  | { ok: true; parent: null; rows: PageRow[]; panel: Panel }
+  | { ok: false; reason: 'changed' | 'request' };

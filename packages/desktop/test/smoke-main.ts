@@ -134,7 +134,15 @@ type Action =
   | { panelHabits: true }
   | { panelSections: true }
   | { panelHead: 'habits' | 'items' | 'todos'; twice?: true } // twice: a second press 80 ms after the first, mid-slide
-  | { panelHabitRight: string };
+  | { panelHabitRight: string }
+  // Step 41: a real press on what follows a habit's words on the page (its
+  // dots and settings), with these words. And the habit bar at the window's
+  // bottom (`habitBars`, null when there is none): its lines, its squares,
+  // where it sits against the page's column, the window and the caret's line,
+  // what has the focus; then type its count and words (real clicks into the
+  // boxes) and press 做了 or 这次不做, or Enter or Escape in its words box.
+  | { hcount: string }
+  | { habitBar: { amount?: string; words?: string; press?: '做了' | '这次不做'; enter?: true; escape?: true; tap?: string } }; // tap: a real press on this part of it (a selector inside it)
 
 // A block's kind as Markdown would start its line (step 16c): '## ', '[ ] ', '[x] ', '> ', or nothing for text.
 const mark = (r: { type?: { kind: string; level?: number; done?: boolean; answer?: string; day?: string } }): string =>
@@ -211,6 +219,7 @@ app.whenReady().then(async () => {
   const cards: unknown[] = []; // step 25b: per item block pressed, its card (null: none, the panel opened at it)
   const forms: unknown[] = []; // step 40: per habit form filled, its fields as it opened
   const habitViews: unknown[] = []; // step 40: per look, the page's habits as drawn
+  const habitBars: unknown[] = []; // step 41: the habit bar, each time it is looked at
   const panelHabits: unknown[] = []; // step 40b: per look, the panel's 习惯 section
   const panelSections: unknown[] = []; // step 40b: per look, every section's line
   const habitFolds: unknown[] = []; // step 40b: per press on its line, its frames
@@ -526,6 +535,70 @@ app.whenReady().then(async () => {
       }
       await sleep(250);
       await settled();
+      continue;
+    }
+    if ('hcount' in a) {
+      const at = await js(`(() => { const l = [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => { const c = l.cloneNode(true); c.querySelectorAll('[contenteditable=false]').forEach((x) => x.remove()); return c.textContent === ${JSON.stringify(a.hcount)} && l.querySelector('.hcount'); });
+        if (!l) throw new Error('no habit on the page says that'); const r = l.querySelector('.hcount').getBoundingClientRect(); return { x: Math.round(r.left + 12), y: Math.round(r.top + r.height / 2) }; })()`);
+      wc.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
+      wc.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      wc.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      await sleep(250);
+      await settled();
+      continue;
+    }
+    if ('habitBar' in a) {
+      const f = a.habitBar;
+      habitBars.push(await js(`(() => { const b = document.querySelector('.habit-bar'); if (!b) return null;
+        const r = b.getBoundingClientRect(); const name = b.querySelector('.name').getBoundingClientRect();
+        const ink = (e) => { const g = document.createRange(); g.selectNodeContents(e); return g.getBoundingClientRect(); };
+        const top = [...document.querySelectorAll('.block:not(.stub)')].find((x) => !x.parentElement.closest('.block'));
+        const wl = top ? top.querySelector(':scope > .line').getBoundingClientRect().left : null;
+        const sel = getSelection(); const caretLine = sel?.anchorNode && document.activeElement?.closest('.ProseMirror') ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement).closest('.line') : null;
+        const ae = document.activeElement;
+        return { habit: b.dataset.habit, name: b.querySelector('.name').textContent, tag: [...b.querySelector('.tag').classList].join(' ') + ':' + b.querySelector('.tag').textContent,
+          when: b.querySelector('.when').textContent, timer: b.querySelector('.timer') ? b.querySelector('.left').textContent : null,
+          weeks: [...b.querySelectorAll('.wk')].map((w) => [...w.querySelectorAll('.d')].map((d) => ({ full: '■', some: '◧', none: '□', later: '·' })[d.classList[1]]).join('')),
+          amount: b.querySelector('input.amount')?.value ?? null, words: b.querySelector('input.words').value, placeholder: b.querySelector('input.words').placeholder,
+          buttons: [...b.querySelectorAll('button')].map((x) => x.textContent),
+          bottom: Math.round(r.bottom), height: Math.round(r.height), left: Math.round(r.left), right: Math.round(r.right), win: { w: innerWidth, h: innerHeight },
+          lineH: Math.round(b.querySelector('.l2').getBoundingClientRect().height),
+          nameLeft: Math.round(ink(b.querySelector('.name')).left * 10) / 10, pageLeft: wl === null ? null : Math.round(wl * 10) / 10,
+          weeksRight: Math.round(b.querySelector('.weeks').getBoundingClientRect().right), pageRight: top ? Math.round(top.getBoundingClientRect().right) : null,
+          foot: getComputedStyle(document.body).getPropertyValue('--foot-h').trim(),
+          caretBottom: caretLine ? Math.round(caretLine.getBoundingClientRect().bottom) : null, barTop: Math.round(r.top),
+          focus: ae?.closest('.ProseMirror') ? 'page' : ae?.closest('.habit-bar') ? (ae.name || ae.textContent) : ae?.tagName.toLowerCase() ?? null,
+          railBottom: document.querySelector('.day-rail:not([hidden])') ? Math.round(document.querySelector('.day-rail').getBoundingClientRect().bottom) : null }; })()`));
+      const press = async (sel: string, words?: string) => {
+        const p = await js(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((x) => ${JSON.stringify(words ?? null)} === null || x.textContent === ${JSON.stringify(words ?? null)});
+          if (!e) return null; const r = e.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+        if (!p) throw new Error(`habitBar: nothing to press at ${sel} ${words ?? ''}`);
+        wc.sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y });
+        wc.sendInputEvent({ type: 'mouseDown', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+        wc.sendInputEvent({ type: 'mouseUp', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+        await sleep(80);
+      };
+      if (f.tap) await press(`.habit-bar ${f.tap}`);
+      if (f.amount !== undefined) {
+        await press('.habit-bar input.amount');
+        await js(`document.querySelector('.habit-bar input.amount').select()`);
+        if (f.amount === '') { wc.sendInputEvent({ type: 'keyDown', keyCode: 'Backspace' }); wc.sendInputEvent({ type: 'keyUp', keyCode: 'Backspace' }); }
+        else await wc.insertText(f.amount);
+        await sleep(60);
+      }
+      if (f.words !== undefined) {
+        await press('.habit-bar input.words');
+        await wc.insertText(f.words);
+        await sleep(60);
+      }
+      if (f.enter || f.escape) {
+        if (!(await js(`!!document.activeElement?.closest('.habit-bar')`))) await press('.habit-bar input.words');
+        const k = f.enter ? 'Enter' : 'Escape';
+        wc.sendInputEvent({ type: 'keyDown', keyCode: k }); wc.sendInputEvent({ type: 'keyUp', keyCode: k });
+        await sleep(80);
+      }
+      if (f.press) await press('.habit-bar button', f.press);
+      if (f.press || f.enter || f.escape) { await sleep(200); await settled(); }
       continue;
     }
     if ('habitsSeen' in a) {
@@ -1017,7 +1090,7 @@ app.whenReady().then(async () => {
     }
     if ('rowTop' in a) {
       await js(`(() => {
-        const line = document.querySelectorAll('.block:not(.stub)')[${a.rowTop.row}].querySelector(':scope > .line');
+        const line = [...document.querySelectorAll('.block:not(.stub)')].at(${a.rowTop.row}).querySelector(':scope > .line'); // -1: the last
         window.scrollBy(0, line.getBoundingClientRect().top - ${a.rowTop.y});
         // Chromium sends scroll events on animation frames, which a hidden
         // window may not run (Linux): send the one a person's scroll would.
@@ -1254,7 +1327,7 @@ app.whenReady().then(async () => {
   const files = existsSync(join(dbDir, 'files')) ? readdirSync(join(dbDir, 'files')) : [];
   const settingsFile = existsSync(join(dbDir, 'settings.json')) ? JSON.parse(readFileSync(join(dbDir, 'settings.json'), 'utf8')) : null;
   const zone = (() => { const st = new Store(process.env.WASTEBOOK_DB!); try { return st.timeZone(); } finally { st.close(); } })();
-  console.log('SMOKE ' + JSON.stringify({ ...seen, regions, looks, panels, answered, menus, cards, forms, habitViews, panelHabits, panelSections, habitFolds, foldDots, folds, slides, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
+  console.log('SMOKE ' + JSON.stringify({ ...seen, regions, looks, panels, answered, menus, cards, forms, habitViews, habitBars, panelHabits, panelSections, habitFolds, foldDots, folds, slides, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
   app.quit();
 }).catch((e: Error) => {
   console.error(`SMOKE-FAILED ${e.message}`);

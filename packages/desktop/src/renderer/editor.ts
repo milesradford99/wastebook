@@ -20,6 +20,7 @@ import { PasteText } from './paste.ts';
 import { dayLabel, dayOf, timeOf, whenOf } from './clock.ts';
 import { mainline } from '../days.ts';
 import { Images } from './images.ts';
+import { foot } from './foot.ts';
 
 // Either blocks, or a stub first (see Stub). block+ comes first: when the
 // editor has to make a node to fill a gap, it makes the first kind listed.
@@ -136,10 +137,14 @@ const Block = Node.create({
           view.dispatch(tr.setSelection(TextSelection.create(tr.doc, at + 2)).scrollIntoView());
           return true;
         }
-        if ($from.parentOffset === lineNode.content.size && (blockNode.attrs.blockType as BlockType | null)?.kind === 'response') {
+        const kind = (blockNode.attrs.blockType as BlockType | null)?.kind;
+        if ($from.parentOffset === lineNode.content.size && (kind === 'response' || kind === 'habit_log')) {
           // Step 23: at the end of a response, empty or not: a new block right
           // after it, under the same item block. The default would lift an
           // empty one out of its item block, which keepAnswers refuses.
+          // Step 41: the same after a habit log: most have no words of their
+          // own, and the default does nothing on an empty top-level line, so
+          // what was typed next went into the log's words.
           const at = $from.after(-1);
           const tr = state.tr.insert(at, fresh());
           view.dispatch(tr.setSelection(TextSelection.create(tr.doc, at + 2)).scrollIntoView());
@@ -321,10 +326,11 @@ export function createEditor(element: HTMLElement, content: DocJSON, more: Exten
     // which floats over the page, and of the panel under it (step 22): a
     // caret above where the top bar ends now counts as out of sight
     // (threshold), and is brought 18px below it (margin). ProseMirror reads
-    // both each time it scrolls.
+    // both each time it scrolls. Step 41: the same at the bottom while the
+    // habit bar is there: the line being written is never under it.
     editorProps: {
-      scrollThreshold: { get top() { return topEdge(); }, bottom: 0, left: 0, right: 0 },
-      scrollMargin: { get top() { return topEdge() + 18; }, bottom: 24, left: 0, right: 0 },
+      scrollThreshold: { get top() { return topEdge(); }, get bottom() { return foot.h && foot.h + 8; }, left: 0, right: 0 }, // +8: ProseMirror measures the caret's glyph, a few px above its line's bottom (found by the window test: 3px under the bar)
+      scrollMargin: { get top() { return topEdge() + 18; }, get bottom() { return foot.h + 24; }, left: 0, right: 0 },
     },
   });
 }

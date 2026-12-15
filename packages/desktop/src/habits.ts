@@ -1,9 +1,9 @@
 // Habits as the page shows them (step 40, ADR 0006): for the habit blocks on
 // the page, and the habits its done-records name, each one's name and how many
 // times it was done today, in the notes' zone. Plain values only cross.
-import { ConflictError, dayKey, habitDays, inSight, KindError, plainText, systemZone, type Store } from '@wastebook/core';
+import { ConflictError, dayKey, HabitError, habitDays, inSight, KindError, markHabit, NotFoundError, plainText, systemZone, type Store } from '@wastebook/core';
 import { kindOf, toRow } from './page.ts';
-import type { HabitInfo, HabitResult, HabitType } from './rows.ts';
+import { BAR_DAYS, WORDS_MAX, type HabitBar, type HabitDoneResult, type HabitInfo, type HabitResult, type HabitType } from './rows.ts';
 
 /**
  * Each of these blocks (the page asks for its habits and the habits its
@@ -57,6 +57,52 @@ export function setHabit(store: Store, req: unknown, now = Date.now()): Omit<Ext
   } catch (e) {
     if (e instanceof KindError) return { ok: false, reason: 'request' };
     if (e instanceof ConflictError) return { ok: false, reason: 'changed' };
+    throw e;
+  }
+}
+
+/** The day `k` days before `day` (YYYY-MM-DD): calendar days, whatever the zone. */
+export function daysBefore(day: string, k: number): string {
+  const [y, m, d] = day.split('-').map(Number) as [number, number, number];
+  return new Date(Date.UTC(y, m - 1, d - k)).toISOString().slice(0, 10);
+}
+
+/**
+ * Step 41: habit `id` as the bar shows it, or null when it is not a habit in
+ * sight (deleted, made text, under a deleted block): its name, settings,
+ * today's count, and the counts of the last BAR_DAYS days, today last.
+ */
+export function habitBar(store: Store, id: string, now = Date.now()): HabitBar | null {
+  const b = store.get(id);
+  if (!b || b.spaceId !== store.spaceId || b.deletedAt !== null || b.kind !== 'habit' || !inSight(store, b)) return null;
+  const today = dayKey(now, store.timeZone() ?? systemZone());
+  const first = daysBefore(today, BAR_DAYS - 1);
+  const counts = habitDays(store, id, first, today);
+  const days = Array.from({ length: BAR_DAYS }, (_, k) => counts.get(daysBefore(today, BAR_DAYS - 1 - k)) ?? 0);
+  return { id, name: plainText(b.content).replaceAll('\n', ' '), type: { kind: 'habit', ...(b.props as Omit<HabitType, 'kind'>) }, done: days[BAR_DAYS - 1]!, today, days };
+}
+
+const DONE_KEYS = new Set(['habit', 'amount', 'words']);
+
+/**
+ * Step 41: 做了 on the bar, opened by the user (step 42's reminders will say
+ * so with the nudge they answer): one habit log at the bottom of the page,
+ * by core's `markHabit`, counted on today. Only `{ habit, amount?, words? }`:
+ * an id, a whole number (core checks its range), words up to WORDS_MAX.
+ * A habit no longer in sight is `changed`; the row comes back for the page
+ * to put at its bottom, as an answer's do.
+ */
+export function doneHabit(store: Store, req: unknown, now = Date.now()): Omit<Extract<HabitDoneResult, { ok: true }>, 'panel'> | Extract<HabitDoneResult, { ok: false }> {
+  const r = req as { habit?: unknown; amount?: unknown; words?: unknown } | null;
+  if (typeof r !== 'object' || r === null || Array.isArray(r) || typeof r.habit !== 'string' || !Object.keys(r).every((k) => DONE_KEYS.has(k))
+    || (r.amount !== undefined && !Number.isSafeInteger(r.amount))
+    || (r.words !== undefined && (typeof r.words !== 'string' || r.words.length > WORDS_MAX))) return { ok: false, reason: 'request' };
+  try {
+    const log = markHabit(store, r.habit, { by: 'self', now, ...(r.amount !== undefined ? { amount: r.amount as number } : {}), ...(r.words !== undefined ? { words: r.words as string } : {}) });
+    return { ok: true, parent: null, rows: [toRow({ block: log, depth: 0 })] };
+  } catch (e) {
+    if (e instanceof KindError) return { ok: false, reason: 'request' };
+    if (e instanceof NotFoundError || e instanceof HabitError) return { ok: false, reason: 'changed' };
     throw e;
   }
 }

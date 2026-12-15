@@ -15,6 +15,7 @@ import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey, TextSelection, type Transaction } from '@tiptap/pm/state';
 import { ReplaceStep } from '@tiptap/pm/transform';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
+import { foot } from './foot.ts';
 
 /** Where a drop puts the block, relative to the row it is dropped on. */
 export type Where = 'before' | 'after' | 'child';
@@ -171,7 +172,7 @@ function drag(view: EditorView, src0: number, x0: number, y0: number): void {
   const scroll = () => {
     frame = 0;
     const up = topEdge() + EDGE_PX - y; // below the window's top bar (step 18c), which takes no presses of the page's
-    const down = y - (window.innerHeight - EDGE_PX);
+    const down = y - (window.innerHeight - foot.h - EDGE_PX); // step 41: above the habit bar, when it is there
     const by = up > 0 ? -Math.ceil(up / 3) : down > 0 ? Math.ceil(down / 3) : 0;
     if (by === 0) return;
     window.scrollBy(0, by);

@@ -12,7 +12,7 @@ import { loadLocal, parsePatch, saveLocal, type LocalSettings } from './settings
 import { appOf, installSkill, parseAgent, skillFolders, skillStatus, type SkillSource } from './skill.ts';
 import { CHUNK_ROWS, dayStarts, foldRequest, openLink, pageAfter, pageAround, pageBefore, parseAnchor, parseFold, parseId, parseIds, refCounts, referrersOf, refTargets, searchBlocks } from './page.ts';
 import { applySave, parseBatch } from './save.ts';
-import { habitInfo, setHabit } from './habits.ts';
+import { doneHabit, habitBar, habitInfo, setHabit } from './habits.ts';
 import { answerItem, withdrawItem, itemTitles, watchPanel, actOn, itemsOf, stories, followUps, itemCard } from './panel.ts';
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
@@ -302,6 +302,18 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
   ipcMain.on('panel:habit', (e, req: unknown) => {
     try {
       const r = setHabit(store, req);
+      e.returnValue = r.ok ? { ...r, panel: panel.read() } : r;
+    } catch (err) {
+      e.returnValue = { ok: false, reason: 'changed', error: (err as Error).message };
+    }
+  });
+  // Step 41: the bar at the window's bottom. What it shows of one habit (reading only),
+  // and 做了: a log at the bottom of the page, synchronous as an answer is (the page
+  // saved what it had just before, and puts the row on itself right after).
+  ipcMain.handle('page:habitBar', (_e, id: unknown) => habitBar(store, parseId(id)));
+  ipcMain.on('habit:done', (e, req: unknown) => {
+    try {
+      const r = doneHabit(store, req);
       e.returnValue = r.ok ? { ...r, panel: panel.read() } : r;
     } catch (err) {
       e.returnValue = { ok: false, reason: 'changed', error: (err as Error).message };

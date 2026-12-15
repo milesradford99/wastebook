@@ -61,3 +61,33 @@ export function panelSide(t: HabitType, done: number): { dots: { done: number; o
   const w = habitWords(t, done);
   return { dots: w.dots, words: `${done}/${t.times}` };
 }
+
+/** Step 41: the bar's line under the name: when it came up, and which time today this would be (`11:02 · 今天第 3 次`). */
+export const barWhen = (time: string, done: number): string => `${time} · 今天第 ${done + 1} 次`;
+
+/** A square of the bar's weeks: a day done as many times as asked, some, none; or a day still to come this week. */
+export type DayFill = 'full' | 'some' | 'none' | 'later';
+
+/**
+ * Step 41: the bar's last four weeks as squares, a week to a group, Monday
+ * first, this week last (its days after today 'later'). `days` is the last
+ * 28 days' counts, today last (main's HabitBar.days); `today` YYYY-MM-DD.
+ * Full when done as many times as the habit asks now (ADR 0006 decision 8);
+ * no streaks, and a day missed is only empty.
+ */
+export function barWeeks(days: readonly number[], today: string, times: number): DayFill[][] {
+  const [y, m, d] = today.split('-').map(Number) as [number, number, number];
+  const monday0 = (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7; // 0 on a Monday
+  const weeks: DayFill[][] = [];
+  // The square for k days before today (k < 0: after it).
+  const fill = (k: number): DayFill => {
+    if (k < 0) return 'later';
+    const n = days[days.length - 1 - k] ?? 0;
+    return n >= times ? 'full' : n > 0 ? 'some' : 'none';
+  };
+  for (let w = 3; w >= 0; w--) weeks.push(Array.from({ length: 7 }, (_, i) => fill(monday0 + 7 * w - i)));
+  return weeks;
+}
+
+/** What the bar's timer says: the seconds left, in the page's words (`1 分 30 秒`); the whole length once it is up. */
+export const timerWords = (seconds: number, left: number): string => durationWords(left > 0 ? left : seconds);
