@@ -144,7 +144,7 @@ export type AddOptions = {
 // once released; a later step appends a new one. PRAGMA user_version records
 // how many have run, so a file made by an older step is upgraded in place.
 // An entry is SQL, or a function when the upgrade needs to compute values.
-const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
+export const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
   `CREATE TABLE spaces (
      id         TEXT PRIMARY KEY,
      created_at INTEGER NOT NULL
