@@ -14,9 +14,9 @@ const MERGED = [
 ];
 
 test('merged migrations are unchanged and none is removed', () => {
-  assert.ok(MIGRATIONS.length >= MERGED.length, 'a merged migration was removed');
+  assert.ok(MIGRATIONS.length >= MERGED.length, 'a merged migration was removed: put it back; stop and report if it cannot stay');
   MERGED.forEach((hash, i) => {
     const now = createHash('sha256').update(String(MIGRATIONS[i])).digest('hex').slice(0, 16);
-    assert.equal(now, hash, `migration ${i} was edited: append a new migration instead`);
+    assert.equal(now, hash, `migration ${i} was edited: append a new migration instead; if that cannot fix it, stop and report, never change a hash here`);
   });
 });

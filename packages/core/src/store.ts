@@ -731,7 +731,7 @@ export class Store {
   constructor(path: string, opts: StoreOptions = {}) {
     // Under `node --test` (which sets NODE_TEST_CONTEXT; the window tests pass
     // it on to Electron) the user's own data is refused before it is opened.
-    if (process.env.NODE_TEST_CONTEXT !== undefined && usersData(path)) throw new Error(`refused under test: ${path} is the user's data`);
+    if (process.env.NODE_TEST_CONTEXT !== undefined && usersData(path)) throw new Error(`refused under test: ${path} is the user's data; use a temporary file (WASTEBOOK_DB), never get around this check`);
     this.db = new DatabaseSync(path);
     try {
       // Step 18d: the app and `wb` (an agent's hands) share the file. A

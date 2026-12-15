@@ -24,5 +24,5 @@ test('the page does not import core nor parse HTML', () => {
     });
   }
   assert.ok(files.length > 10, 'found the page files');
-  assert.deepEqual(found, []);
+  assert.deepEqual(found, [], 'shared shapes go in rows.ts, text through textContent; if that cannot do it, stop and report, never add an exception here');
 });
