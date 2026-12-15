@@ -5,7 +5,7 @@ on:
     branches: [main]
   pull_request:
 
-# Read-only: this job only reads the code and runs checks.
+# Read-only: these jobs only read the code and run checks.
 permissions:
   contents: read
 
@@ -25,3 +25,24 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+
+  # The real window (packages/desktop/test/window.test.ts) under a virtual
+  # screen. Its own job, so the checks above report without waiting for it.
+  window:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # A virtual screen, and fonts with Chinese in them: the page's words are measured.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb fonts-noto-cjk
+      - run: xvfb-run -a node --test --test-reporter=spec packages/desktop/test/window.test.ts
+        env:
+          # The runner is not root, and its Ubuntu forbids the namespaces Chromium's sandbox needs.
+          ELECTRON_DISABLE_SANDBOX: '1'

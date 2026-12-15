@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { join, resolve, sep } from 'node:path';
 import { uuidv7 } from './ids.ts';
 import { appendKey, between } from './order-key.ts';
 import { normalize, plainText, type Content } from './content.ts';
@@ -144,6 +145,13 @@ export type AddOptions = {
 // once released; a later step appends a new one. PRAGMA user_version records
 // how many have run, so a file made by an older step is upgraded in place.
 // An entry is SQL, or a function when the upgrade needs to compute values.
+// The packaged app's data folder (AGENTS.md): no test may open anything in it.
+function usersData(path: string): boolean {
+  const dir = join(homedir(), 'Library', 'Application Support', 'Wastebook').toLowerCase();
+  const p = resolve(path).toLowerCase();
+  return p === dir || p.startsWith(dir + sep);
+}
+
 export const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
   `CREATE TABLE spaces (
      id         TEXT PRIMARY KEY,
@@ -721,6 +729,9 @@ export class Store {
   readonly backup: string | null = null;
 
   constructor(path: string, opts: StoreOptions = {}) {
+    // Under `node --test` (which sets NODE_TEST_CONTEXT; the window tests pass
+    // it on to Electron) the user's own data is refused before it is opened.
+    if (process.env.NODE_TEST_CONTEXT !== undefined && usersData(path)) throw new Error(`refused under test: ${path} is the user's data`);
     this.db = new DatabaseSync(path);
     try {
       // Step 18d: the app and `wb` (an agent's hands) share the file. A
