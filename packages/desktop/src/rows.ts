@@ -83,18 +83,24 @@ export const DEFAULT_THEME: ThemeId = 'notion';
 
 /**
  * The settings (step 18c). `appearance`, `theme` and `pinned` (the window
- * stays on top) belong to this computer, in a file next to the database.
+ * stays on top) belong to this computer, in a file next to the database,
+ * as do the panel's (`panel`, `panelShare`; step 40b: `panelFolded`, its
+ * sections folded to their header line).
  * `timeZone`, the zone days are counted in, belongs to the space: it is in
  * the database and goes wherever the data goes. `systemZone` is this
  * computer's zone, for the settings to show; it is not a setting.
  */
-export type Settings = { appearance: Appearance; theme: ThemeId; pinned: boolean; panel: boolean; panelShare: number; timeZone: string; systemZone: string };
+export type Settings = { appearance: Appearance; theme: ThemeId; pinned: boolean; panel: boolean; panelShare: number; panelFolded: PanelSection[]; timeZone: string; systemZone: string };
 
 /**
  * How much of the window's height the panel takes when shown (step 22,
  * decided at its review: half, until dragged): a share, so it keeps its
  * proportion when the window is resized; within these bounds.
  */
+/** The panel's sections (step 40b), top to bottom; each folds to its header line. */
+export const PANEL_SECTIONS = ['habits', 'items', 'todos'] as const;
+export type PanelSection = (typeof PANEL_SECTIONS)[number];
+
 export const PANEL_SHARE = { min: 0.15, max: 0.85, initial: 0.5 } as const;
 
 /** What the page may change: any of the settings, not `systemZone`. */
@@ -263,7 +269,15 @@ export type DayStart = { day: string; id: string };
  * the notes it read (what the next review must account for: core's
  * `toAccount`). Null before any review.
  */
-export type Panel = { version: number; review: { at: number; changed: number } | null; open: PanelItem[]; later: PanelItem[]; closed: PanelItem[]; todos: Found[] };
+export type Panel = { version: number; review: { at: number; changed: number } | null; open: PanelItem[]; later: PanelItem[]; closed: PanelItem[]; todos: Found[]; habits: PanelHabit[] };
+
+/**
+ * Step 40b: a habit on the panel: its name (its words, one line), its
+ * settings, and how many times it was done today (in the notes' zone). The
+ * panel lists every habit in sight, in the order they were written, paused
+ * ones last.
+ */
+export type PanelHabit = { id: string; name: string; type: HabitType; done: number };
 
 /**
  * One item on the panel: what the review wrote (title, progress, due), where
@@ -359,3 +373,11 @@ export type WithdrawRequest = { item: string; response: string };
 export type WithdrawResult =
   | { ok: true; row: PageRow; panel: Panel }
   | { ok: false; reason: 'changed' | 'answer' };
+
+/** Step 40b: a habit's settings changed from the panel (its form): the block, and its settings now, or null to make it plain text again. */
+export type HabitRequest = { id: string; type: HabitType | null };
+
+/** What it did: the block as it is now (its row, for the page if it holds it), and the panel now. */
+export type HabitResult =
+  | { ok: true; row: PageRow; panel: Panel }
+  | { ok: false; reason: 'changed' | 'request' };

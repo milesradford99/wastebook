@@ -13,14 +13,20 @@
 // 41) is a line of its own: a ✓ where the bullet would be, `远眺 20 秒 · 做了
 // 30 · ` then its own words (which stay editable), its time on the right like
 // any block's.
+//
+// Step 40b: the same form opens from a habit's row on the panel, where the
+// habit may not be on the page: there each change is written by main (main.ts).
 import { Extension, type Editor } from '@tiptap/core';
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { ReplaceStep } from '@tiptap/pm/transform';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { HABIT_LIMITS, type BlockType, type HabitInfo, type HabitType } from '../rows.ts';
+import { durationWords, habitWords, logWords, settingsWords } from './habit-words.ts';
 import { setType } from './kinds.ts';
 import { LOADING } from './load.ts';
+
+export { durationWords, habitWords, logWords, MAX_DOTS, settingsWords } from './habit-words.ts';
 
 /** What this needs from the page (main.ts). */
 export const habits: { api: { habits(ids: string[]): Promise<HabitInfo[]> } | null } = { api: null };
@@ -31,44 +37,6 @@ let view: EditorView | null = null;
 
 /** The settings a new habit starts with (ADR 0006: the form opens on them). */
 export const NEW_HABIT: HabitType = { kind: 'habit', times: 3 };
-
-/** A length of time in words: `20 秒`, `1 分钟`, `1 分 30 秒`. */
-export function durationWords(seconds: number): string {
-  if (seconds < 60) return `${seconds} 秒`;
-  const m = Math.floor(seconds / 60), r = seconds % 60;
-  return r ? `${m} 分 ${r} 秒` : `${m} 分钟`;
-}
-
-/** A habit's settings in words, as its line and the form's top show them: `每天 4 次 · 每次 20 秒 · 每次做 30`, `已暂停` first when paused. */
-export function settingsWords(t: HabitType): string {
-  return [
-    t.paused ? '已暂停' : null,
-    `每天 ${t.times} 次`,
-    t.seconds !== undefined ? `每次 ${durationWords(t.seconds)}` : null,
-    t.amount !== undefined ? `每次做 ${t.amount}` : null,
-  ].filter(Boolean).join(' · ');
-}
-
-/** The most times a day drawn as dots; above it, only the numbers. */
-export const MAX_DOTS = 8;
-
-/**
- * What follows a habit's words: today's count as dots (null: none drawn; when
- * paused, or more than MAX_DOTS a day) and in words, then its settings.
- */
-export function habitWords(t: HabitType, done: number): { dots: { done: number; of: number } | null; words: string } {
-  if (t.paused) return { dots: null, words: settingsWords(t) };
-  return {
-    dots: t.times <= MAX_DOTS ? { done: Math.min(done, t.times), of: t.times } : null,
-    words: `今天 ${done}/${t.times} · ${settingsWords(t)}`,
-  };
-}
-
-/** What a log's line starts with, before its own words: its habit's name and how many were done. Its time is on the right, as any block's. */
-export function logWords(name: string | undefined, amount: number | undefined, hasWords: boolean): string {
-  const head = [name, amount !== undefined ? `做了 ${amount}` : null].filter(Boolean).join(' · ');
-  return head + (head && hasWords ? ' · ' : '');
-}
 
 function decorate(doc: PMNode, info: State): DecorationSet {
   const decos: Decoration[] = [];
@@ -291,17 +259,42 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, words?: 
  * the top repeats the settings in the words the page shows them in.
  */
 export function openHabitForm(id: string, x: number, y: number): void {
-  listen();
-  closeForm(false);
   const v = view;
   const at = v ? posOf(v.state.doc, id) : -1;
   const node = at >= 0 ? v!.state.doc.nodeAt(at) : null;
-  const start = node?.attrs.blockType as BlockType | null | undefined;
-  if (!v || !node || start?.kind !== 'habit') return;
+  if (!v || !node || (node.attrs.blockType as BlockType | null)?.kind !== 'habit') return;
+  showForm({
+    name: node.firstChild!.textContent.replace(/\s+/g, ' ').trim(),
+    now: () => {
+      const where = posOf(v.state.doc, id);
+      const t = where >= 0 ? (v.state.doc.nodeAt(where)!.attrs.blockType as BlockType | null) : null;
+      return t?.kind === 'habit' ? t : null;
+    },
+    set: (t) => retype(id, t),
+    under: (v.nodeDOM(at) as HTMLElement | null)?.querySelector(':scope > .line')?.getBoundingClientRect() ?? null,
+  }, x, y);
+}
+
+/**
+ * What the form changes (step 40b): a habit on the page (`openHabitForm`:
+ * through the editor, each change one edit in undo history), or one on the
+ * panel, which may not be on the page (main.ts: written by main, as an
+ * answer is). `now`: its settings as they are, null when it is no longer a
+ * habit (the form closes). `set`: false when it could not be changed.
+ * `under`: the line or row the form opens under.
+ */
+export type HabitTarget = { name: string; now(): HabitType | null; set(t: HabitType | null): boolean; under: DOMRect | null };
+
+/** The form for `t`, under its line or row (else under the point x, y). */
+export function showForm(t: HabitTarget, x: number, y: number): void {
+  listen();
+  closeForm(false);
+  const start = t.now();
+  if (!start) return;
   const f = el('div', 'habit-form');
   f.tabIndex = -1;
   const head = el('div', 'head');
-  const name = el('div', 'name', node.firstChild!.textContent.replace(/\s+/g, ' ').trim());
+  const name = el('div', 'name', t.name);
   const sum = el('div', 'sum', settingsWords(start));
   head.append(name, sum);
   f.append(head);
@@ -381,13 +374,12 @@ export function openHabitForm(id: string, x: number, y: number): void {
     none.hidden = amount.value.trim() !== '';
     const r = readForm({ times: times.value(), seconds: seconds.value(), amount: amount.value, paused: paused.getAttribute('aria-checked') === 'true' });
     for (const i of [times.input, seconds.input, amount]) i.setAttribute('aria-invalid', String(r.bad.includes(i.name as 'times')));
-    if (!r.type || !view) return;
+    if (!r.type) return;
     sum.textContent = settingsWords(r.type);
-    const where = posOf(view.state.doc, id);
-    const now = where >= 0 ? (view.state.doc.nodeAt(where)!.attrs.blockType as BlockType | null) : null;
-    if (now?.kind !== 'habit') { closeForm(false); return; } // changed meanwhile (undone, say)
+    const now = t.now();
+    if (!now) { closeForm(false); return; } // changed meanwhile (undone, say)
     if (now.times === r.type.times && now.seconds === r.type.seconds && now.amount === r.type.amount && now.paused === r.type.paused) return;
-    retype(id, r.type);
+    if (!t.set(r.type)) closeForm(false);
   };
   amount.addEventListener('input', apply);
   paused.addEventListener('click', () => { paused.setAttribute('aria-checked', String(paused.getAttribute('aria-checked') !== 'true')); apply(); });
@@ -395,12 +387,12 @@ export function openHabitForm(id: string, x: number, y: number): void {
     // Space presses a choice; Enter, as Escape, closes the form.
     if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); closeForm(); }
   });
-  off.addEventListener('click', () => { retype(id, null); closeForm(); });
+  off.addEventListener('click', () => { t.set(null); closeForm(); });
   none.hidden = amount.value.trim() !== '';
   document.body.append(f);
   form = f;
-  // Under the habit's line, its left edge with the words' (above it when there is no room below); else under the point.
-  const line = (v.nodeDOM(at) as HTMLElement | null)?.querySelector(':scope > .line')?.getBoundingClientRect();
+  // Under the habit's line or row, its left edge with the words' (above it when there is no room below); else under the point.
+  const line = t.under;
   const left = line ? line.left : x;
   const below = line ? line.bottom + 6 : y + 4;
   const above = line ? line.top - 6 : y - 4;

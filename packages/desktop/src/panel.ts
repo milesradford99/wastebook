@@ -4,9 +4,9 @@
 // with what the page needs to show where it came from. The page asks once, then gets it again whenever it changes
 // (`watchPanel`): a review handed in by Claude Code through wb, an answer,
 // a to-do ticked, a new day.
-import { addToItem, ANSWER_STATE, ANSWERS, answers, BLOCK_ID, comment, dayKey, inSight, lastLseq, newItem, notPart, plainText, respond, RespondError, shown, toAccount, versions, withdraw, type Answer, type Block, type Store } from '@wastebook/core';
-import { foundUnder, toRow } from './page.ts';
-import { WORDS_MAX, type ActResult, type AnswerRequest, type AnswerResult, type FollowUp, type Found, type ItemCard, type ItemTag, type Panel, type PanelItem, type Story, type WithdrawResult } from './rows.ts';
+import { addToItem, ANSWER_STATE, ANSWERS, answers, BLOCK_ID, comment, dayKey, habitsOn, inSight, lastLseq, newItem, notPart, plainText, respond, RespondError, shown, toAccount, versions, withdraw, type Answer, type Block, type Store } from '@wastebook/core';
+import { foundUnder, toRow, typeOf } from './page.ts';
+import { WORDS_MAX, type ActResult, type AnswerRequest, type AnswerResult, type FollowUp, type Found, type HabitType, type ItemCard, type ItemTag, type Panel, type PanelItem, type Story, type WithdrawResult } from './rows.ts';
 
 const DAY = 86_400_000;
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / DAY); // YYYY-MM-DD parse as UTC midnight
@@ -149,7 +149,10 @@ export function readPanel(store: Store, now = Date.now()): Panel {
   }
   const v = versions(store)[0];
   const review = v ? { at: v.createdAt, changed: toAccount(store, v.seen, lastLseq(store)).length } : null;
-  return { version: n, review, open, later, closed, todos };
+  // Step 40b: every habit in sight, as written, the paused ones last.
+  const habits = habitsOn(store, today).map(({ block, done }) => ({ id: block.id, name: plainText(block.content).replaceAll('\n', ' '), type: typeOf(block) as HabitType, done }));
+  habits.sort((a, b) => Number(a.type.paused === true) - Number(b.type.paused === true)); // stable: as written within each
+  return { version: n, review, open, later, closed, todos, habits };
 }
 
 /**

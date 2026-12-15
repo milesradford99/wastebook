@@ -1240,8 +1240,8 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 }
 .pane .rows { --tag-w: 34px; --tag-gap: 8px; box-sizing: border-box; max-width: calc(680px + 2 * 24px); margin: 0 auto; padding: 0 24px 12px; /* 12px above the hairline, as below it */ font-size: 14px; line-height: 24px; }
 .pane .group { margin-top: 10px; }
-/* The line at the top (steps 24 and 25): when the last review was, how long ago, how many blocks changed since. On the grid, where the titles start; small and quiet. */
-.pane .review { padding-left: calc(1.5 * var(--fs)); margin-top: 6px; color: var(--muted); font-size: 12px; line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+/* The review's line (steps 24 and 25): when the last review was, how long ago, how many blocks changed since. Small and quiet; from step 40b at the right end of 事项's line, ending where times end. */
+.pane .review { flex: 0 1 auto; min-width: 0; margin-left: auto; color: var(--muted); font-size: 12px; line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .pane .row {
   position: relative;
   display: grid;
@@ -1331,6 +1331,12 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 /* The blocks between an item's first and last (step 25b): no height until
    opened; opening and closing slide their height (panel.ts, foldOpen). */
 .pane .more { overflow: hidden; }
+/* Both boxes hide what is folded, but their rows' tags and dots hang left of
+   them, as every row's on the panel, and the ground under the pointer
+   reaches 6px each side: each box reaches out round them, so it cuts only
+   top and bottom (found in step 40b's screenshot: the tag read 惯; an item's
+   opened blocks had lost their dots since step 25b). */
+.pane .more, .pane .srows { margin: 0 -8px 0 calc(-1 * (var(--tag-w) + var(--tag-gap))); padding: 0 8px 0 calc(var(--tag-w) + var(--tag-gap)); }
 .pane .more:not(.open) { height: 0; }
 /* Step 25b: an item's blocks, more than two, folded to where it started and
    the last: two chevrons on the thread between their dots (on the line
@@ -1354,6 +1360,32 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 }
 .pane .fold svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .pane .fold:hover { color: var(--ink); }
+/* Step 40b: the panel's sections, 习惯, 事项, 待办. Each led by its line,
+   starting where the tags start (asked for after trying it: where the titles
+   start, it read as one more row): its words a step quieter than a title,
+   a chevron after them, which fold and open it; 事项's carries the review's
+   words at its right end. Then its rows, no height while folded (opened and
+   closed in place, as an item's blocks). The first item right under the
+   line, as the first habit is. Its words start where the tags' words start,
+   not their box (asked for after trying it: by the box's edge they read 5px
+   off): a tag's two characters sit centred in its width, so the line comes
+   in by half of what they leave, at its own size, the tags' (12px). */
+.pane .section { margin-top: 12px; }
+.pane .section:first-child { margin-top: 6px; }
+.pane .sline { display: flex; align-items: center; gap: 16px; min-width: 0; margin-left: calc(1.5 * var(--fs) - var(--tag-w) - var(--tag-gap)); }
+.pane .shead { display: flex; flex: none; align-items: center; gap: 4px; padding-left: calc((var(--tag-w) - 2em) / 2); color: var(--muted); font-size: 12px; font-weight: 500; line-height: 24px; font-variant-numeric: tabular-nums; user-select: none; }
+.pane .shead[role="button"] { cursor: pointer; }
+.pane .shead[role="button"]:hover { color: var(--ink); }
+.pane .shead .chev { display: flex; }
+.pane .shead svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.pane .srows { overflow: hidden; }
+.pane .srows:not(.open) { height: 0; }
+.pane .srows > .group:first-child { margin-top: 0; }
+.pane .row.habit .label { background: color-mix(in srgb, var(--done) 14%, transparent); color: var(--done); font-weight: 500; }
+.pane .row.habit.paused .label { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); font-weight: 400; }
+.pane .row.habit.paused .words { color: var(--muted); }
+.pane .row.habit .side { display: inline-flex; align-items: center; gap: 6px; opacity: 1; } /* today's count says something about the habit: a step darker than a time */
+.pane .row.habit.paused .side { opacity: var(--time-opacity); }
 /* Step 23: an item's answers, at its row's right end in place of how long
    it has been quiet, under the pointer (and while 晚点's days are open).
    Words, the bar's small buttons: no box until the pointer is on one. Same

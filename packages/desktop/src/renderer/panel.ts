@@ -43,14 +43,27 @@
 // and the last one: two chevrons on the thread between their dots open the
 // rest, and close them again. A block's row no longer has the blocks it sits
 // in above it (a press on it jumps to the page, where they are).
-import { PANEL_SHARE, WORDS_MAX, type Answer, type AnswerRequest, type Found, type Panel, type PanelItem, type Settings, type SettingsPatch, type WithdrawRequest } from '../rows.ts';
+//
+// Step 40b (the user chose A, 2026-12-14): at its top, a section of its own,
+// 习惯: every habit, so one set long ago is found and changed without
+// scrolling up to it. Its line (`习惯 · 今天 3/7`) folds and opens it, and
+// is all that shows folded (this computer's setting, `panelFolded`). Each
+// habit a row: the page's tag (grey while paused), its name, today's count as
+// dots and `2/4` where times end (`已暂停` when paused); paused ones last. A
+// press goes to it on the page; a right press opens its form (habits.ts)
+// under the row, written through main, as it may not be on the page.
+// Asked for after trying it (2026-12-15): every part of the panel a section
+// so, 习惯, 事项, 待办, each led by its line at the tags' left edge, which
+// folds and opens it (`panelFolded`); 事项's line carries the review's words
+// at its right end (the user chose it of three drawn).
+import { PANEL_SECTIONS, PANEL_SHARE, WORDS_MAX, type Answer, type AnswerRequest, type Found, type Panel, type PanelHabit, type PanelItem, type PanelSection, type Settings, type SettingsPatch, type WithdrawRequest } from '../rows.ts';
 import { dayOf, timeOf, weekdayOf, whenOf } from './clock.ts';
+import { panelSide, sectionWords } from './habit-words.ts';
 import { icon, PATHS } from './icons.ts';
 import { ANSWER_TAGS } from './kinds.ts';
 
 export type PanelApi = { panel(): Promise<Panel>; onPanel(fn: (p: Panel) => void): void; setSettings(patch: SettingsPatch): Promise<Settings> };
 
-/** What the button says: ['事项 10', '待办 2']; ['晚点 1'] when only those; [] when there is nothing. */
 /** How long ago `at` was, in the largest whole unit: 刚刚, n 分钟前, n 小时前, n 天前. */
 export function agoOf(at: number, now = Date.now()): string {
   const min = Math.floor((now - at) / 60_000);
@@ -72,6 +85,7 @@ export function reviewWords(r: Panel['review'], now = Date.now()): string | null
   return `上次整理 ${at} · ${agoOf(r.at, now)} · ${r.changed ? `之后改了 ${r.changed} 块` : '之后没有改动'}`;
 }
 
+/** What the button says: ['事项 10', '待办 2']; ['晚点 1'] when only those; ['习惯 3'] when only habits; [] when there is nothing. */
 export function buttonWords(p: Panel): string[] {
   const parts = [p.open.length ? `事项 ${p.open.length}` : '', p.todos.length ? `待办 ${p.todos.length}` : ''].filter(Boolean);
   if (parts.length === 0 && p.later.length) parts.push(`晚点 ${p.later.length}`);
@@ -81,7 +95,20 @@ export function buttonWords(p: Panel): string[] {
       if (k) parts.push(`${word} ${k}`);
     }
   }
+  if (parts.length === 0 && p.habits.length) parts.push(`习惯 ${p.habits.length}`); // step 40b: only habits: how many, so the panel can still be opened
   return parts;
+}
+
+/**
+ * A section's line (step 40b): what it holds, as the button says it, so
+ * folded it still tells. 习惯: today's count (`sectionWords`); 事项: open ones,
+ * then those put off (`事项 · 2 · 晚点 1`), just `事项` when it holds only
+ * closed ones; 待办: how many.
+ */
+export function headWords(section: PanelSection, p: Panel): string {
+  if (section === 'habits') return sectionWords(p.habits);
+  if (section === 'todos') return `待办 · ${p.todos.length}`;
+  return ['事项', p.open.length ? String(p.open.length) : '', p.later.length ? `晚点 ${p.later.length}` : ''].filter(Boolean).join(' · ');
 }
 
 /** The fewest pixels of the window the page keeps under the panel, and the panel itself, when it shows. */
@@ -250,8 +277,53 @@ function itemRows(item: PanelItem, opened: ReadonlySet<string>, whole: ReadonlyS
   return [g];
 }
 
+// Step 40b: a section. Its line, at the tags' left edge: its words and a
+// chevron (down while folded, up while open), which fold and open it, and
+// anything else the line says at its right end (事项's: the review's); then
+// a box of its rows, no height while folded (as an item's blocks between:
+// opened and closed in place, `sectionFold` in startPanel). With no rows
+// (事项 with only a review) its line folds nothing, so it is not a button.
+function section(name: PanelSection, words: string, body: HTMLElement[], folded: boolean, aside: HTMLElement | null): HTMLElement {
+  const g = el('div', `section ${name}`);
+  g.dataset.section = name;
+  const line = el('div', 'sline');
+  const head = el('div', 'shead');
+  head.append(el('span', 'swords', words));
+  if (body.length) {
+    head.setAttribute('role', 'button');
+    head.append(el('span', 'chev'));
+    foldHead(head, folded);
+  }
+  line.append(head, ...(aside ? [aside] : []));
+  const box = el('div', `srows${folded ? '' : ' open'}`);
+  box.append(...body);
+  g.append(line, box);
+  return g;
+}
+/** A section's line as folded or not: its chevron, and what a press does. */
+function foldHead(head: HTMLElement, folded: boolean): void {
+  const words = folded ? '展开' : '收起';
+  head.title = words;
+  head.setAttribute('aria-expanded', String(!folded));
+  head.querySelector('.chev')!.replaceChildren(icon([...(folded ? PATHS.unfold : PATHS.fold)]));
+}
+function habitRow(h: PanelHabit): HTMLElement {
+  const side = panelSide(h.type, h.done);
+  const r = row(`habit${h.type.paused ? ' paused' : ''}`, { tag: '习惯' }, [el('span', h.name === '' ? 'words empty' : 'words', h.name === '' ? '空白的块' : h.name)], '', h.id);
+  r.dataset.habit = h.id;
+  const end = el('span', 'side');
+  if (side.dots) {
+    const dots = el('span', 'hdots');
+    for (let i = 0; i < side.dots.of; i++) dots.append(el('span', i < side.dots.done ? 'on' : ''));
+    end.append(dots);
+  }
+  end.append(el('span', 'n', side.words));
+  r.append(end);
+  return r;
+}
+
 /** What the panel's answers need from the page (main.ts): write one, take one back, and the editor's focus (the box's field takes it, and gives it back). */
-export type PanelActs = { answer(req: AnswerRequest): void; withdraw(req: WithdrawRequest): void; comment(req: { item: string; words: string }): void; editorHasFocus(): boolean; refocus(): void; caretBottom(): number | null };
+export type PanelActs = { answer(req: AnswerRequest): void; withdraw(req: WithdrawRequest): void; comment(req: { item: string; words: string }): void; editorHasFocus(): boolean; refocus(): void; caretBottom(): number | null; habitForm(h: PanelHabit, under: DOMRect, x: number, y: number): void };
 
 /**
  * How far along a slide of the panel's edge is, at `u` (0 to 1) of
@@ -454,12 +526,18 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
 
   // How tall it is with nothing scrolled away: its rows, the list's padding
   // round them, its border. Read from the rows, not the list's scrollHeight,
-  // which is never less than the list's own height.
+  // which is never less than the list's own height. A box growing or
+  // shrinking (`grow`) counts at the height it is going to: measured
+  // mid-way (step 40b: the settings, saved as the 习惯 section folded, came
+  // back while it slid), the panel slid back to the height it was leaving.
+  const growing = new Map<HTMLElement, number>();
   const content = () => {
     const was = pane.hidden;
     pane.hidden = false; // measured, and put back, before anything is drawn
     const l = getComputedStyle(list), p = getComputedStyle(pane);
-    const h = rows.offsetHeight + parseFloat(l.paddingTop) + parseFloat(l.paddingBottom) + parseFloat(p.borderTopWidth) + parseFloat(p.borderBottomWidth);
+    let still = 0;
+    for (const [box, to] of growing) if (box.isConnected) still += box.offsetHeight - to;
+    const h = rows.offsetHeight - still + parseFloat(l.paddingTop) + parseFloat(l.paddingBottom) + parseFloat(p.borderTopWidth) + parseFloat(p.borderBottomWidth);
     pane.hidden = was;
     return h;
   };
@@ -642,14 +720,13 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     }));
     const y = list.scrollTop;
     const said = reviewWords(shown.review);
+    const items = [...shown.open, ...shown.later, ...shown.closed].flatMap((i) => itemRows(i, opened, whole));
+    const folded = (n: PanelSection) => s.panelFolded.includes(n);
     rows.replaceChildren(
-      ...(said ? [el('div', 'review', said)] : []),
-      ...shown.open.flatMap((i) => itemRows(i, opened, whole)),
-      ...shown.later.flatMap((i) => itemRows(i, opened, whole)),
-      ...shown.closed.flatMap((i) => itemRows(i, opened, whole)),
-      ...(shown.todos.length ? [el('div', 'group todos')] : []),
+      ...(shown.habits.length ? [section('habits', headWords('habits', shown), shown.habits.map(habitRow), folded('habits'), null)] : []),
+      ...(items.length || said ? [section('items', headWords('items', shown), items, folded('items'), said ? el('span', 'review', said) : null)] : []),
+      ...(shown.todos.length ? [section('todos', headWords('todos', shown), shown.todos.map((f) => blockRow({ tag: '待办' }, 'todo', f)), folded('todos'), null)] : []),
     );
-    rows.querySelector('.todos')?.append(...shown.todos.map((f) => blockRow({ tag: '待办' }, 'todo', f)));
     markCut();
     list.scrollTop = y;
     place(true);
@@ -670,12 +747,22 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     const id = q.dataset.quote!;
     const open = !whole.has(id);
     if (open) whole.add(id); else whole.delete(id);
-    q.getAnimations().forEach((a) => a.cancel());
-    const from = q.offsetHeight;
+    const from = halt(q);
     q.classList.toggle('whole', open);
     const to = q.offsetHeight;
     place(true);
     grow(q, from, to);
+  };
+  // A box pressed again while it still grows (step 40b: pressed twice
+  // quickly, the panel stayed at the height the first press left): its height
+  // as seen now, then nothing of the first press left on it, so the next
+  // measure is its own. What it goes from.
+  const halt = (box: HTMLElement): number => {
+    const seen = box.offsetHeight;
+    box.getAnimations().forEach((a) => a.cancel());
+    box.style.height = '';
+    growing.delete(box);
+    return seen;
   };
   // A box in the panel going from one height to another as the edge moves:
   // on the edge's own frames when it slides (the same clock and curve, so
@@ -683,12 +770,16 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
   // most, its edge still) on the same curve by itself.
   const grow = (box: HTMLElement, from: number, to: number) => {
     if (reduce.matches || from === to) return;
+    growing.set(box, to);
     if (sliding) {
       box.style.height = `${from}px`; // CSSOM, which the CSP allows
-      sliding.ride((e) => { box.style.height = e >= 1 ? '' : `${from + (to - from) * e}px`; });
+      const mine = () => growing.get(box) === to;
+      sliding.ride((e) => { if (!mine()) return; box.style.height = e >= 1 ? '' : `${from + (to - from) * e}px`; if (e >= 1) growing.delete(box); }); // a press since then owns the box
       return;
     }
-    box.animate(Array.from({ length: 21 }, (_, i) => ({ height: `${from + (to - from) * ease(i / 20)}px` })), { duration: SLIDE_MS, easing: 'linear' });
+    const a = box.animate(Array.from({ length: 21 }, (_, i) => ({ height: `${from + (to - from) * ease(i / 20)}px` })), { duration: SLIDE_MS, easing: 'linear' });
+    const done = () => { if (growing.get(box) === to) growing.delete(box); };
+    void a.finished.then(done, done);
   };
 
   // Step 25b: an item's blocks between its first and last, opened or closed
@@ -701,13 +792,31 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     if (!more) return;
     const open = !opened.has(id);
     if (open) opened.add(id); else opened.delete(id);
-    more.getAnimations().forEach((a) => a.cancel());
-    const from = more.offsetHeight;
+    const from = halt(more);
     more.classList.toggle('open', open);
     foldAs(f, open);
     const to = more.offsetHeight;
     place(true); // as tall as what it holds, measured at the end
     grow(more, from, to);
+  };
+
+  // Step 40b: a section folded or opened, in place as an item's blocks
+  // are (`slow`; at once to show a row in it); kept on this computer.
+  const sectionFold = (g: HTMLElement, slow = true) => {
+    const name = g.dataset.section as PanelSection;
+    const head = g.querySelector<HTMLElement>(':scope > .sline > .shead[role="button"]');
+    const box = g.querySelector<HTMLElement>(':scope > .srows');
+    if (!head || !box) return;
+    const fold = !s.panelFolded.includes(name);
+    s = { ...s, panelFolded: PANEL_SECTIONS.filter((x) => (x === name ? fold : s.panelFolded.includes(x))) };
+    void api.setSettings({ panelFolded: s.panelFolded });
+    const from = halt(box);
+    box.classList.toggle('open', !fold);
+    foldHead(head, fold);
+    if (!slow) return;
+    const to = box.offsetHeight;
+    place(true);
+    grow(box, from, to);
   };
 
   button.addEventListener('click', () => {
@@ -718,13 +827,24 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
   rows.addEventListener('mousedown', (e) => {
     if ((e.target as HTMLElement).closest('.draft')) return; // its field takes the caret
     e.preventDefault(); // the caret stays where it was until the jump moves it
+    if (e.button !== 0 || e.ctrlKey) return; // a right press (step 40b: a habit's form, on contextmenu) never jumps
     if ((e.target as HTMLElement).closest('.acts')) return; // an answer, on its click
+    const head = (e.target as HTMLElement).closest<HTMLElement>('.shead');
+    if (head) { if (head.getAttribute('role') === 'button') sectionFold(head.closest<HTMLElement>('.section')!); return; } // step 40b
     const fold = (e.target as HTMLElement).closest<HTMLElement>('.fold');
     if (fold) { foldOpen(fold); return; } // step 25b: open or close an item's blocks, no jump
     const quote = (e.target as HTMLElement).closest<HTMLElement>('.quote');
     if (quote) { quoteOpen(quote); return; }
     const r = (e.target as HTMLElement).closest<HTMLElement>('.row[data-id]');
     if (r) go(r.dataset.id!);
+  });
+  // Step 40b: a right press on a habit opens its form under its row.
+  rows.addEventListener('contextmenu', (e) => {
+    const r = (e.target as HTMLElement).closest<HTMLElement>('.row[data-habit]');
+    if (!r) return;
+    e.preventDefault();
+    const h = shown.habits.find((x) => x.id === r.dataset.habit);
+    if (h) acts.habitForm(h, r.querySelector('.text')!.getBoundingClientRect(), e.clientX, e.clientY);
   });
   rows.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('.act');
@@ -778,14 +898,18 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     reveal: (item) => {
       const head = rows.querySelector<HTMLElement>(`.row[data-item="${CSS.escape(item)}"]`);
       if (!head) return false;
-      if (!s.panel) {
+      const g = head.closest<HTMLElement>('.section');
+      const unfold = g !== null && s.panelFolded.includes(g.dataset.section as PanelSection);
+      if (unfold) sectionFold(g, false); // step 40b: folded, it is opened to show the row (at once: measured right after)
+      const hidden = !s.panel;
+      if (hidden) {
         s = { ...s, panel: true };
-        place(true);
         void api.setSettings({ panel: true });
       }
+      if (unfold || hidden) place(true);
       const r = head.getBoundingClientRect(), l = list.getBoundingClientRect(); // both under the same slide, which cancels out
       list.scrollTop += r.top - l.top - (list.clientHeight - r.height) / 2;
-      head.classList.remove('found');
+      rows.querySelectorAll('.row.found').forEach((r) => r.classList.remove('found')); // one row marked at a time (found at step 40b: the one before was still marked)
       void head.offsetWidth; // start the mark again if it is still on
       head.classList.add('found');
       head.addEventListener('animationend', () => head.classList.remove('found'), { once: true });
@@ -793,8 +917,10 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     },
     update: (next) => {
       if (document.body.dataset.resizing) return; // the drag's own value wins until it is let go
+      const refold = next.panelFolded.join() !== s.panelFolded.join();
       s = next;
-      place(true);
+      if (refold) draw(); // folded elsewhere than its line (not a thing the app does yet)
+      else place(true); // also what the panel just saved, sent back mid-slide: it is on its way there (`content` counts a growing box at its end)
     },
   };
 }

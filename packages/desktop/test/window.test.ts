@@ -79,7 +79,7 @@ test('the window shows the bottom of the page in an editor, nested, and the page
   assert.equal(seen.atBottom, true, 'opens at the bottom, where you left off');
   assert.equal(seen.focusedAtOpen, true, 'ready to type at once');
   assert.equal(seen.notice, '', 'nothing to warn about');
-  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'habits', 'onSettings', 'onCommand', 'onInsertImage'] });
+  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'habits', 'setHabit', 'onSettings', 'onCommand', 'onInsertImage'] });
 });
 
 test('typing goes into the line; Enter at the end starts a new block below', { skip }, async () => {
@@ -549,7 +549,7 @@ test('in development the window loads the page from Vite\'s server; when the pag
     assert.equal(seen.urlAtEnd, url, 'and went nowhere else, not even elsewhere on the dev server');
     assert.equal(seen.rows.at(-1)!.text, '第 4 句，刷新前刚打的', 'after the reload, it is on the page: it was saved as the page went');
     assert.equal(seen.db.at(-1), '第 4 句，刷新前刚打的');
-    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'habits', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
+    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'habits', 'setHabit', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
     assert.deepEqual(seen.logs.filter((l) => /Content.Security.Policy|Refused/i.test(l)), [], 'nothing the CSP had to refuse');
   } finally {
     await server.close();
@@ -1224,7 +1224,7 @@ test('settings: the zone set on first open is the computer\'s; days and times fo
   assert.deepEqual([settings!.settingsOpen, settings!.checkedTheme], [true, 'bear'], '⌘, opens the settings, the theme in use checked');
   assert.equal(settings!.settingsPin, false, 'keeping the window on top is the bar\'s and the menu\'s, not the settings\'');
   assert.equal(closed!.settingsOpen, false, 'Escape closes them');
-  assert.deepEqual(seen.settingsFile, { appearance: 'dark', theme: 'bear', pinned: true, panel: true, panelShare: 0.5 }, 'this computer\'s settings, in the file next to the database');
+  assert.deepEqual(seen.settingsFile, { appearance: 'dark', theme: 'bear', pinned: true, panel: true, panelShare: 0.5, panelFolded: [] }, 'this computer\'s settings, in the file next to the database');
   assert.deepEqual(seen.logs.filter((l) => /Content Security Policy|Refused/.test(l)), []);
 });
 
@@ -1411,7 +1411,7 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
 
   const seen = await open(db, [
     { peek: true }, // 0: before any review: only the to-do
-    { handIn: first }, { panelSays: '事项 2 待办 1' }, { peek: true }, { regions: true }, // 1
+    { handIn: first }, { panelSays: '事项 2 待办 1' }, { peek: true }, { regions: true }, { panelSections: true }, // 1
     { panelFold: '给老王报价' }, { peek: true }, { panelFold: '给老王报价' }, // 1b: its blocks opened, then closed again (step 25b)
     { panelQuote: '旧库升级' }, { peek: true }, { panelQuote: '旧库升级' }, // 1c: where it stands, whole, then one line again
     { strip: true, frames: true }, { peek: true }, { regions: true }, // 2: hidden
@@ -1422,6 +1422,7 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
     ...Array.from({ length: 20 }, () => ({ key: 'Up' as const, alt: true, shift: true })), { peek: true }, // 5c: that block moved up 20 places (the editor scrolls it, not the browser)
     { handIn: second }, { panelSays: '事项 1 待办 1' }, { peek: true }, // 6
     { shot: `${db}.dark.png`, theme: 'dark' }, { peek: true }, // 7: dark (the theme stays until the next shot)
+    ...(process.env.WASTEBOOK_SHOTS ? [{ shot: join(process.env.WASTEBOOK_SHOTS, '40b-sections-dark.png'), theme: 'dark' as const }, { shot: join(process.env.WASTEBOOK_SHOTS, '40b-sections-light.png'), theme: 'light' as const }] : []), // step 40b: the three sections, for the build log
   ]);
   const [before, reviewed, unfolded, quoted, hidden, again, dragged, jumped, middle, typed, after, dark] = seen.panels;
   // Found in 0.18.3: with the panel shown the window could not be dragged by
@@ -1431,10 +1432,15 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   // inherited), and while sliding it lay under the bar.
   type Region = { el: string; region: string; top: number; bottom: number; left: number; right: number; shown: boolean };
   const regions = (seen as unknown as { regions: Region[][] }).regions.map((r) => r.filter((x) => x.shown));
-  type Top = { review: string | null; reviewOff: number | null };
-  assert.equal((before as unknown as Top).review, null, 'before any review: no line at the top');
-  assert.match((reviewed as unknown as Top).review ?? '', /^上次整理 今天 \d\d:\d\d · 刚刚 · 之后改了 1 块$/, 'at the top: when the review was, how long ago, how many blocks changed since (asked for after trying 0.18.3)');
-  assert.equal((reviewed as unknown as Top).reviewOff, 0, 'its words start where the titles start');
+  type Top = { review: string | null; reviewOff: number | null; sections: string[] };
+  assert.equal((before as unknown as Top).review, null, 'before any review: no review\'s words');
+  assert.deepEqual((before as unknown as Top).sections, ['todos'], 'step 40b: no items, no 事项 section');
+  assert.match((reviewed as unknown as Top).review ?? '', /^上次整理 今天 \d\d:\d\d · 刚刚 · 之后改了 1 块$/, 'when the review was, how long ago, how many blocks changed since (asked for after trying 0.18.3)');
+  assert.ok(Math.abs((reviewed as unknown as Top).reviewOff!) <= 1, `step 40b (the user chose it): at the right end of 事项's line, ending where the times end (${(reviewed as unknown as Top).reviewOff})`);
+  type Line = { name: string; head: string; button: boolean; lineLeft: number; tagLeft: number | null; review: string | null; firstRowGap: number | null };
+  const lines = (seen as unknown as { panelSections: Line[][] }).panelSections[0]!;
+  assert.deepEqual(lines.map((l) => [l.name, l.head, l.button, l.review !== null, l.firstRowGap]), [['items', '事项 · 2', true, true, 0], ['todos', '待办 · 1', true, false, 0]], 'step 40b: 事项, then 待办, each led by its line; the review\'s words on 事项\'s');
+  for (const l of lines) assert.ok(Math.abs(l.lineLeft - l.tagLeft!) <= 0.5, `${l.name}: its words start where the tags' words start (${l.lineLeft} vs ${l.tagLeft})`);
   assert.deepEqual(regions[0], regions[1], 'shown: the same regions as hidden');
   assert.deepEqual(regions[2], regions[1], 'shown again: the same');
   assert.deepEqual(regions[1]!.filter((x) => x.region === 'drag').map((x) => x.el), ['div.bar'], 'the bar is what drags the window');
@@ -1487,6 +1493,8 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   // Asked for after trying it: opening and closing jumped. Every frame: the rows above hold still, the last row and the edge move one way, smoothly.
   const folds = (seen as unknown as { folds: { first: number; last: number; edge: number }[][] }).folds;
   assert.equal(folds.length, 2);
+  const dots = (seen as unknown as { foldDots: boolean[][] }).foldDots;
+  assert.ok(dots[0]!.length > 0 && dots[0]!.every(Boolean), `opened, the dots of the blocks between are whole (${JSON.stringify(dots[0])}; found at step 40b: the box cut them)`);
   for (const [k, f] of folds.entries()) {
     const way = k === 0 ? 1 : -1;
     assert.ok(f.length >= 8, `slid over frames, not at once (${f.length})`);
@@ -1749,6 +1757,7 @@ test('steps 24 and 25: an item\'s two ends on the page, 写一句 on the panel, 
     { strip: true }, { imark: '跟老王说了，周五前给他报价' }, { pickMenu: '给老王报价' }, // the panel hidden; the item's name pressed: open at it
     { peek: true },
     ...(shots ? [{ shot: join(shots, '24-light.png'), theme: 'light' }, { shot: join(shots, '24-dark.png'), theme: 'dark' }] : []),
+    { panelHead: 'items' }, { peek: true }, { itemLine: '事项回房东续租' }, { peek: true }, // step 40b: 事项 folded, then an item's line pressed
   ]);
   type Mark = { n: string; title: string; closed: boolean; h: number; clear: boolean };
   type Ends = { text: string; mark?: Mark; story?: string }[];
@@ -1758,8 +1767,11 @@ test('steps 24 and 25: an item\'s two ends on the page, 写一句 on the panel, 
   assert.deepEqual(collectMenu!.entries, ['# 给老王报价', '老王说下周也行 · 晚上和小周吃饭，他说老王那边其实不急', '不属于这件'], 'a mark pressed: its item\'s name, its follow-ups, newest first, with what was said; then 不属于这件');
   assert.deepEqual(startMenu, { head: null, entries: ['算进…', '另起事项', '设成微习惯…'] }, 'where an item started: no 不属于 (that is 非事项, on the panel)');
   assert.deepEqual(topMenu!.entries.slice(0, 1).concat(topMenu!.entries.slice(-1)), ['# 给老王报价', '下面还有 1 块也在这件上'], 'the topmost block of an item says how many under it the item holds; no 不属于 where it started');
-  const opened = x.panels.at(-1)!;
+  const opened = x.panels.at(-3)!;
   assert.deepEqual([opened.open, opened.found, opened.foundIn], [true, '给老王报价', true], 'its name pressed: the panel shown again, though it was hidden, at that item, in sight');
+  const [foldedItems, unfolded] = (x.panels as unknown as { sections: string[]; found: string | null; foundIn: boolean | null }[]).slice(-2);
+  assert.deepEqual(foldedItems!.sections, ['items folded'], 'step 40b: 事项 folded');
+  assert.deepEqual([unfolded!.sections, unfolded!.found, unfolded!.foundIn], [['items'], '回房东续租', true], 'an item\'s line pressed while 事项 is folded: opened, at that item, in sight');
 
   assert.deepEqual(view(seen.rows), [
     '跟老王说了，周五前给他报价', '  周五前要发', '财务那边先要一个大概的数', '房东问续租的事', '合同下周寄来', '晚上和小周吃饭，他说老王那边其实不急', '下午去取快递',
@@ -1910,7 +1922,7 @@ test('step 40: a habit shows its settings; set, changed and taken back from the 
   type Row = { text: string; kind: string | null; tag: string | null; count: string | null; dots: string; time: string | null; log: string | null; top: number; left: number; h: number; depth: number; unsaved: boolean; bullet: 'dot' | 'tick' | null };
   type View = { form: boolean; caretIn: boolean; rows: Row[] };
   type Group = { question: string; choices: string[]; chosen: string | null; box: string | null };
-  type Form = { name: string; sum: string; times: Group; seconds: Group; amount: { question: string; value: string; none: string | null }; pause: string; off: string; focus: string | null; inView: boolean; underLine: boolean | null };
+  type Form = { name: string; sum: string; times: Group; seconds: Group; amount: { question: string; value: string; none: string | null }; pause: string; off: string; focus: string | null; inView: boolean; underLine: boolean | null; underRow: boolean | null };
   const x = seen as unknown as { menus: ({ entries: string[] } | null)[]; forms: Form[]; habitViews: View[]; db: string[]; logs: string[] };
   const [first, after, last] = x.habitViews;
   const row = (v: View, t: string, kind = 'habit_log') => v.rows.find((r) => r.text === t && r.kind === kind)!;
@@ -1932,7 +1944,7 @@ test('step 40: a habit shows its settings; set, changed and taken back from the 
     times: { question: '每天提醒几次', choices: ['1', '2', '3', '4', '6', '8', '其他…'], chosen: '3', box: null },
     seconds: { question: '每次做多久', choices: ['不计时', '20 秒', '1 分钟', '2 分钟', '5 分钟', '其他…'], chosen: '不计时', box: null },
     amount: { question: '每次做多少', value: '', none: '不记' },
-    pause: '暂停提醒=false', off: '不再是微习惯', focus: 'form', inView: true, underLine: true,
+    pause: '暂停提醒=false', off: '不再是微习惯', focus: 'form', inView: true, underLine: true, underRow: null,
   }, 'it opens on 3 a day, under the habit\'s line, ready for Esc or Enter');
   assert.deepEqual([x.forms[1]!.sum, x.forms[1]!.times.chosen, x.forms[1]!.amount], ['每天 2 次 · 每次做 30', '2', { question: '每次做多少', value: '30', none: null }]);
   assert.deepEqual([x.forms[2]!.seconds.chosen, x.forms[2]!.seconds.box], ['不计时', null], '5 seconds was never taken');
@@ -1947,4 +1959,86 @@ test('step 40: a habit shows its settings; set, changed and taken back from the 
   assert.deepEqual(x.db, ['{habit 4, 20s} 远眺 20 秒', '{habit 2, 90s, 30, paused} 倒完水，提肛 30 次', '{did} ', '{did} 眼睛有点干', '{did} ', '下午和财务对了数'],
     'each change saved; 5 seconds never written; 不再是微习惯 made it text again');
   assert.deepEqual(x.logs.filter((l) => /^(error|warning)/.test(l)), []);
+});
+
+test('step 40b: the panel\'s 习惯 section lists every habit, paused last; a right press changes one set long ago without going to it; a press goes to it; the section folds, kept', { skip }, async () => {
+  const { db, store } = scratch();
+  const DAY = 86_400_000;
+  const now = Date.now();
+  const long = store.add(text('远眺 20 秒'), { kind: 'habit', props: { times: 4, seconds: 20 }, now: now - 60 * DAY });
+  for (let i = 0; i < 300; i++) store.add(text(`中间的第 ${i} 句`), { now: now - 50 * DAY + i * 3_600_000 });
+  store.add(text('倒完水，提肛'), { kind: 'habit', props: { times: 1, amount: 30, paused: true }, now: now - 2 * DAY });
+  const walk = store.add(text('站起来走一圈'), { kind: 'habit', props: { times: 2 }, now: now - 2 * DAY + 60_000 });
+  markHabit(store, long.id, { by: 'self', now: now - 180_000 });
+  markHabit(store, long.id, { by: 'reminder', now: now - 120_000 });
+  markHabit(store, walk.id, { by: 'self', now: now - 60_000 });
+  store.add(text('下午和财务对了数'), { now: now - 30_000 });
+  store.add(text('交报销单'), { kind: 'todo', props: { done: false }, now: now - 20_000 }); // under the section on the panel
+  store.close();
+  const shots = process.env.WASTEBOOK_SHOTS;
+  const seen = await open(db, [
+    { panelSays: '待办 1' }, { habitsSeen: true }, { panelHabits: true }, { panelSections: true },
+    ...(shots ? [{ shot: join(shots, '40b-light.png'), theme: 'light' }, { shot: join(shots, '40b-dark.png'), theme: 'dark' }] : []),
+    { panelHabitRight: '远眺 20 秒' }, { habitForm: { times: '6' } }, // not on the page: written through main
+    { panelHabits: true }, { habitsSeen: true },
+    { panelHabitRight: '倒完水，提肛' }, { habitForm: { paused: true } }, // paused no longer: it moves up
+    { panelHabits: true },
+    { panelLine: '远眺 20 秒' }, { wait: 400 }, { habitsSeen: true }, // a press goes to it, loaded
+    { panelHabitRight: '远眺 20 秒' }, { habitForm: { amount: '10' } }, // on the page now: shown there at once
+    { habitsSeen: true },
+    ...(shots ? [{ panelHabitRight: '站起来走一圈' }, { shot: join(shots, '40b-form-light.png'), theme: 'light' }, { shot: join(shots, '40b-form-dark.png'), theme: 'dark' }, { habitForm: { escape: true } }] : []),
+    { panelHead: 'habits' }, { panelHabits: true }, // folded
+    { panelHead: 'habits', twice: true }, { panelHabits: true }, // opened and folded again before the first slide ends
+    { panelHead: 'todos' }, { panelSections: true }, // asked for after trying it: every section folds
+  ]);
+  type PRow = { cls: string; tag: string; words: string; dots: string; end: string; h: number; tagColor: string; tagShown: boolean; hoverShown: boolean; textLeft: number; endRight: number };
+  type Section = { first: boolean; head: string; expanded: string; title: string; boxH: number; paneH: number; hidden: boolean; after: string | null; rows: PRow[] };
+  type Row = { text: string; kind: string | null; count: string | null; dots: string; left: number; depth: number; unsaved: boolean };
+  type Form = { name: string; sum: string; focus: string | null; inView: boolean; underLine: boolean | null; underRow: boolean | null };
+  type Line = { name: string; head: string; button: boolean; expanded: string | null; open: boolean; boxH: number; lineLeft: number; tagLeft: number | null; lineH: number; review: string | null; reviewRight: number | null; sideRight: number | null; firstRowGap: number | null };
+  const x = seen as unknown as { panelHabits: Section[]; panelSections: Line[][]; habitViews: { rows: Row[] }[]; forms: Form[]; habitFolds: { head: number; edge: number; next: number | null }[][]; settingsFile: { panelFolded?: string[] } | null; db: string[]; logs: string[] };
+  const [start, changed, unpaused, folded, twice] = x.panelHabits;
+  const words = (s: Section) => s.rows.map((r) => [r.tag, r.words, r.dots, r.end]);
+  assert.deepEqual([start!.first, start!.head, start!.expanded, start!.title, start!.hidden], [true, '习惯 · 今天 3/6', 'true', '收起', false], 'at the panel\'s top, open: its line counts the habits not paused');
+  assert.deepEqual(words(start!), [['习惯', '远眺 20 秒', '●●○○', '2/4'], ['习惯', '站起来走一圈', '●○', '1/2'], ['习惯', '倒完水，提肛', '', '已暂停']], 'as written, paused last');
+  assert.deepEqual(start!.rows.map((r) => [r.cls, r.h]), [['row habit', 24], ['row habit', 24], ['row habit paused', 24]], 'a line a row');
+  assert.notEqual(start!.rows[2]!.tagColor, start!.rows[0]!.tagColor, 'paused: its tag grey');
+  assert.deepEqual(start!.rows.map((r) => [r.tagShown, r.hoverShown]), [[true, true], [true, true], [true, true]], 'the box that folds them does not cut their tags, or the ground under the pointer (found in the screenshot)');
+  // Asked for after trying it: each section led by its line at the tags' left edge, 待办 too.
+  const [lines, linesAfter] = x.panelSections;
+  assert.deepEqual(lines!.map((l) => [l.name, l.head, l.button, l.expanded, l.lineH, l.firstRowGap]), [['habits', '习惯 · 今天 3/6', true, 'true', 24, 0], ['todos', '待办 · 1', true, 'true', 24, 0]], 'a line each, a row high, its first row right under it');
+  for (const l of lines!) assert.ok(Math.abs(l.lineLeft - l.tagLeft!) <= 0.5, `${l.name}: its words start where the tags' words start (${l.lineLeft} vs ${l.tagLeft}; by the tags' box they read off, asked for after trying it)`);
+  const page0 = x.habitViews[0]!.rows;
+  assert.ok(!page0.some((r) => r.text === '远眺 20 秒'), 'the habit set long ago is not on the page');
+  const top = page0.find((r) => r.text === '下午和财务对了数')!;
+  assert.ok(start!.rows.every((r) => Math.abs(r.textLeft - top.left) <= 1), `its words start where the page's do (${start!.rows.map((r) => r.textLeft)} vs ${top.left})`);
+  assert.deepEqual([x.forms[0]!.name, x.forms[0]!.sum, x.forms[0]!.focus, x.forms[0]!.inView, x.forms[0]!.underLine, x.forms[0]!.underRow], ['远眺 20 秒', '每天 4 次 · 每次 20 秒', 'form', true, null, true], 'its form opens under its row, though not on the page');
+  assert.deepEqual(words(changed!)[0], ['习惯', '远眺 20 秒', '●●○○○○', '2/6'], 'changed, and the panel shows it at once');
+  assert.equal(changed!.head, '习惯 · 今天 3/8');
+  assert.ok(!x.habitViews[1]!.rows.some((r) => r.text === '远眺 20 秒'), 'still not on the page: nothing was loaded to change it');
+  assert.deepEqual(words(unpaused!).map((r) => r[1]), ['远眺 20 秒', '倒完水，提肛', '站起来走一圈'], 'not paused: as written among the others');
+  assert.deepEqual(words(unpaused!)[1], ['习惯', '倒完水，提肛', '○', '0/1']);
+  const there = x.habitViews[2]!.rows.find((r) => r.text === '远眺 20 秒' && r.kind === 'habit');
+  assert.equal(there?.count, '今天 2/6 · 每天 6 次 · 每次 20 秒', 'a press went to it: on the page, as main wrote it');
+  const mirrored = x.habitViews[3]!.rows.find((r) => r.text === '远眺 20 秒' && r.kind === 'habit')!;
+  assert.deepEqual([mirrored.count, mirrored.unsaved], ['今天 2/6 · 每天 6 次 · 每次 20 秒 · 每次做 10', false], 'changed from the panel while on the page: shown there at once, nothing left to save');
+  assert.deepEqual([folded!.head, folded!.expanded, folded!.title, folded!.boxH], ['习惯 · 今天 3/9', 'false', '展开', 0], 'folded: its line only');
+  assert.ok(Math.abs(folded!.paneH - (unpaused!.paneH - unpaused!.boxH)) <= 1, `and the panel as tall as what it holds: shorter by the rows folded away (${unpaused!.paneH} - ${unpaused!.boxH} → ${folded!.paneH})`);
+  const frames = x.habitFolds[0]!;
+  assert.ok(frames.length >= 3, `it slides (${frames.length} frames)`);
+  assert.ok(frames.every((f) => Math.abs(f.head - frames[0]!.head) < 1), 'its line holds still');
+  assert.ok(frames.every((f) => f.next !== null && Math.abs((f.edge - f.next) - (frames[0]!.edge - frames[0]!.next!)) < 1.5), `what is under it moves with the edge, on the same frames (${frames.map((f) => Math.round(f.edge - f.next!))})`);
+  assert.ok(frames[1]!.edge > frames.at(-1)!.edge + 4, 'and the edge slides up, not at once');
+  assert.deepEqual([twice!.expanded, twice!.boxH, twice!.paneH], ['false', 0, folded!.paneH], 'pressed twice quickly: folded, at its folded height');
+  assert.deepEqual(linesAfter!.map((l) => [l.name, l.open, l.expanded, l.boxH]), [['habits', false, 'false', 0], ['todos', false, 'false', 0]], '待办 folds too: its line only');
+  assert.deepEqual(x.settingsFile?.panelFolded, ['habits', 'todos'], 'kept on this computer');
+  assert.deepEqual(x.db.filter((l) => l.startsWith('{habit')), ['{habit 6, 20s, 10} 远眺 20 秒', '{habit 1, 30} 倒完水，提肛', '{habit 2} 站起来走一圈'], 'each change written');
+  assert.deepEqual(x.logs.filter((l) => /^(error|warning)/.test(l)), []);
+  // Opened again: still folded; its line opens it.
+  const again = await open(db, [{ panelSections: true }, { panelHabits: true }, { panelHead: 'habits' }, { panelHabits: true }, { panelHead: 'habits', twice: true }, { panelHabits: true }]);
+  const y = again as unknown as { panelHabits: Section[]; panelSections: Line[][]; settingsFile: { panelFolded?: string[] } | null };
+  assert.deepEqual(y.panelSections[0]!.map((l) => [l.name, l.open]), [['habits', false], ['todos', false]], 'both folded as left');
+  assert.deepEqual(y.panelHabits.map((s) => [s.expanded, s.boxH > 0]), [['false', false], ['true', true], ['true', true]], 'folded as left; opened by its line');
+  assert.deepEqual([y.panelHabits[2]!.boxH, y.panelHabits[2]!.paneH], [y.panelHabits[1]!.boxH, y.panelHabits[1]!.paneH], 'pressed twice quickly: open, at its open height');
+  assert.deepEqual(y.settingsFile?.panelFolded, ['todos']);
 });

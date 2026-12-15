@@ -11,8 +11,8 @@ import { DEFAULTS, loadLocal, parseLocal, parsePatch, saveLocal } from '../src/s
 import { dayLabel, dayOf, offsetOf, relativeDay, timeOf, whenOf } from '../src/renderer/clock.ts';
 import { THEMES, DEFAULT_THEME } from '../src/rows.ts';
 
-test('the default look is Notion\'s, following the system, not pinned, the panel shown at half the height; six themes', () => {
-  assert.deepEqual(DEFAULTS, { appearance: 'system', theme: 'notion', pinned: false, panel: true, panelShare: 0.5 });
+test('the default look is Notion\'s, following the system, not pinned, the panel shown at half the height, its habits open; six themes', () => {
+  assert.deepEqual(DEFAULTS, { appearance: 'system', theme: 'notion', pinned: false, panel: true, panelShare: 0.5, panelFolded: [] });
   assert.equal(DEFAULT_THEME, 'notion');
   assert.deepEqual(THEMES.map((t) => t.id), ['notion', 'bear', 'craft', 'things', 'logseq', 'notes']);
 });
@@ -21,13 +21,21 @@ test('the settings file: read back as written; a setting not understood falls ba
   const dir = mkdtempSync(join(tmpdir(), 'wb-set-'));
   const path = join(dir, 'settings.json');
   assert.deepEqual(loadLocal(path), DEFAULTS, 'no file: the defaults');
-  saveLocal(path, { appearance: 'dark', theme: 'logseq', pinned: true, panel: false, panelShare: 0.3 });
-  assert.deepEqual(loadLocal(path), { appearance: 'dark', theme: 'logseq', pinned: true, panel: false, panelShare: 0.3 });
+  saveLocal(path, { appearance: 'dark', theme: 'logseq', pinned: true, panel: false, panelShare: 0.3, panelFolded: ['habits', 'todos'] });
+  assert.deepEqual(loadLocal(path), { appearance: 'dark', theme: 'logseq', pinned: true, panel: false, panelShare: 0.3, panelFolded: ['habits', 'todos'] });
   assert.ok(!existsSync(`${path}.tmp`), 'written whole, then renamed into place');
   writeFileSync(path, JSON.stringify({ appearance: 'sepia', theme: 'bear', pinned: 'yes', panelShare: 2, later: 1 }));
   assert.deepEqual(loadLocal(path), { ...DEFAULTS, theme: 'bear' });
   writeFileSync(path, JSON.stringify({ appearance: 'dark', theme: 'bear', pinned: true }));
-  assert.deepEqual(loadLocal(path), { appearance: 'dark', theme: 'bear', pinned: true, panel: true, panelShare: 0.5 }, 'a file from before step 22: the panel at its defaults');
+  assert.deepEqual(loadLocal(path), { appearance: 'dark', theme: 'bear', pinned: true, panel: true, panelShare: 0.5, panelFolded: [] }, 'a file from before step 22: the panel at its defaults');
+  writeFileSync(path, JSON.stringify({ appearance: 'dark', theme: 'bear', pinned: true, panel: false, panelShare: 0.3 }));
+  assert.deepEqual(loadLocal(path).panelFolded, [], 'a file from before step 40b: every section open');
+  for (const bad of ['habits', ['habits', 'habits'], ['notes'], [1], null]) {
+    writeFileSync(path, JSON.stringify({ ...DEFAULTS, panelFolded: bad }));
+    assert.deepEqual(loadLocal(path).panelFolded, [], `not a list of sections, each once (${JSON.stringify(bad)}): every section open`);
+  }
+  writeFileSync(path, JSON.stringify({ ...DEFAULTS, panelFolded: ['todos', 'habits'] }));
+  assert.deepEqual(loadLocal(path).panelFolded, ['habits', 'todos'], 'in the panel\'s order');
   writeFileSync(path, '{ not json');
   assert.deepEqual(loadLocal(path), DEFAULTS);
   assert.deepEqual(parseLocal(null), DEFAULTS);
@@ -37,6 +45,9 @@ test('the settings file: read back as written; a setting not understood falls ba
 test('what the page may change: only the settings there are, each to a value it may take', () => {
   assert.deepEqual(parsePatch({ theme: 'things', pinned: true }), { theme: 'things', pinned: true });
   assert.deepEqual(parsePatch({ panel: false, panelShare: 0.85 }), { panel: false, panelShare: 0.85 });
+  assert.deepEqual(parsePatch({ panelFolded: ['todos', 'items'] }), { panelFolded: ['items', 'todos'] }, 'step 40b');
+  assert.deepEqual(parsePatch({ panelFolded: [] }), { panelFolded: [] });
+  for (const bad of [true, ['notes'], ['items', 'items']]) assert.throws(() => parsePatch({ panelFolded: bad }), /panelFolded/);
   assert.deepEqual(parsePatch({ timeZone: 'Asia/Tokyo' }), { timeZone: 'Asia/Tokyo' });
   for (const bad of [null, [], 'dark', { theme: 'solarized' }, { appearance: 'auto' }, { pinned: 1 }, { panel: 'no' }, { panelShare: 0.1 }, { panelShare: 0.9 }, { panelShare: '0.5' }, { systemZone: 'UTC' }, { dbPath: '/tmp/x' }, { timeZone: 5 }, { timeZone: 'x'.repeat(65) }]) {
     assert.throws(() => parsePatch(bad), /settings/, JSON.stringify(bad));

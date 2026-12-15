@@ -4,7 +4,7 @@
 // shows the blocks the top row sits in at the top of the window, and floats
 // the format bar over selected words.
 import type { EditorView } from '@tiptap/pm/view';
-import type { ActRequest, ActResult, AgentId, AnswerRequest, AnswerResult, FollowUp, HabitInfo, ItemCard, ItemTag, Story, Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus, WithdrawRequest, WithdrawResult } from '../rows.ts';
+import type { ActRequest, ActResult, AgentId, AnswerRequest, AnswerResult, FollowUp, HabitInfo, HabitRequest, HabitResult, HabitType, PageRow, PanelHabit, ItemCard, ItemTag, Story, Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus, WithdrawRequest, WithdrawResult } from '../rows.ts';
 import { SAVED, startAutosave, Unsaved } from './autosave.ts';
 import { rowsToDoc } from './doc.ts';
 import { createEditor, redrawTimes } from './editor.ts';
@@ -23,7 +23,7 @@ import { startPanel } from './panel.ts';
 import { startTitles } from './titles.ts';
 import { setType, WITHDRAWN } from './kinds.ts';
 import { follow, Follow, startFollow } from './follow.ts';
-import { habits, Habits, startHabits } from './habits.ts';
+import { habits, Habits, showForm, startHabits } from './habits.ts';
 
 declare global {
   interface Window {
@@ -67,6 +67,8 @@ declare global {
       item(id: string): Promise<ItemCard | null>;
       // Step 40: habits on the page.
       habits(ids: string[]): Promise<HabitInfo[]>;
+      // Step 40b: a habit's settings from the panel's form (synchronous).
+      setHabit(req: HabitRequest): HabitResult;
     };
   }
 }
@@ -89,6 +91,8 @@ const NOT_ANSWERED: Record<Extract<AnswerResult, { ok: false }>['reason'], strin
 };
 // An answer not taken back: it is no longer the item's newest (a newer one, or a review, meanwhile).
 const NOT_WITHDRAWN = '这条回应已不是最新的';
+// Step 40b: a habit's settings from the panel not written (it was deleted or made text meanwhile).
+const NOT_SET = '微习惯没改成';
 
 async function start(): Promise<void> {
   try {
@@ -103,6 +107,7 @@ async function start(): Promise<void> {
     let answering: ((req: AnswerRequest) => void) | null = null;
     let withdrawing: ((req: WithdrawRequest) => void) | null = null;
     let acting: ((req: ActRequest) => void) | null = null;
+    let settingHabit: ((id: string, t: HabitType | null) => boolean) | null = null;
     let editorView: EditorView | null = null;
     const panel = startPanel(api, await api.panel(), settings, (id) => refs.jump?.(id) ?? false, {
       answer: (req) => answering?.(req),
@@ -111,6 +116,13 @@ async function start(): Promise<void> {
       editorHasFocus: () => editorView?.hasFocus() ?? false,
       refocus: () => editorView?.focus(),
       // Where the caret's line ends on screen, while the editor has the focus: the panel never pushes it out of sight.
+      // Step 40b: a habit's form, from its row on the panel: its settings as the panel has them, changed through main.
+      habitForm: (h: PanelHabit, under: DOMRect, x: number, y: number) => showForm({
+        name: h.name,
+        now: () => panel.current().habits.find((x) => x.id === h.id)?.type ?? null,
+        set: (t) => settingHabit?.(h.id, t) ?? false,
+        under,
+      }, x, y),
       caretBottom: () => {
         const v = editorView;
         if (!v?.hasFocus()) return null;
@@ -189,15 +201,35 @@ async function start(): Promise<void> {
       const r = api.withdraw(req);
       if (!r.ok) { warn(NOT_WITHDRAWN); void api.panel().then((p) => panel.show(p)); return; }
       panel.show(r.panel);
-      autosave.changed(r.row.id, r.row.type ?? null, r.row.rev);
+      mirror(r.row, WITHDRAWN);
+    };
+    // A block's type that main changed (taken back; step 40b: a habit's
+    // settings from the panel), where the page holds it: changed there
+    // too, outside undo, and autosave knows its rev.
+    const mirror = (row: PageRow, meta?: string) => {
+      autosave.changed(row.id, row.type ?? null, row.rev);
       const { state } = editor.view;
       let at = -1;
       state.doc.descendants((n, pos) => {
         if (at >= 0 || n.type.name === 'line') return false;
-        if (n.type.name === 'block' && n.attrs.blockId === r.row.id) { at = pos; return false; }
+        if (n.type.name === 'block' && n.attrs.blockId === row.id) { at = pos; return false; }
         return true;
       });
-      if (at >= 0) editor.view.dispatch(setType(state.tr, at, r.row.type ?? null).setMeta(WITHDRAWN, true).setMeta(SAVED, true).setMeta('addToHistory', false));
+      if (at < 0) return;
+      const tr = setType(state.tr, at, row.type ?? null).setMeta(SAVED, true).setMeta('addToHistory', false);
+      editor.view.dispatch(meta ? tr.setMeta(meta, true) : tr);
+    };
+    // Step 40b: a habit's settings from the panel's form. What the page holds
+    // is saved first, then main writes them, as an answer is: the habit may
+    // not be on the page. Each change is one write, outside undo (the form
+    // changes it back).
+    settingHabit = (id, t) => {
+      autosave.flushNow();
+      const r = api.setHabit({ id, type: t });
+      if (!r.ok) { warn(NOT_SET); void api.panel().then((p) => panel.show(p)); return false; }
+      panel.show(r.panel);
+      mirror(r.row);
+      return true;
     };
     // Step 23: item blocks' words follow their items' titles: now, after loads, and when the panel changes.
     const titles = startTitles(editor, api);

@@ -12,7 +12,7 @@ import { loadLocal, parsePatch, saveLocal, type LocalSettings } from './settings
 import { appOf, installSkill, parseAgent, skillFolders, skillStatus, type SkillSource } from './skill.ts';
 import { CHUNK_ROWS, dayStarts, foldRequest, openLink, pageAfter, pageAround, pageBefore, parseAnchor, parseFold, parseId, parseIds, refCounts, referrersOf, refTargets, searchBlocks } from './page.ts';
 import { applySave, parseBatch } from './save.ts';
-import { habitInfo } from './habits.ts';
+import { habitInfo, setHabit } from './habits.ts';
 import { answerItem, withdrawItem, itemTitles, watchPanel, actOn, itemsOf, stories, followUps, itemCard } from './panel.ts';
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
@@ -298,6 +298,15 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
   // Step 25b: one item, for the card a press on its item block opens when the panel no longer has it.
   ipcMain.handle('page:item', (_e, id: unknown) => itemCard(store, parseId(id)));
   ipcMain.handle('page:habits', (_e, ids: unknown) => habitInfo(store, parseIds(ids))); // step 40
+  // Step 40b: a habit's settings, from the panel's form. Synchronous, as an answer is.
+  ipcMain.on('panel:habit', (e, req: unknown) => {
+    try {
+      const r = setHabit(store, req);
+      e.returnValue = r.ok ? { ...r, panel: panel.read() } : r;
+    } catch (err) {
+      e.returnValue = { ok: false, reason: 'changed', error: (err as Error).message };
+    }
+  });
 
   win = new BrowserWindow({
     width: 760,

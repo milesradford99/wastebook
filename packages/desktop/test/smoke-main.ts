@@ -122,7 +122,19 @@ type Action =
   // press Enter. And the page's habits as drawn (`habitViews`): each row's
   // own words, the count at its end, what is in front of a record, its top.
   | { habitForm: { times?: string; seconds?: string; amount?: string; paused?: true; off?: true; escape?: true } }
-  | { habitsSeen: true };
+  | { habitsSeen: true }
+  // Step 40b: the panel's 习惯 section as drawn (`panelHabits`): its line,
+  // whether open, how tall its box, each row (tag, words, dots, end), and
+  // what comes after it. Every section's line (`panelSections`): its words,
+  // whether open, where it starts against the tags, what its right end says
+  // and where that ends against the times. A real press on a section's line,
+  // noting every frame while it folds or opens (`habitFolds`: its line, its
+  // edge, the next section's top). A real right press on a habit's row (its
+  // form opens; `habitForm` then).
+  | { panelHabits: true }
+  | { panelSections: true }
+  | { panelHead: 'habits' | 'items' | 'todos'; twice?: true } // twice: a second press 80 ms after the first, mid-slide
+  | { panelHabitRight: string };
 
 // A block's kind as Markdown would start its line (step 16c): '## ', '[ ] ', '[x] ', '> ', or nothing for text.
 const mark = (r: { type?: { kind: string; level?: number; done?: boolean; answer?: string; day?: string } }): string =>
@@ -199,6 +211,10 @@ app.whenReady().then(async () => {
   const cards: unknown[] = []; // step 25b: per item block pressed, its card (null: none, the panel opened at it)
   const forms: unknown[] = []; // step 40: per habit form filled, its fields as it opened
   const habitViews: unknown[] = []; // step 40: per look, the page's habits as drawn
+  const panelHabits: unknown[] = []; // step 40b: per look, the panel's 习惯 section
+  const panelSections: unknown[] = []; // step 40b: per look, every section's line
+  const habitFolds: unknown[] = []; // step 40b: per press on its line, its frames
+  const foldDots: unknown[] = []; // step 40b: per press on an item's chevrons, whether each dot opened is whole
   const look = async () => ({
     pinned: win.isAlwaysOnTop(),
     themeSource: nativeTheme.themeSource,
@@ -327,6 +343,9 @@ app.whenReady().then(async () => {
           await sleep(8);
         }
         folds.push(frames);
+        await sleep(100);
+        // Step 40b: in a box opened, each dot whole (the box hides what is folded, and the dots hang left of it).
+        foldDots.push(await js(`[...document.querySelectorAll('.pane .more.open .dot')].map((d) => { const r = d.getBoundingClientRect(), b = d.closest('.more').getBoundingClientRect(); return r.left >= b.left - 0.5 && r.right <= b.right + 0.5; })`));
         continue;
       }
       if ('strip' in a && a.frames) {
@@ -417,7 +436,9 @@ app.whenReady().then(async () => {
           pause: f.querySelector('.pause span').textContent + '=' + f.querySelector('.switch').getAttribute('aria-checked'), off: f.querySelector('.off').textContent,
           focus: document.activeElement === f ? 'form' : document.activeElement?.closest('.habit-form') ? (document.activeElement.textContent || document.activeElement.name) : null,
           inView: r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth,
-          underLine: line ? (r.top >= line.getBoundingClientRect().bottom || r.bottom <= line.getBoundingClientRect().top) && Math.abs(r.left - line.getBoundingClientRect().left) < 2 : null }; })()`));
+          underLine: line ? (r.top >= line.getBoundingClientRect().bottom || r.bottom <= line.getBoundingClientRect().top) && Math.abs(r.left - line.getBoundingClientRect().left) < 2 : null,
+          underRow: (() => { const pr = [...document.querySelectorAll('.pane .row[data-habit]')].find((x) => x.querySelector('.words').textContent === f.querySelector('.name').textContent)?.querySelector('.text').getBoundingClientRect();
+            return pr ? r.top >= pr.bottom && r.top - pr.bottom < 12 && Math.abs(r.left - pr.left) < 2 : null; })() }; })()`));
       const press = async (sel: string, words?: string) => {
         const p = await js(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((x) => ${JSON.stringify(words ?? null)} === null || x.textContent === ${JSON.stringify(words ?? null)});
           if (!e) return null; const r = e.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
@@ -451,6 +472,60 @@ app.whenReady().then(async () => {
         wc.sendInputEvent({ type: 'keyUp', keyCode: k });
       }
       await sleep(400); // saved, and the counts read again (200 ms after)
+      continue;
+    }
+    if ('panelHabits' in a) {
+      panelHabits.push(await js(`(() => { const g = document.querySelector('.pane .section.habits'); if (!g) return null; const h = g.querySelector('.shead'); const box = g.querySelector('.srows');
+        const p = document.querySelector('.pane'); const text0 = document.querySelector('.pane .row:not(.habit) .text, .pane .review');
+        return { first: g === document.querySelector('.pane .rows').firstElementChild, head: h.querySelector('.swords').textContent, expanded: h.getAttribute('aria-expanded'), title: h.title, boxH: Math.round(box.getBoundingClientRect().height),
+          paneH: Math.round(p.getBoundingClientRect().height), hidden: p.hidden, after: g.nextElementSibling?.className ?? null,
+          rows: [...box.querySelectorAll('.row')].map((r) => { const b = r.getBoundingClientRect(); return { cls: r.className, tag: r.querySelector('.label').textContent, words: r.querySelector('.words').textContent,
+            dots: [...r.querySelectorAll('.hdots > span')].map((d) => (d.classList.contains('on') ? '●' : '○')).join(''), end: r.querySelector('.side .n').textContent, h: Math.round(b.height),
+            tagColor: getComputedStyle(r.querySelector('.label')).color, tagShown: (() => { const l = r.querySelector('.label').getBoundingClientRect(), b = box.getBoundingClientRect(); return l.left >= b.left && l.right <= b.right && l.width > 0; })(), hoverShown: r.getBoundingClientRect().left - 6 >= box.getBoundingClientRect().left && r.getBoundingClientRect().right + 6 <= box.getBoundingClientRect().right, textLeft: Math.round(r.querySelector('.text').getBoundingClientRect().left), endRight: Math.round(r.querySelector('.side').getBoundingClientRect().right) }; }),
+          otherTextLeft: text0 && !text0.classList.contains('review') ? Math.round(text0.getBoundingClientRect().left) : null }; })()`));
+      continue;
+    }
+    if ('panelSections' in a) {
+      // tagLeft: where the tag's characters start, not its box (asked for after trying it: a line by the box's edge read 5px off).
+      panelSections.push(await js(`[...document.querySelectorAll('.pane .section')].map((g) => { const h = g.querySelector('.shead'), w = g.querySelector('.swords'), box = g.querySelector('.srows');
+        const tag = g.querySelector('.srows .label'), side = g.querySelector('.srows .row .side'), said = g.querySelector('.sline .review');
+        const ink = (e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); };
+        return { name: g.dataset.section, head: w.textContent, button: h.getAttribute('role') === 'button', expanded: h.getAttribute('aria-expanded'), open: box.classList.contains('open'), boxH: Math.round(box.getBoundingClientRect().height),
+          lineLeft: Math.round(ink(w).left * 10) / 10, tagLeft: tag ? Math.round(ink(tag).left * 10) / 10 : null, lineH: Math.round(g.querySelector('.sline').getBoundingClientRect().height),
+          review: said?.textContent ?? null, reviewRight: said ? Math.round(ink(said).right * 10) / 10 : null, sideRight: side ? Math.round(side.getBoundingClientRect().right * 10) / 10 : null,
+          firstRowGap: (() => { const r = g.querySelector('.srows .row'); return r && box.classList.contains('open') ? Math.round(r.getBoundingClientRect().top - g.querySelector('.sline').getBoundingClientRect().bottom) : null; })() }; })`));
+      continue;
+    }
+    if ('panelHead' in a || 'panelHabitRight' in a) {
+      const sec = 'panelHead' in a ? a.panelHead : null;
+      const at = await js(sec
+        ? `(() => { const r = document.querySelector('.pane .section.${sec} .shead .swords').getBoundingClientRect(); return { x: Math.round(r.left + 10), y: Math.round(r.top + r.height / 2) }; })()`
+        : `(() => { const l = [...document.querySelectorAll('.pane .row[data-habit]')].find((x) => x.querySelector('.words').textContent === ${JSON.stringify((a as { panelHabitRight?: string }).panelHabitRight)});
+            if (!l) throw new Error('no habit on the panel says that'); l.scrollIntoView({ block: 'nearest' }); const r = l.querySelector('.words').getBoundingClientRect(); return { x: Math.round(r.left + 10), y: Math.round(r.top + r.height / 2) }; })()`);
+      const button = 'panelHabitRight' in a ? 'right' : 'left';
+      wc.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
+      wc.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button, clickCount: 1 });
+      wc.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button, clickCount: 1 });
+      if ('panelHead' in a && a.twice) {
+        await sleep(80);
+        wc.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button, clickCount: 1 });
+        wc.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button, clickCount: 1 });
+      }
+      if (sec) {
+        const frames: { head: number; edge: number; next: number | null }[] = [];
+        for (const t = Date.now(); Date.now() - t < 300 && !(await js(`!!document.querySelector('.pane.sliding') || document.querySelector('.pane .section.${sec} .srows').getAnimations().length > 0`));) await sleep(4); // the press, landed
+        for (const t = Date.now(); Date.now() - t < 2000;) {
+          const f = await js(`(() => { const g = document.querySelector('.pane .section.${sec}'); const p = document.querySelector('.pane');
+            return { sliding: !!document.querySelector('.pane.sliding') || g.querySelector('.srows').getAnimations().length > 0, head: g.querySelector('.sline').getBoundingClientRect().top,
+              edge: (document.querySelector('.pane.sliding') ?? p).getBoundingClientRect().bottom, next: g.nextElementSibling ? g.nextElementSibling.getBoundingClientRect().top : null }; })()`);
+          frames.push({ head: f.head, edge: f.edge, next: f.next });
+          if (!f.sliding) break;
+          await sleep(8);
+        }
+        habitFolds.push(frames);
+      }
+      await sleep(250);
+      await settled();
       continue;
     }
     if ('habitsSeen' in a) {
@@ -576,8 +651,9 @@ app.whenReady().then(async () => {
           barBottom: Math.round(document.querySelector('.topbar > .bar').getBoundingClientRect().bottom),
           height: window.innerHeight,
           open: !pane.hidden,
-          review: pane.querySelector('.review')?.textContent ?? null, // the line at the top (asked for after trying 0.18.3)
-          reviewOff: (() => { const r = pane.querySelector('.review'), t = pane.querySelector('.row.item .title'); if (!r || !t) return null; const g = document.createRange(); g.selectNodeContents(r); return Math.round((g.getBoundingClientRect().left - t.getBoundingClientRect().left) * 10) / 10; })(),
+          review: pane.querySelector('.review')?.textContent ?? null, // the review's line (asked for after trying 0.18.3)
+          reviewOff: (() => { const r = pane.querySelector('.review'), t = pane.querySelector('.row .side'); if (!r || !t) return null; const g = document.createRange(); g.selectNodeContents(r); return Math.round((g.getBoundingClientRect().right - t.getBoundingClientRect().right) * 10) / 10; })(), // step 40b: on 事项's line, ending where the times end
+          sections: [...pane.querySelectorAll('.section')].map((g) => g.dataset.section + (g.querySelector(':scope > .srows.open') ? '' : ' folded')), // step 40b
           found: pane.querySelector('.row.found .title')?.textContent ?? null, // second round of 24 and 25: the row a press on an item's name opened the panel at
           foundIn: (() => { const r = pane.querySelector('.row.found'), l = pane.querySelector('.list'); if (!r) return null; const a = r.getBoundingClientRect(), b = l.getBoundingClientRect(); return a.top >= b.top && a.bottom <= b.bottom; })(),
           ...(() => { const drawn = (c) => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = c; x.fillRect(0, 0, 1, 1); const d = x.getImageData(0, 0, 1, 1).data; return 'rgb(' + d[0] + ', ' + d[1] + ', ' + d[2] + ')'; }; return { paneBg: drawn(getComputedStyle(pane).backgroundColor), pageBg: drawn(getComputedStyle(document.body).backgroundColor) }; })(), // as drawn: mixed in oklch (look-surfaces), a colour reads back as oklch(...)
@@ -1178,7 +1254,7 @@ app.whenReady().then(async () => {
   const files = existsSync(join(dbDir, 'files')) ? readdirSync(join(dbDir, 'files')) : [];
   const settingsFile = existsSync(join(dbDir, 'settings.json')) ? JSON.parse(readFileSync(join(dbDir, 'settings.json'), 'utf8')) : null;
   const zone = (() => { const st = new Store(process.env.WASTEBOOK_DB!); try { return st.timeZone(); } finally { st.close(); } })();
-  console.log('SMOKE ' + JSON.stringify({ ...seen, regions, looks, panels, answered, menus, cards, forms, habitViews, folds, slides, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
+  console.log('SMOKE ' + JSON.stringify({ ...seen, regions, looks, panels, answered, menus, cards, forms, habitViews, panelHabits, panelSections, habitFolds, foldDots, folds, slides, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
   app.quit();
 }).catch((e: Error) => {
   console.error(`SMOKE-FAILED ${e.message}`);
