@@ -321,7 +321,8 @@ export function showForm(t: HabitTarget, x: number, y: number): void {
 
   // A question and its choices; the last, 其他…, shows a box for any other number.
   const ask = (field: 'times' | 'seconds', question: string, choices: readonly (number | undefined)[], words: (n: number | undefined) => string, unit: string, now: number | undefined) => {
-    f.append(el('div', 'q', question));
+    const row = el('div', 'ask');
+    row.append(el('div', 'q', question));
     const opts = el('div', 'opts');
     opts.setAttribute('role', 'radiogroup');
     opts.setAttribute('aria-label', question);
@@ -345,7 +346,8 @@ export function showForm(t: HabitTarget, x: number, y: number): void {
     input.autocomplete = 'off';
     box.append(input, el('span', 'unit', unit));
     opts.append(box);
-    f.append(opts);
+    row.append(opts);
+    f.append(row);
     const custom = !choices.includes(now);
     let value = custom ? String(now ?? '') : (now === undefined ? '' : String(now));
     input.value = custom ? value : '';
@@ -362,7 +364,8 @@ export function showForm(t: HabitTarget, x: number, y: number): void {
   const times = ask('times', '每天提醒几次', TIMES_CHOICES, (n) => String(n), '次', start.times);
   const seconds = ask('seconds', '每次做多久', SECONDS_CHOICES, (n) => (n === undefined ? '不计时' : durationWords(n)), '秒', start.seconds);
 
-  f.append(el('div', 'q', '每次做多少'));
+  const askAmount = el('div', 'ask');
+  askAmount.append(el('div', 'q', '每次做多少'));
   const amountRow = el('label', 'amount');
   const amount = el('input', '');
   amount.name = 'amount';
@@ -371,10 +374,11 @@ export function showForm(t: HabitTarget, x: number, y: number): void {
   amount.value = start.amount === undefined ? '' : String(start.amount);
   const none = el('span', 'unit', '不记'); // what an empty box means (the user chose to show it, 2026-12-14)
   amountRow.append(amount, none);
-  f.append(amountRow);
+  askAmount.append(amountRow);
+  f.append(askAmount);
 
-  const pauseRow = el('div', 'pause');
-  const pauseWords = el('span', '', '暂停提醒');
+  const pauseRow = el('div', 'ask pause');
+  const pauseWords = el('span', 'q', '暂停提醒');
   pauseWords.id = 'habit-form-pause';
   const paused = el('button', 'switch');
   paused.type = 'button';
@@ -411,6 +415,12 @@ export function showForm(t: HabitTarget, x: number, y: number): void {
   none.hidden = amount.value.trim() !== '';
   document.body.append(f);
   form = f;
+  // As wide as its widest row of choices (其他…'s box aside), so that row ends where the lines and the switch's row end.
+  const widest = Math.max(...[...f.querySelectorAll<HTMLElement>('.opts')].map((o) => {
+    const last = [...o.querySelectorAll<HTMLElement>('.opt')].at(-1);
+    return last ? last.getBoundingClientRect().right - o.getBoundingClientRect().left : 0;
+  }));
+  if (widest > 0) f.style.width = `${f.getBoundingClientRect().width - f.querySelector<HTMLElement>('.opts')!.getBoundingClientRect().width + widest}px`;
   // Under the habit's line or row, its left edge with the words' (above it when there is no room below); else under the point.
   const line = t.under;
   const left = line ? line.left : x;

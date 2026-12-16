@@ -90,6 +90,26 @@ export function nudge(store: Store, habitId: string, now: number = Date.now()): 
 }
 
 /**
+ * Step 42: when each habit was last nudged (its newest shown row), and which
+ * habit the newest nudge of all was for: picking the next one skips that one
+ * and, between equals, takes the one nudged longest ago.
+ */
+export function lastNudges(store: Store): { last: string | null; at: Map<string, number> } {
+  const rows = store.db.prepare(`SELECT habit, max(at) AS at FROM habit_nudges WHERE space_id = ? AND what = 'shown' GROUP BY habit`)
+    .all(store.spaceId) as { habit: string; at: number }[];
+  const newest = store.db.prepare(`SELECT habit FROM habit_nudges WHERE space_id = ? AND what = 'shown' ORDER BY at DESC, id DESC LIMIT 1`)
+    .get(store.spaceId) as { habit: string } | undefined;
+  return { last: newest?.habit ?? null, at: new Map(rows.map((r) => [r.habit, r.at])) };
+}
+
+/** Step 42: the habit nudge `id` was for, while it waits for its answer; null when there is no such nudge or it has one. */
+export function openNudge(store: Store, id: string): string | null {
+  const r = store.db.prepare(`SELECT s.habit AS habit FROM habit_nudges s WHERE s.id = ? AND s.space_id = ? AND s.what = 'shown'
+    AND NOT EXISTS (SELECT 1 FROM habit_nudges a WHERE a.nudge = s.id AND a.what <> 'shown')`).get(id, store.spaceId) as { habit: string } | undefined;
+  return r?.habit ?? null;
+}
+
+/**
  * What the user pressed on a nudge's bar: once per nudge. Done names the log
  * it made (`markHabit`, by 'reminder'), of the same habit; the others none.
  * A nudge with no answer is one the app closed on.

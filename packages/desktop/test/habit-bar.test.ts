@@ -1,5 +1,5 @@
 // Step 41: the habit bar, without a window: what main gives it (one habit,
-// its last four weeks), 做了 (one log at the bottom of the page, by the
+// this week), 做了 (one log at the bottom of the page, by the
 // user's own hand) and what it refuses, the squares, the words, and the
 // panel keeping the page its room above it. The bar itself is driven in
 // window.test.ts.
@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { Store, text, markHabit, plainText } from '@wastebook/core';
 import { daysBefore, doneHabit, habitBar } from '../src/habits.ts';
 import { readPanel } from '../src/panel.ts';
-import { barWeeks, barWhen, timerWords } from '../src/renderer/habit-words.ts';
+import { barWeek, barWhen, timerGo, timerGone, timerHold, timerWords, WEEK_DAYS, type TimerRun } from '../src/renderer/habit-words.ts';
 import { readAmount } from '../src/renderer/habit-bar.ts';
 import { paneHeight, PAGE_MIN } from '../src/renderer/panel.ts';
 import { BAR_DAYS, WORDS_MAX } from '../src/rows.ts';
@@ -25,16 +25,16 @@ function notes() {
   return { store, look, walk, plain };
 }
 
-test('the bar gets one habit: its name on one line, its settings, today\'s count, the last 28 days today last', () => {
+test('the bar gets one habit: its name on one line, its settings, today\'s count, the last 7 days today last', () => {
   const { store, look, walk } = notes();
   for (const k of [0, 1, 2]) markHabit(store, look.id, { by: 'self', now: T - k * 60_000 }); // today, three
   markHabit(store, look.id, { by: 'reminder', now: T - DAY }); // yesterday, one
-  markHabit(store, look.id, { by: 'self', now: T - 27 * DAY }); // the first of the 28
-  markHabit(store, look.id, { by: 'self', now: T - 28 * DAY }); // one before: not shown
+  markHabit(store, look.id, { by: 'self', now: T - 6 * DAY }); // the first of the 7
+  markHabit(store, look.id, { by: 'self', now: T - 7 * DAY }); // one before: not shown
   const bar = habitBar(store, look.id, T)!;
   assert.deepEqual([bar.name, bar.type, bar.done, bar.today, bar.days.length], ['远眺 20 秒', { kind: 'habit', times: 2, seconds: 20, amount: 30 }, 3, '2026-12-16', BAR_DAYS]);
-  assert.deepEqual([bar.days[0], bar.days[26], bar.days[27]], [1, 1, 3], 'oldest first, yesterday, today');
-  assert.equal(bar.days.reduce((a, b) => a + b, 0), 5, 'the one 28 days ago is left out');
+  assert.deepEqual([bar.days[0], bar.days[5], bar.days[6]], [1, 1, 3], 'oldest first, yesterday, today');
+  assert.equal(bar.days.reduce((a, b) => a + b, 0), 5, 'the one 7 days ago is left out');
   assert.equal(habitBar(store, walk.id, T)!.name, '站起来 走一圈', 'a paused habit opens too; its name on one line');
 });
 
@@ -98,22 +98,31 @@ test('做了 refuses what is not a request for one, and a habit that is gone; no
   assert.equal(store.tail(100).length, before - 1, 'no log written (the one less is the habit deleted)');
 });
 
-test('the squares: four weeks, Monday first, this week last and its days after today left blank', () => {
+test('the week: Monday first, each day done, some or none; the days after today still to come', () => {
   const days = Array.from({ length: BAR_DAYS }, () => 0);
-  days[27] = 2; // today, Wednesday: done as asked
-  days[26] = 1; // Tuesday: some
-  days[25] = 3; // Monday: more than asked is full
-  days[0] = 2; // 27 days ago: before the first Monday shown
-  const w = barWeeks(days, '2026-12-16', 2);
-  assert.equal(w.length, 4);
-  assert.ok(w.every((x) => x.length === 7));
-  assert.deepEqual(w[3], ['full', 'some', 'full', 'later', 'later', 'later', 'later']);
-  assert.deepEqual(w[0], ['none', 'none', 'none', 'none', 'none', 'none', 'none'], 'the first Monday is 23 days ago');
-  // On a Sunday every day of this week is in; the first Monday shown is 27 days back, the oldest count.
-  const sun = barWeeks(days, '2026-12-20', 2);
-  assert.deepEqual([sun[0]![0], sun[3]!.includes('later')], ['full', false]);
-  // On a Monday the week is one square.
-  assert.deepEqual(barWeeks(days, '2026-12-14', 2)[3], ['full', 'later', 'later', 'later', 'later', 'later', 'later']);
+  days[6] = 2; // today, Wednesday: done as asked
+  days[5] = 1; // Tuesday: some
+  days[4] = 3; // Monday: more than asked is full
+  days[3] = 2; // Sunday before: last week, not shown
+  assert.deepEqual(barWeek(days, '2026-12-16', 2), ['full', 'some', 'full', 'later', 'later', 'later', 'later']);
+  // On a Sunday every day of the week is in; Monday is the oldest count.
+  assert.deepEqual(barWeek(days, '2026-12-20', 2), ['none', 'none', 'none', 'full', 'full', 'some', 'full']);
+  // On a Monday the week is one day so far.
+  assert.deepEqual(barWeek(days, '2026-12-14', 2), ['full', 'later', 'later', 'later', 'later', 'later', 'later']);
+  assert.deepEqual(WEEK_DAYS, ['一', '二', '三', '四', '五', '六', '日']);
+});
+
+test('the timer: nothing gone until it runs; away it holds, back it goes on', () => {
+  let r: TimerRun = { ran: 0, since: null };
+  assert.equal(timerGone(r, 50_000), 0, 'not started');
+  r = timerGo(r, 10_000);
+  assert.equal(timerGone(r, 13_500), 3);
+  r = timerHold(r, 14_000); // the app goes to the back
+  assert.equal(timerGone(r, 99_000), 4, 'held while away');
+  assert.deepEqual(timerHold(r, 120_000), r, 'held twice: as once');
+  r = timerGo(r, 100_000); // back in front
+  assert.equal(timerGone(r, 102_100), 6);
+  assert.deepEqual(timerGo(r, 101_000), r, 'going twice: as once');
 });
 
 test('the bar\'s words: when and which time today; the timer counting down, then its length', () => {

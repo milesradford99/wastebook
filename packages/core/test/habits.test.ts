@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   Store, SCHEMA_VERSION, KindError, uuidv7, NotFoundError, checkKind, text, plainText, toAccount, lastLseq,
-  markHabit, habitsOn, habitDays, nudge, answerNudge, habitRates, HABIT_LOGS_SQL, HabitError,
+  markHabit, habitsOn, habitDays, nudge, answerNudge, lastNudges, openNudge, habitRates, HABIT_LOGS_SQL, HabitError,
 } from '../src/index.ts';
 import { WITHOUT_STEP_39 } from './older.ts';
 
@@ -169,6 +169,23 @@ test('a nudge: shown first, then one answer; done names the log it made, of that
   assert.throws(() => nudge(s, t.id, T), HabitError);
   s.delete(h.id, s.get(h.id)!.rev, T + H);
   assert.equal((s.db.prepare('SELECT count(*) AS n FROM habit_nudges WHERE habit = ?').get(h.id) as { n: number }).n, 2, 'no foreign key: the habit may go, its history stays');
+});
+
+test('step 42: which nudge still waits for its answer, and who was nudged last and when', () => {
+  const s = store();
+  const h = habit(s);
+  const other = habit(s, '远眺 20 秒');
+  assert.deepEqual(lastNudges(s), { last: null, at: new Map() });
+  const a = nudge(s, h.id, T);
+  const b = nudge(s, other.id, T + H);
+  const c = nudge(s, h.id, T + 2 * H);
+  assert.equal(openNudge(s, a), h.id);
+  answerNudge(s, a, 'skipped', { now: T + 1 });
+  assert.equal(openNudge(s, a), null, 'answered');
+  assert.equal(openNudge(s, 'nope'), null);
+  assert.deepEqual(lastNudges(s), { last: h.id, at: new Map([[h.id, T + 2 * H], [other.id, T + H]]) });
+  assert.equal(openNudge(s, b), other.id);
+  assert.equal(openNudge(s, c), h.id);
 });
 
 test('the two rates: of the nudges shown, how many were done; of the times done, how many by the user\'s own hand', () => {

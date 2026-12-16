@@ -32,7 +32,7 @@ type Seen = { bars: Bar[]; days: string[]; rows: Row[]; types: string[]; lineHei
   db: string[] }; // the database, read by a second connection just before the window closes
 
 let built = false;
-async function open(db: string, actions: unknown[] = [], lateSaves = 0): Promise<Seen> {
+async function open(db: string, actions: unknown[] = [], lateSaves = 0, nudges?: object): Promise<Seen> {
   if (!built) {
     const { build } = await import('vite'); // the page the window loads is Vite's output
     await build({ configFile: new URL('../vite.config.ts', import.meta.url).pathname, logLevel: 'warn' });
@@ -41,7 +41,7 @@ async function open(db: string, actions: unknown[] = [], lateSaves = 0): Promise
   const electron = createRequire(import.meta.url)('electron') as string; // the path to the Electron binary
   const smoke = new URL('./smoke-main.ts', import.meta.url).pathname;
   const out = execFileSync(electron, [smoke], {
-    env: { ...process.env, WASTEBOOK_DB: db, WASTEBOOK_ACTIONS: JSON.stringify(actions), WASTEBOOK_LATE_SAVES: String(lateSaves) },
+    env: { ...process.env, WASTEBOOK_DB: db, WASTEBOOK_ACTIONS: JSON.stringify(actions), WASTEBOOK_LATE_SAVES: String(lateSaves), ...(nudges ? { WASTEBOOK_NUDGES: JSON.stringify(nudges) } : {}) },
     encoding: 'utf8',
     timeout: 30_000,
   });
@@ -79,7 +79,7 @@ test('the window shows the bottom of the page in an editor, nested, and the page
   assert.equal(seen.atBottom, true, 'opens at the bottom, where you left off');
   assert.equal(seen.focusedAtOpen, true, 'ready to type at once');
   assert.equal(seen.notice, '', 'nothing to warn about');
-  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'habits', 'setHabit', 'habitBar', 'doneHabit', 'onSettings', 'onCommand', 'onInsertImage'] });
+  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'habits', 'setHabit', 'habitBar', 'doneHabit', 'onNudge', 'answerNudge', 'onSettings', 'onCommand', 'onInsertImage'] });
 });
 
 test('typing goes into the line; Enter at the end starts a new block below', { skip }, async () => {
@@ -549,7 +549,7 @@ test('in development the window loads the page from Vite\'s server; when the pag
     assert.equal(seen.urlAtEnd, url, 'and went nowhere else, not even elsewhere on the dev server');
     assert.equal(seen.rows.at(-1)!.text, '第 4 句，刷新前刚打的', 'after the reload, it is on the page: it was saved as the page went');
     assert.equal(seen.db.at(-1), '第 4 句，刷新前刚打的');
-    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'habits', 'setHabit', 'habitBar', 'doneHabit', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
+    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'habits', 'setHabit', 'habitBar', 'doneHabit', 'onNudge', 'answerNudge', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
     assert.deepEqual(seen.logs.filter((l) => /Content.Security.Policy|Refused/i.test(l)), [], 'nothing the CSP had to refuse');
   } finally {
     await server.close();
@@ -1939,7 +1939,10 @@ test('step 40: a habit shows its settings; set, changed and taken back from the 
   assert.deepEqual(x.menus.slice(0, 5).map((m) => m?.entries ?? null), [ // (a sixth, for the pictures)
     ['另起事项', '设成微习惯…'], ['另起事项', '微习惯…'], ['另起事项', '微习惯…'], ['另起事项', '设成微习惯…'], null,
   ], 'on a block: 设成微习惯…; on a habit: 微习惯…; on a record: nothing');
-  assert.deepEqual(x.forms[0], {
+  const { edges, ...form0 } = x.forms[0] as unknown as { edges: { lefts: number[]; controls: number[]; rights: number[]; heights: number[] } };
+  // Step 42, at acceptance: the form on one left edge, its choices on one more, one right edge, one height.
+  assert.deepEqual([edges.lefts.length, edges.controls.length, edges.rights.length, edges.heights], [1, 1, 1, [28]], `edges ${JSON.stringify(edges)}`);
+  assert.deepEqual(form0, {
     name: '倒完水，提肛 30 次', sum: '每天 3 次',
     times: { question: '每天提醒几次', choices: ['1', '2', '3', '4', '6', '8', '其他…'], chosen: '3', box: null },
     seconds: { question: '每次做多久', choices: ['不计时', '20 秒', '1 分钟', '2 分钟', '5 分钟', '其他…'], chosen: '不计时', box: null },
@@ -2071,24 +2074,34 @@ test('step 41: the habit bar: a press on a habit (on the panel, or after its wor
     { wait: 300 }, { habitsSeen: true },
     { hcount: '倒完水，提肛 30 次' }, { caret: -1, at: 'end' }, { key: 'Enter' }, { type: '刚写完这句' }, { habitBar: { press: '做了' } }, // Enter after the last log (no words of its own): a new line; typed, not saved yet, then 做了
     { wait: 900 }, { habitsSeen: true },
+    // Step 42 (at acceptance): the timer waits for 开始, and runs only while the app is in front.
+    { panelLine: '远眺 20 秒' }, { wait: 1300 }, { habitBar: { press: '开始' } }, { wait: 2300 }, { habitBar: { away: true } }, { habitBar: {} }, { wait: 2200 },
+    { habitBar: { back: true } }, { wait: 1300 }, { habitBar: { press: '这次不做' } },
   ]);
-  type Bar = { habit: string; name: string; tag: string; when: string; timer: string | null; weeks: string[]; amount: string | null; words: string; placeholder: string; buttons: string[]; bottom: number; height: number; left: number; right: number; win: { w: number; h: number }; lineH: number; nameLeft: number; pageLeft: number | null; weeksRight: number; pageRight: number | null; foot: string; caretBottom: number | null; barTop: number; focus: string | null; railBottom: number | null };
+  type Bar = { habit: string; name: string; tag: string; when: string; timer: string | null; week: string; dayNames: string; today: string | null; running: boolean; up: boolean; hasFocus: boolean; amount: string | null; words: string; placeholder: string; buttons: string[]; bottom: number; height: number; left: number; right: number; win: { w: number; h: number }; lineH: number; nameLeft: number; pageLeft: number | null; weeksRight: number; pageRight: number | null; lineLeft: number; lineRight: number; lineFont: string; pageFont: string | null; doneRight: number; goLeft: number | null; buttonHeights: number[]; amountMid: number | null; wordsMid: number; foot: string; caretBottom: number | null; barTop: number; focus: string | null; railBottom: number | null };
   type Row = { text: string; kind: string | null; log: string | null; count: string | null; depth: number; unsaved: boolean };
   type PRow = { words: string; end: string };
   const x = seen as unknown as { habitBars: (Bar | null)[]; habitViews: { rows: Row[] }[]; panelHabits: { head: string; rows: PRow[] }[]; db: string[]; logs: string[] };
   const [up, written, , tapped, , gone, water1, , closed, , bad, other] = x.habitBars;
   assert.ok(up, 'a press on its row on the panel brings it up');
-  assert.deepEqual([up!.name, up!.tag, up!.timer, up!.amount, up!.words, up!.placeholder, up!.buttons], ['远眺 20 秒', 'tag habit-tag:习惯', '20 秒', null, '', '', ['这次不做', '做了']], 'its name, the timer (no count box: it has no usual count), an empty box for the words, two buttons');
+  assert.deepEqual([up!.name, up!.tag, up!.timer, up!.amount, up!.words, up!.placeholder, up!.buttons], ['远眺 20 秒', 'tag habit-tag:习惯', '20 秒', null, '', '', ['开始', '这次不做', '做了']], 'its name, the timer and its 开始 (no count box: it has no usual count), an empty box for the words, two buttons');
   assert.match(up!.when, /^\d\d:\d\d · 今天第 2 次$/);
-  assert.equal(up!.weeks.length, 4);
-  assert.ok(up!.weeks.slice(0, 3).every((w) => w.length === 7 && !w.includes('·')), 'three whole weeks before this one');
-  const today = up!.weeks[3]!.replace(/·+$/, '');
-  assert.equal(today.at(-1), '◧', `today: one of two (${up!.weeks.join(' ')})`);
-  if (today.length > 1) assert.equal(today.at(-2), '■', 'yesterday: two of two');
+  // Step 42 (at acceptance): this week, Monday first, each day under its name; today marked.
+  const at = (new Date().getDay() + 6) % 7;
+  assert.deepEqual([up!.dayNames, up!.today, up!.week.length], ['一二三四五六日', '一二三四五六日'[at], 7]);
+  assert.equal(up!.week[at], '◐', `today: one of two (${up!.week})`);
+  if (at > 0) assert.equal(up!.week[at - 1], '●', 'yesterday: two of two');
+  assert.equal(up!.week.slice(at + 1), '·'.repeat(6 - at), 'the days to come: still to come');
   assert.deepEqual([up!.left, up!.right, up!.bottom], [0, up!.win.w, up!.win.h], 'along the window\'s bottom, its whole width');
   assert.equal(up!.lineH, 24, 'lines of the page\'s height');
   assert.ok(up!.pageLeft !== null && Math.abs(up!.nameLeft - up!.pageLeft) <= 1, `its words start where the page's do (${up!.nameLeft} vs ${up!.pageLeft})`);
-  assert.ok(up!.pageRight !== null && Math.abs(up!.weeksRight - up!.pageRight) <= 1, `its squares end where the page's times end (${up!.weeksRight} vs ${up!.pageRight})`);
+  // Step 42, at acceptance: everything on the page's edges, one height of button.
+  assert.ok(up!.pageRight !== null && Math.abs(up!.weeksRight - up!.pageRight) <= 1, `its week's last day name ends where the page's times end (${up!.weeksRight} vs ${up!.pageRight})`);
+  assert.ok(Math.abs(up!.lineLeft - up!.pageLeft!) <= 1 && Math.abs(up!.lineRight - up!.pageRight!) <= 1, `the log's line spans the page's words: ${up!.lineLeft}–${up!.lineRight} vs ${up!.pageLeft}–${up!.pageRight}`);
+  assert.equal(up!.lineFont, up!.pageFont, 'at the page\'s size');
+  assert.equal(up!.doneRight, up!.pageRight, '做了 ends where the page\'s times end');
+  assert.ok(up!.goLeft !== null && Math.abs(up!.goLeft - up!.pageLeft!) <= 1, `开始 starts where the page's words start (${up!.goLeft} vs ${up!.pageLeft})`);
+  assert.deepEqual(up!.buttonHeights, [28], 'every button one height');
   assert.equal(up!.foot, `${up!.height}px`, 'the page knows how much it takes');
   assert.equal(up!.focus, 'page', 'the caret stays in the page');
   assert.ok(up!.caretBottom !== null && up!.caretBottom <= up!.barTop, `the line being written moved up above it (${up!.caretBottom} ≤ ${up!.barTop})`);
@@ -2104,6 +2117,7 @@ test('step 41: the habit bar: a press on a habit (on the panel, or after its wor
   assert.deepEqual(x.panelHabits[0]!.rows.find((r) => r.words === '远眺 20 秒')!.end, '2/2', 'counted on the panel at once');
   assert.ok(water1, 'a press after a habit\'s words on the page brings it up too');
   assert.deepEqual([water1!.name, water1!.amount, water1!.timer, water1!.when.replace(/^\d\d:\d\d/, '')], ['倒完水，提肛 30 次', '30', null, ' · 今天第 1 次'], 'its usual count in the box; no timer');
+  assert.equal(water1!.amountMid, water1!.wordsMid, 'the count sits in the log\'s line, on its words\' middle');
   const page2 = x.habitViews[1]!.rows;
   assert.deepEqual([page2.at(-1)!.kind, page2.at(-1)!.log, page2.at(-1)!.text], ['habit_log', '倒完水，提肛 30 次 · 做了 25', ''], 'Enter in the box: 做了, with the count typed');
   assert.equal(page2.find((r) => r.kind === 'habit' && r.text === '倒完水，提肛 30 次')!.count, '今天 1/3 · 每天 3 次 · 每次做 30', 'its count on the page at once');
@@ -2118,6 +2132,66 @@ test('step 41: the habit bar: a press on a habit (on the panel, or after its wor
   assert.deepEqual(page4.slice(-3).map((r) => [r.kind, r.text, r.depth]), [['habit_log', '', 0], [null, '刚写完这句', 0], ['habit_log', '', 0]], 'Enter after a log with no words of its own: a new line under it, not words in the log (found at step 41); the new log under the line just typed');
   assert.deepEqual(x.db.slice(-2), ['刚写完这句', '{did} '], 'and so in the notes');
   void water;
+  // Step 42 (at acceptance): the timer.
+  const [idle, ran, held, back, still] = x.habitBars.slice(13) as Bar[];
+  assert.deepEqual([idle!.name, idle!.timer, idle!.running], ['远眺 20 秒', '20 秒', false], `not a second gone before 开始, 1.3 s after it came up (${idle!.timer})`);
+  assert.ok(ran!.hasFocus, 'the window has the focus (else nothing below says anything)');
+  assert.deepEqual([ran!.running, ran!.buttons.includes('开始')], [true, false], '开始: it runs, and 开始 goes');
+  assert.ok(['18 秒', '17 秒'].includes(ran!.timer!), `2.3 s on: two seconds gone, three if the page was slow (${ran!.timer})`);
+  assert.deepEqual([held!.running, back!.running], [false, false], 'away: it holds');
+  assert.equal(back!.timer, held!.timer, `2.2 s away: not a second gone (${held!.timer} → ${back!.timer})`);
+  assert.equal(still!.running, true, 'back: it goes on');
+  assert.ok(Number(still!.timer!.replace(' 秒', '')) < Number(back!.timer!.replace(' 秒', '')), `and counts down again (${back!.timer} → ${still!.timer})`);
   assert.deepEqual(x.logs.filter((l) => /^(error|warning)/.test(l)), []);
 });
 
+test('step 42: reminders: the bar comes up by itself, for the habit with the most to go, never the last one twice; 做了 is the reminder\'s, 15 分钟后 brings the same one back, 这次不做 and another bar over it are passed over; all of it in the nudges table', { skip }, async () => {
+  const { db, store } = scratch();
+  const now = Date.now();
+  store.add(text('远眺 20 秒'), { kind: 'habit', props: { times: 2, seconds: 20 }, now: now - 86_400_000 });
+  store.add(text('倒完水，提肛 30 次'), { kind: 'habit', props: { times: 3, amount: 30 }, now: now - 86_400_000 + 1000 });
+  store.add(text('停着的'), { kind: 'habit', props: { times: 9, paused: true }, now: now - 86_400_000 + 2000 });
+  for (let i = 0; i < 6; i++) store.add(text(`今天的第 ${i} 句`), { now: now - 3_600_000 + i * 60_000 });
+  store.close();
+  const seen = await open(db, [
+    { caret: -1, at: 'end' },
+    { nudge: true }, { habitBar: {} },
+    { habitBar: { words: '提醒了才喝', press: '做了' } }, // the most to go: 3 of 3
+    { nudge: true }, { habitBar: { press: '15 分钟后' } }, // not the same one twice: the other
+    { nudge: true }, { habitBar: {} }, { reload: true }, { nudge: true }, { habitBar: {} },
+    // Pictures for the build log: a reminder's bar, its timer waiting for 开始, after the reload (in a hidden window, a picture then a reload puts later presses in the wrong place).
+    ...(process.env.WASTEBOOK_SHOTS ? [{ shot: join(process.env.WASTEBOOK_SHOTS, '42-light.png'), theme: 'light' as const }, { shot: join(process.env.WASTEBOOK_SHOTS, '42-dark.png'), theme: 'dark' as const }] : []),
+    { habitBar: { escape: true } }, // 15 分钟后: that one again; the page loaded again gets it again; Escape is 这次不做
+    { nudge: true }, { habitBar: {} },
+    ...(process.env.WASTEBOOK_SHOTS ? [{ shot: join(process.env.WASTEBOOK_SHOTS, '42-count-light.png'), theme: 'light' as const }, { shot: join(process.env.WASTEBOOK_SHOTS, '42-count-dark.png'), theme: 'dark' as const }] : []), // one with a count in its line
+    { panelLine: '远眺 20 秒' }, { habitBar: {} }, { habitBar: { press: '这次不做' } }, // a bar the user opens over it: passed over
+    { wait: 200 }, { habitsSeen: true },
+  ], 0, { every: [1500, 1600], later: 700, hours: [0, 24] });
+  type Bar = { habit: string; nudge: string | null; name: string; buttons: string[]; focus: string | null; timer: string | null; running: boolean };
+  const x = seen as unknown as { habitBars: (Bar | null)[]; raised: number; nudges: string[]; habitViews: { rows: { text: string; kind: string | null; log: string | null }[] }[] };
+  const [first, , second, again, reloaded, , fourth, mine] = x.habitBars; // each habitBar action looks first, then does what it says
+  assert.ok(first?.nudge, 'a reminder\'s bar names its nudge');
+  assert.equal(first!.name, '倒完水，提肛 30 次', 'the most times to go today');
+  assert.deepEqual(first!.buttons, ['15 分钟后', '这次不做', '做了'], 'three buttons on a reminder\'s');
+  assert.equal(first!.focus, 'page', 'the caret stays in the page');
+  assert.equal(second!.name, '远眺 20 秒', 'not the same one twice: the other');
+  assert.deepEqual(second!.buttons, ['开始', '15 分钟后', '这次不做', '做了'], 'its timer waits for 开始');
+  assert.deepEqual([reloaded!.timer, reloaded!.running], ['20 秒', false], 'a reminder\'s timer does not run by itself (step 42, at acceptance)');
+  assert.equal(again!.name, '远眺 20 秒', '15 分钟后 brings the same one');
+  assert.equal(reloaded!.nudge, again!.nudge, 'a page loaded again while one is up gets it again');
+  assert.equal(fourth!.name, '倒完水，提肛 30 次', 'never the last one twice, and the paused one never');
+  assert.equal(mine!.nudge, null, 'a bar the user opens is theirs');
+  assert.deepEqual(mine!.buttons, ['开始', '这次不做', '做了'], 'and has no 15 分钟后');
+  assert.equal(x.raised, 4, 'each reminder brought the window up');
+  assert.deepEqual(x.nudges, [
+    'shown 倒完水，提肛 30 次', 'done 倒完水，提肛 30 次 reminder',
+    'shown 远眺 20 秒', 'later 远眺 20 秒',
+    'shown 远眺 20 秒', 'skipped 远眺 20 秒',
+    'shown 倒完水，提肛 30 次', 'skipped 倒完水，提肛 30 次',
+  ], 'every reminder, and what was done with it');
+  const rows = x.habitViews.at(-1)!.rows;
+  const logs = rows.filter((r) => r.kind === 'habit_log');
+  assert.equal(logs.length, 1, 'only 做了 writes a block');
+  assert.equal(rows.at(-1)!.kind, 'habit_log', 'at the bottom of the page');
+  assert.match(rows.at(-1)!.text, /提醒了才喝/);
+});

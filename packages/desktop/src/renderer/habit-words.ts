@@ -65,29 +65,42 @@ export function panelSide(t: HabitType, done: number): { dots: { done: number; o
 /** Step 41: the bar's line under the name: when it came up, and which time today this would be (`11:02 · 今天第 3 次`). */
 export const barWhen = (time: string, done: number): string => `${time} · 今天第 ${done + 1} 次`;
 
-/** A square of the bar's weeks: a day done as many times as asked, some, none; or a day still to come this week. */
+/** A day of the bar's week: done as many times as asked, some, none; or still to come. */
 export type DayFill = 'full' | 'some' | 'none' | 'later';
 
+/** The bar's days, Monday first, as its labels say them. */
+export const WEEK_DAYS = ['一', '二', '三', '四', '五', '六', '日'] as const;
+
 /**
- * Step 41: the bar's last four weeks as squares, a week to a group, Monday
- * first, this week last (its days after today 'later'). `days` is the last
- * 28 days' counts, today last (main's HabitBar.days); `today` YYYY-MM-DD.
- * Full when done as many times as the habit asks now (ADR 0006 decision 8);
- * no streaks, and a day missed is only empty.
+ * Step 42 (2026-12-15, at acceptance: the four weeks of squares were hard to
+ * read): this week only, Monday to Sunday, each under its day's name. `days`
+ * is the last BAR_DAYS days' counts, today last (main's HabitBar.days);
+ * `today` YYYY-MM-DD. Full when done as many times as the habit asks now
+ * (ADR 0006 decision 8); no streaks, a day missed is only empty, a day to
+ * come is 'later'.
  */
-export function barWeeks(days: readonly number[], today: string, times: number): DayFill[][] {
+export function barWeek(days: readonly number[], today: string, times: number): DayFill[] {
   const [y, m, d] = today.split('-').map(Number) as [number, number, number];
   const monday0 = (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7; // 0 on a Monday
-  const weeks: DayFill[][] = [];
-  // The square for k days before today (k < 0: after it).
-  const fill = (k: number): DayFill => {
+  return Array.from({ length: 7 }, (_, i): DayFill => {
+    const k = monday0 - i; // days before today (< 0: after it)
     if (k < 0) return 'later';
     const n = days[days.length - 1 - k] ?? 0;
     return n >= times ? 'full' : n > 0 ? 'some' : 'none';
-  };
-  for (let w = 3; w >= 0; w--) weeks.push(Array.from({ length: 7 }, (_, i) => fill(monday0 + 7 * w - i)));
-  return weeks;
+  });
 }
+
+/**
+ * Step 42 (at acceptance): the bar's timer runs only once 开始 is pressed,
+ * and only while the app is the one in front. `ran` is what it ran before,
+ * `since` when it last started running (null: stopped); seconds gone, whole.
+ */
+export type TimerRun = { ran: number; since: number | null };
+export const timerGone = (r: TimerRun, now: number): number => Math.floor((r.ran + (r.since === null ? 0 : now - r.since)) / 1000);
+/** It runs from now, if it is not already running. */
+export const timerGo = (r: TimerRun, now: number): TimerRun => (r.since === null ? { ran: r.ran, since: now } : r);
+/** It stops where it is. */
+export const timerHold = (r: TimerRun, now: number): TimerRun => (r.since === null ? r : { ran: r.ran + now - r.since, since: null });
 
 /** What the bar's timer says: the seconds left, in the page's words (`1 分 30 秒`); the whole length once it is up. */
 export const timerWords = (seconds: number, left: number): string => durationWords(left > 0 ? left : seconds);

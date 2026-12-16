@@ -1,7 +1,7 @@
 // Habits as the page shows them (step 40, ADR 0006): for the habit blocks on
 // the page, and the habits its done-records name, each one's name and how many
 // times it was done today, in the notes' zone. Plain values only cross.
-import { ConflictError, dayKey, HabitError, habitDays, inSight, KindError, markHabit, NotFoundError, plainText, systemZone, type Store } from '@wastebook/core';
+import { answerNudge, ConflictError, dayKey, HabitError, habitDays, inSight, KindError, markHabit, NotFoundError, openNudge, plainText, systemZone, type Store } from '@wastebook/core';
 import { kindOf, toRow } from './page.ts';
 import { BAR_DAYS, WORDS_MAX, type HabitBar, type HabitDoneResult, type HabitInfo, type HabitResult, type HabitType } from './rows.ts';
 
@@ -82,27 +82,51 @@ export function habitBar(store: Store, id: string, now = Date.now()): HabitBar |
   return { id, name: plainText(b.content).replaceAll('\n', ' '), type: { kind: 'habit', ...(b.props as Omit<HabitType, 'kind'>) }, done: days[BAR_DAYS - 1]!, today, days };
 }
 
-const DONE_KEYS = new Set(['habit', 'amount', 'words']);
+const DONE_KEYS = new Set(['habit', 'nudge', 'amount', 'words']);
 
 /**
- * Step 41: 做了 on the bar, opened by the user (step 42's reminders will say
- * so with the nudge they answer): one habit log at the bottom of the page,
- * by core's `markHabit`, counted on today. Only `{ habit, amount?, words? }`:
+ * Step 41: 做了 on the bar: one habit log at the bottom of the page, by
+ * core's `markHabit`, counted on today. Only `{ habit, nudge?, amount?, words? }`:
  * an id, a whole number (core checks its range), words up to WORDS_MAX.
+ * Opened by the user, the log is theirs (`self`); step 42: on a reminder's
+ * bar the page names its nudge, and the log is the reminder's, the nudge
+ * answered with it in the same transaction (the nudge must be one shown for
+ * this habit and not yet answered: core and the table's trigger check it).
  * A habit no longer in sight is `changed`; the row comes back for the page
  * to put at its bottom, as an answer's do.
  */
 export function doneHabit(store: Store, req: unknown, now = Date.now()): Omit<Extract<HabitDoneResult, { ok: true }>, 'panel'> | Extract<HabitDoneResult, { ok: false }> {
-  const r = req as { habit?: unknown; amount?: unknown; words?: unknown } | null;
+  const r = req as { habit?: unknown; nudge?: unknown; amount?: unknown; words?: unknown } | null;
   if (typeof r !== 'object' || r === null || Array.isArray(r) || typeof r.habit !== 'string' || !Object.keys(r).every((k) => DONE_KEYS.has(k))
+    || (r.nudge !== undefined && (typeof r.nudge !== 'string' || r.nudge.length > 64))
     || (r.amount !== undefined && !Number.isSafeInteger(r.amount))
     || (r.words !== undefined && (typeof r.words !== 'string' || r.words.length > WORDS_MAX))) return { ok: false, reason: 'request' };
+  const nudgeId = r.nudge as string | undefined;
+  if (nudgeId !== undefined && openNudge(store, nudgeId) !== r.habit) return { ok: false, reason: 'request' };
   try {
-    const log = markHabit(store, r.habit, { by: 'self', now, ...(r.amount !== undefined ? { amount: r.amount as number } : {}), ...(r.words !== undefined ? { words: r.words as string } : {}) });
+    const log = store.transaction(() => {
+      const made = markHabit(store, r.habit as string, { by: nudgeId === undefined ? 'self' : 'reminder', now, ...(r.amount !== undefined ? { amount: r.amount as number } : {}), ...(r.words !== undefined ? { words: r.words as string } : {}) });
+      if (nudgeId !== undefined) answerNudge(store, nudgeId, 'done', { log: made.id, now });
+      return made;
+    });
     return { ok: true, parent: null, rows: [toRow({ block: log, depth: 0 })] };
   } catch (e) {
     if (e instanceof KindError) return { ok: false, reason: 'request' };
     if (e instanceof NotFoundError || e instanceof HabitError) return { ok: false, reason: 'changed' };
     throw e;
   }
+}
+
+/**
+ * Step 42: 15 分钟后 or 这次不做 on a reminder's bar: `{ nudge, what }`, the
+ * nudge one still waiting for its answer. Only the nudges table changes:
+ * neither makes a block (ADR 0006 decision 2).
+ */
+export function answerBar(store: Store, req: unknown, now = Date.now()): { ok: true; nudge: string; what: 'later' | 'skipped' } | { ok: false } {
+  const r = req as { nudge?: unknown; what?: unknown } | null;
+  if (typeof r !== 'object' || r === null || Array.isArray(r) || Object.keys(r).some((k) => k !== 'nudge' && k !== 'what')
+    || typeof r.nudge !== 'string' || r.nudge.length > 64 || (r.what !== 'later' && r.what !== 'skipped')) return { ok: false };
+  if (openNudge(store, r.nudge) === null) return { ok: false };
+  answerNudge(store, r.nudge, r.what, { now });
+  return { ok: true, nudge: r.nudge, what: r.what };
 }

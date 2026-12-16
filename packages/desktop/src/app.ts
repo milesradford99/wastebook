@@ -1,6 +1,6 @@
 // The desktop shell: the main process owns the database; the window only asks
 // for data, and sends its changes, through what preload.cjs exposes (ADR 0003).
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, protocol, shell, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, powerMonitor, protocol, shell, type MenuItemConstructorOptions } from 'electron';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -12,7 +12,9 @@ import { loadLocal, parsePatch, saveLocal, type LocalSettings } from './settings
 import { appOf, installSkill, parseAgent, skillFolders, skillStatus, type SkillSource } from './skill.ts';
 import { CHUNK_ROWS, dayStarts, foldRequest, openLink, pageAfter, pageAround, pageBefore, parseAnchor, parseFold, parseId, parseIds, refCounts, referrersOf, refTargets, searchBlocks } from './page.ts';
 import { applySave, parseBatch } from './save.ts';
-import { doneHabit, habitBar, habitInfo, setHabit } from './habits.ts';
+import { answerBar, doneHabit, habitBar, habitInfo, setHabit } from './habits.ts';
+import { NUDGE_TIMES, screenAway, startNudges, type NudgeTimes } from './nudges.ts';
+import type { Nudge } from './rows.ts';
 import { answerItem, withdrawItem, itemTitles, watchPanel, actOn, itemsOf, stories, followUps, itemCard } from './panel.ts';
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
@@ -35,6 +37,13 @@ export type OpenOptions = {
   panelEvery?: number;
   /** Answer each routine save this many ms after writing it (the window tests: a save still out when the window closes or folds). Default 0. */
   lateSaves?: number;
+  /**
+   * Step 42: reminders. Default: on, NUDGE_TIMES, the screen asked whether it
+   * is locked or asleep, the window brought up. False: none (the window tests,
+   * but the ones about reminders). The tests give short times, a screen that
+   * is always there, and record the raising instead of doing it.
+   */
+  nudges?: false | (Partial<NudgeTimes> & { away?: () => boolean; raise?: () => void });
 };
 
 // The window asks for images by name at wb-file://img/<name> (step 18c): the
@@ -315,10 +324,56 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
     try {
       const r = doneHabit(store, req);
       e.returnValue = r.ok ? { ...r, panel: panel.read() } : r;
+      const n = (req as { nudge?: unknown } | null)?.nudge;
+      if (r.ok && typeof n === 'string') nudges?.answered(n, 'done'); // step 42: a reminder's, answered
     } catch (err) {
       e.returnValue = { ok: false, reason: 'changed', error: (err as Error).message };
     }
   });
+  // Step 42: the reminder up, if any, asked for by a page as it starts
+  // listening: one loaded again while a reminder is up gets it again (a
+  // message sent before it listens would be lost).
+  ipcMain.handle('habit:pending', () => nudges?.pending() ?? null);
+  // Step 42: 15 分钟后 and 这次不做 on a reminder's bar. Only the nudges table changes.
+  ipcMain.handle('habit:answer', (_e, req: unknown) => {
+    const r = answerBar(store, req);
+    if (r.ok) nudges?.answered(r.nudge, r.what);
+    return { ok: r.ok };
+  });
+
+  // Step 42: reminders. The window comes to the front without taking the
+  // keyboard (showInactive: what is typed in another app stays there; tried
+  // at the step's start, minimized and hidden (⌘H) too), and its bar comes
+  // up. Locking the screen or putting the Mac to sleep stops the clock;
+  // coming back starts it afresh.
+  const raise = (): void => {
+    if (!win) return;
+    if (process.platform === 'darwin') app.show(); // undoes ⌘H, without making the app the active one
+    win.showInactive();
+  };
+  const nudgeOpts = opts.nudges ?? {};
+  const nudges = nudgeOpts === false ? null : startNudges(store, {
+    every: nudgeOpts.every ?? NUDGE_TIMES.every,
+    hours: nudgeOpts.hours ?? NUDGE_TIMES.hours,
+    later: nudgeOpts.later ?? NUDGE_TIMES.later,
+    random: Math.random,
+    now: Date.now,
+    away: nudgeOpts.away ?? (() => screenAway({ state: (t) => powerMonitor.getSystemIdleState(t), seconds: () => powerMonitor.getSystemIdleTime() })),
+    show: (n: Nudge) => { (nudgeOpts.raise ?? raise)(); win?.webContents.send('habit:nudge', n); },
+  });
+  if (nudges) {
+    const awake = () => nudges.awake();
+    const asleep = () => nudges.asleep();
+    powerMonitor.on('lock-screen', asleep);
+    powerMonitor.on('suspend', asleep);
+    powerMonitor.on('unlock-screen', awake);
+    powerMonitor.on('resume', awake);
+    app.on('will-quit', () => {
+      nudges.stop();
+      powerMonitor.off('lock-screen', asleep); powerMonitor.off('suspend', asleep);
+      powerMonitor.off('unlock-screen', awake); powerMonitor.off('resume', awake);
+    });
+  }
 
   win = new BrowserWindow({
     width: 760,
@@ -326,6 +381,10 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
     minWidth: 360,
     minHeight: 240,
     show: opts.show ?? true,
+    // Step 42: a reminder brings the window up without making it the active
+    // one; this lets the first press on its bar press the button, not only
+    // make the window active (macOS's default).
+    acceptFirstMouse: true,
     title: 'Wastebook',
     // Step 18c: no title bar of the system's on macOS; the page draws its own
     // top bar, with the window's buttons in it (index.html, .topbar).
@@ -343,7 +402,7 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => { if (!(opts.devUrl && e.url === opts.devUrl)) e.preventDefault(); });
   win.setAlwaysOnTop(local.pinned, 'floating');
-  win.on('closed', () => { win = null; panel.stop(); });
+  win.on('closed', () => { win = null; panel.stop(); nudges?.stop(); });
   const w = win;
   if (opts.devUrl) await w.loadURL(opts.devUrl); // reloads itself when the page's code changes
   else await w.loadFile(here('../build/index.html')); // built by Vite (`npm run build:renderer`)

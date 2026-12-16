@@ -73,8 +73,16 @@ contextBridge.exposeInMainWorld('wastebook', {
   // Step 41: the bar at the window's bottom.
   /** One habit as the bar shows it: { id, name, type, done, today, days } (rows.ts, HabitBar), or null when it is no longer a habit. */
   habitBar: (id) => ipcRenderer.invoke('page:habitBar', id),
-  /** 做了 ({ habit, amount?, words? }): the log it put at the bottom of the page, and the panel now (rows.ts, HabitDoneResult). Synchronous. */
+  /** 做了 ({ habit, nudge?, amount?, words? }; nudge: a reminder's, step 42): the log it put at the bottom of the page, and the panel now (rows.ts, HabitDoneResult). Synchronous. */
   doneHabit: (req) => ipcRenderer.sendSync('habit:done', req),
+  // Step 42: reminders.
+  /** Call `fn` with { nudge, habit } when a reminder comes up, and now with the one up, if any (a page loaded again while one is up). Only the value crosses. */
+  onNudge: (fn) => {
+    ipcRenderer.on('habit:nudge', (_e, n) => fn(n));
+    void ipcRenderer.invoke('habit:pending').then((n) => { if (n) fn(n); });
+  },
+  /** 15 分钟后 or 这次不做 on a reminder's bar ({ nudge, what: 'later' | 'skipped' }): { ok }. 做了 is doneHabit with its nudge. */
+  answerNudge: (req) => ipcRenderer.invoke('habit:answer', req),
   /** Call `fn` with the settings whenever they change (from the menu, say). Only the value crosses, never the event. */
   onSettings: (fn) => { ipcRenderer.on('settings:changed', (_e, s) => fn(s)); },
   /** Call `fn` when the menu asks the page to do something: 'settings' (open them). */

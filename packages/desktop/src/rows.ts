@@ -382,8 +382,8 @@ export type HabitResult =
   | { ok: true; row: PageRow; panel: Panel }
   | { ok: false; reason: 'changed' | 'request' };
 
-/** Step 41: how many days the bar's squares go back (today the last): four weeks, so the first is always the Monday that starts them. */
-export const BAR_DAYS = 28;
+/** How many days the bar's counts go back (today the last): a week, so this week's Monday is always in (step 42, at acceptance; step 41 had four weeks). */
+export const BAR_DAYS = 7;
 
 /**
  * Step 41: one habit as the bar at the window's bottom shows it: its name
@@ -393,8 +393,14 @@ export const BAR_DAYS = 28;
  */
 export type HabitBar = { id: string; name: string; type: HabitType; done: number; today: string; days: number[] };
 
-/** Step 41: 做了 on the bar: which habit, how many (optional, the habit's range), and the line's words (optional, at most WORDS_MAX). */
-export type HabitDoneRequest = { habit: string; amount?: number; words?: string };
+/** Step 41: 做了 on the bar: which habit, how many (optional, the habit's range), and the line's words (optional, at most WORDS_MAX). Step 42: on a reminder's bar, the nudge it answers. */
+export type HabitDoneRequest = { habit: string; nudge?: string; amount?: number; words?: string };
+
+/** Step 42: a reminder: the nudge written when its bar came up, and its habit. */
+export type Nudge = { nudge: string; habit: string };
+
+/** Step 42: 15 分钟后 or 这次不做 on a reminder's bar. */
+export type NudgeAnswerRequest = { nudge: string; what: 'later' | 'skipped' };
 
 /** What 做了 wrote: the log at the bottom of the page (as an answer's rows), and the panel now. */
 export type HabitDoneResult =

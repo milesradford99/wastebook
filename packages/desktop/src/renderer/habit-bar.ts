@@ -1,32 +1,46 @@
 // Step 41 (ADR 0006 decisions 3 and 4): the bar at the window's bottom, to
 // do one habit now. It spans the window; its words sit on the page's column,
-// the habit's tag hung left of them as on the panel. Three lines:
+// the habit's tag hung left of them as on the panel. Four lines:
 //
-//   [习惯] 倒完水，提肛 30 次                       ▪▪▪▪▪▪▪ ▪▪▪▪▪▪▪ ▪▪▪▪▪▪▪ ▪▪▪
-//          11:02 · 今天第 3 次   ━━━━━━━━━━━━━━━━━━━━━━━  12 秒
-//          [30] [                     ]                  这次不做   做了
+//   [习惯] 倒完水，提肛 30 次                       一 二 三 四 五 六 日
+//          11:02 · 今天第 3 次                     ●  ●  ◐  ○  ●  ·  ·
+//      ✓   做了 30 · |                                                    
+//          开始 ━━━━━━━━━━━━━━━  20 秒       15 分钟后   这次不做   [做了]
 //
-// The squares are the last four weeks, a week to a group, Monday first,
-// today last (full: done as many times as asked; half: some; no streaks).
-// The timer runs from when the bar comes up, only for a habit that says how
-// long. The count box shows only for a habit with a usual count, filled with
+// The third is the log as it will be written, drawn as a line of the page
+// being written (its ✓ in the bullet's column, the caret line's ground):
+// the count, inline, as the log says it, then the line's own words (step 42,
+// at acceptance: the boxes looked like a toy's and did not line up). The
+// timer is with the buttons, the one row of things to press.
+//
+// The week is this one, Monday first, each day under its name (full: done
+// as many times as asked; half: some; empty: none; a dot: still to come; no
+// streaks). Step 41 had four weeks of squares; at step 42's acceptance they
+// were hard to read. The timer, only for a habit that says how long, runs
+// once 开始 is pressed and only while the app is the one in front (step 42,
+// at acceptance: a reminder comes up while the user is elsewhere). The
+// count box shows only for a habit with a usual count, filled with
 // it. The other box is the line's own words, empty (AGENTS.md: an empty box
 // stays empty).
 //
 // It stays until a button is pressed (Escape in it is 这次不做). It never takes
 // the caret: the page's part of the window ends above it (foot.ts), and the
 // line being written is moved up out from under it. 做了 writes one log at the
-// bottom of the page through main (main.ts); this step it is always one the
-// user opened (by: self). Reminders, with 15 分钟后, are step 42's.
+// bottom of the page through main (main.ts): one the user opened is theirs
+// (by: self). Step 42: a reminder's bar names its nudge, has 15 分钟后 before
+// 这次不做, and every way it goes is that nudge's answer: 做了 with the log,
+// 15 分钟后, 这次不做 (Escape too, and another habit's bar opened over it).
 import { BAR_DAYS, HABIT_LIMITS, WORDS_MAX, type HabitBar, type HabitDoneRequest } from '../rows.ts';
 import { clock, timeOf } from './clock.ts';
 import { foot } from './foot.ts';
-import { barWeeks, barWhen, timerWords } from './habit-words.ts';
+import { barWeek, barWhen, timerGo, timerGone, timerHold, timerWords, WEEK_DAYS, type TimerRun } from './habit-words.ts';
 
 /** What the bar needs from the page (main.ts). `done` writes it: 'ok', or why not ('request': the count; 'changed': no longer a habit). */
 export type BarActs = {
   read(id: string): Promise<HabitBar | null>;
   done(req: HabitDoneRequest): 'ok' | 'changed' | 'request';
+  /** Step 42: 15 分钟后 or 这次不做 on a reminder's bar. */
+  answer(nudge: string, what: 'later' | 'skipped'): void;
   editorHasFocus(): boolean;
   refocus(): void;
   /** Where the caret's line ends on screen, while the editor has the focus. */
@@ -51,12 +65,14 @@ export function readAmount(s: string): number | undefined | null {
   return n >= HABIT_LIMITS.amount[0] && n <= HABIT_LIMITS.amount[1] ? n : null;
 }
 
-/** The bar: `open(id)` shows it for that habit (another one's bar is replaced), `close()` lets it go, `id()` is the habit it shows. */
-export function startBar(acts: BarActs): { open(id: string): void; close(): void; id(): string | null } {
+/** The bar: `open(id, nudge?)` shows it for that habit, for a reminder when it names its nudge (another bar is replaced), `close()` lets it go, `id()` is the habit it shows. */
+export function startBar(acts: BarActs): { open(id: string, nudge?: string): void; close(): void; id(): string | null } {
   let bar: HTMLElement | null = null;
   let shown: string | null = null;
+  let shownNudge: string | null = null;
   let asked = 0;
   let tick: ReturnType<typeof setInterval> | undefined;
+  let offFocus = () => {};
   let hadEditor = false;
 
   const setFoot = (h: number) => {
@@ -68,82 +84,123 @@ export function startBar(acts: BarActs): { open(id: string): void; close(): void
   const close = (refocus = false) => {
     asked++;
     clearInterval(tick);
+    offFocus();
     if (!bar) return;
     const inBar = bar.contains(document.activeElement);
     bar.remove();
     bar = null;
     shown = null;
+    shownNudge = null;
     setFoot(0);
     if (refocus || inBar) { if (hadEditor) acts.refocus(); }
   };
 
-  const draw = (h: HabitBar) => {
+  const draw = (h: HabitBar, nudge: string | null) => {
     clearInterval(tick);
+    offFocus();
     const b = el('section', 'habit-bar');
     b.setAttribute('aria-label', '微习惯');
     b.dataset.habit = h.id;
+    if (nudge !== null) b.dataset.nudge = nudge;
     const box = el('div', 'in');
 
-    // The first line: the tag, the name, the weeks.
+    // The first line: the tag, the name; the week's day names, its days on the second line under them.
     const tag = el('span', `tag habit-tag${h.type.paused ? ' paused' : ''}`, '习惯');
     const name = el('span', h.name === '' ? 'name empty' : 'name', h.name === '' ? '空白的块' : h.name);
-    const weeks = el('span', 'weeks');
-    weeks.setAttribute('aria-hidden', 'true');
-    for (const w of barWeeks(h.days, h.today, h.type.times)) {
-      const g = el('span', 'wk');
-      for (const d of w) g.append(el('span', `d ${d}`));
-      weeks.append(g);
-    }
+    const week = el('span', 'week');
+    week.setAttribute('aria-hidden', 'true');
+    const fills = barWeek(h.days, h.today, h.type.times);
+    const todayAt = fills.lastIndexOf('later') === -1 ? 6 : fills.indexOf('later') - 1;
+    fills.forEach((f, i) => {
+      const day = el('span', i === todayAt ? 'day today' : 'day');
+      day.append(el('span', 'dn', WEEK_DAYS[i]), el('span', `d ${f}`));
+      week.append(day);
+    });
 
-    // The second: when, which time today, and the timer.
+    // The second: when, and which time today.
     const when = el('span', 'when', barWhen(timeOf(Date.now(), clock.zone), h.done));
     const second = el('span', 'l2');
     second.append(when);
+    // The fourth: the timer, then the buttons.
+    const third = el('span', 'l3');
     if (h.type.seconds !== undefined) {
       const total = h.type.seconds;
       const timer = el('span', 'timer');
+      const go = el('button', 'go', '开始');
+      go.type = 'button';
       const track = el('span', 'track');
       const run = el('span', 'run');
       track.append(run);
       const left = el('span', 'left', timerWords(total, total));
-      timer.append(track, left);
-      second.append(timer);
-      const t0 = Date.now();
-      // Each second: the run grows to where it will be a second on (a 1 s linear transition), the words count down.
+      timer.append(go, track, left);
+      third.append(timer);
+      let r: TimerRun = { ran: 0, since: null };
+      let started = false;
+      // Each second, while it runs: the run grows to where it will be a second on (a 1 s linear transition), the words count down.
       const step = () => {
-        const gone = Math.min(total, Math.floor((Date.now() - t0) / 1000));
-        const next = Math.min(total, gone + 1);
-        run.style.transform = `scaleX(${next / total})`;
+        const gone = Math.min(total, timerGone(r, Date.now()));
         left.textContent = timerWords(total, total - gone);
-        if (gone >= total) { clearInterval(tick); b.classList.add('up'); }
+        if (gone >= total) { clearInterval(tick); offFocus(); run.style.transform = 'scaleX(1)'; b.classList.add('up'); b.classList.remove('running'); return; }
+        if (r.since !== null) run.style.transform = `scaleX(${Math.min(total, gone + 1) / total})`;
       };
-      tick = setInterval(step, 1000);
-      queueMicrotask(step);
+      // It runs only while the app is in front: away, it stops where it is seen; back, it goes on.
+      const hold = () => {
+        if (r.since === null) return;
+        r = timerHold(r, Date.now());
+        clearInterval(tick);
+        run.style.transform = `scaleX(${Math.min(1, r.ran / 1000 / total)})`;
+        b.classList.remove('running');
+        step();
+      };
+      const resume = () => {
+        if (!started || r.since !== null || b.classList.contains('up') || !document.hasFocus()) return;
+        r = timerGo(r, Date.now());
+        b.classList.add('running');
+        clearInterval(tick);
+        tick = setInterval(step, 1000);
+        step();
+      };
+      go.addEventListener('click', () => { started = true; go.remove(); resume(); });
+      window.addEventListener('blur', hold);
+      window.addEventListener('focus', resume);
+      offFocus = () => { window.removeEventListener('blur', hold); window.removeEventListener('focus', resume); offFocus = () => {}; };
     }
 
-    // The third: the count, the line's words, the buttons.
-    const third = el('span', 'l3');
+    // The third: the log's line, the count in it as the log says it.
+    const line = el('span', 'line');
     let amount: HTMLInputElement | null = null;
     if (h.type.amount !== undefined) {
       amount = el('input', 'amount');
       amount.name = 'amount';
       amount.inputMode = 'numeric';
       amount.autocomplete = 'off';
+      amount.setAttribute('aria-label', '做了多少');
       amount.value = String(h.type.amount);
-      third.append(amount);
+      line.append(el('span', 'did', '做了'), amount, el('span', 'sep', '·'));
     }
     const words = el('input', 'words');
     words.name = 'words';
     words.autocomplete = 'off';
     words.maxLength = WORDS_MAX;
     words.setAttribute('aria-label', '这一次的话');
+    const later = nudge === null ? null : el('button', 'later', '15 分钟后');
+    if (later) later.type = 'button';
     const skip = el('button', 'skip', '这次不做');
     skip.type = 'button';
     const done = el('button', 'done', '做了');
     done.type = 'button';
-    third.append(words, skip, done);
+    line.append(words);
+    const acts3 = el('span', 'acts');
+    acts3.append(...(later ? [later] : []), skip, done);
+    third.append(acts3);
+    // A press on the line's ground, not in a box, goes to its words.
+    line.addEventListener('mousedown', (e) => {
+      if (e.target instanceof HTMLInputElement) return;
+      e.preventDefault();
+      ((e.target as HTMLElement).classList.contains('did') && amount ? amount : words).focus();
+    });
 
-    box.append(tag, name, weeks, second, third);
+    box.append(tag, name, week, second, line, third);
     b.append(box);
 
     const doIt = () => {
@@ -151,14 +208,19 @@ export function startBar(acts: BarActs): { open(id: string): void; close(): void
       if (amount) amount.setAttribute('aria-invalid', String(n === null));
       if (n === null) { amount!.focus(); return; }
       const said = words.value.trim();
-      const r = acts.done({ habit: h.id, ...(n !== undefined ? { amount: n } : {}), ...(said ? { words: said } : {}) });
+      const r = acts.done({ habit: h.id, ...(nudge !== null ? { nudge } : {}), ...(n !== undefined ? { amount: n } : {}), ...(said ? { words: said } : {}) });
       if (r === 'request') { amount?.setAttribute('aria-invalid', 'true'); return; }
       close(true);
     };
+    const notNow = () => {
+      if (nudge !== null) acts.answer(nudge, 'skipped');
+      close(true);
+    };
     done.addEventListener('click', doIt);
-    skip.addEventListener('click', () => close(true));
+    skip.addEventListener('click', notNow);
+    later?.addEventListener('click', () => { acts.answer(nudge!, 'later'); close(true); });
     b.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); return; }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); notNow(); return; }
       // Enter in a box is 做了 (not while an input method is choosing).
       if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && (e.target === words || e.target === amount)) { e.preventDefault(); doIt(); }
     });
@@ -169,6 +231,7 @@ export function startBar(acts: BarActs): { open(id: string): void; close(): void
     const was = bar;
     bar = b;
     shown = h.id;
+    shownNudge = nudge;
     if (was) was.replaceWith(b);
     else document.body.append(b);
     setFoot(b.offsetHeight);
@@ -179,13 +242,15 @@ export function startBar(acts: BarActs): { open(id: string): void; close(): void
   };
 
   return {
-    open: (id) => {
-      if (shown === id) return; // already up
+    open: (id, nudge) => {
+      if (shown === id && (nudge === undefined || nudge === shownNudge)) return; // already up (a reminder's stays one)
+      // A reminder's bar another bar replaces was passed over: 这次不做.
+      if (shownNudge !== null && nudge !== shownNudge) { acts.answer(shownNudge, 'skipped'); shownNudge = null; }
       const n = ++asked;
       if (!bar) hadEditor = acts.editorHasFocus();
       void acts.read(id).then((h) => {
         if (n !== asked || !h || h.days.length !== BAR_DAYS) return; // another asked for since, or no longer a habit
-        draw(h);
+        draw(h, nudge ?? null);
       });
     },
     close: () => close(true),

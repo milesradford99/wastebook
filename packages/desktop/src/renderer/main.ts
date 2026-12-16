@@ -4,7 +4,7 @@
 // shows the blocks the top row sits in at the top of the window, and floats
 // the format bar over selected words.
 import type { EditorView } from '@tiptap/pm/view';
-import type { ActRequest, ActResult, AgentId, AnswerRequest, AnswerResult, FollowUp, HabitBar, HabitDoneRequest, HabitDoneResult, HabitInfo, HabitRequest, HabitResult, HabitType, PageRow, PanelHabit, ItemCard, ItemTag, Story, Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus, WithdrawRequest, WithdrawResult } from '../rows.ts';
+import type { ActRequest, ActResult, AgentId, AnswerRequest, AnswerResult, FollowUp, HabitBar, HabitDoneRequest, HabitDoneResult, HabitInfo, HabitRequest, HabitResult, HabitType, Nudge, NudgeAnswerRequest, PageRow, PanelHabit, ItemCard, ItemTag, Story, Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus, WithdrawRequest, WithdrawResult } from '../rows.ts';
 import { SAVED, startAutosave, Unsaved } from './autosave.ts';
 import { rowsToDoc } from './doc.ts';
 import { createEditor, redrawTimes } from './editor.ts';
@@ -73,6 +73,9 @@ declare global {
       // Step 41: the bar at the window's bottom.
       habitBar(id: string): Promise<HabitBar | null>;
       doneHabit(req: HabitDoneRequest): HabitDoneResult;
+      // Step 42: reminders.
+      onNudge(fn: (n: Nudge) => void): void;
+      answerNudge(req: NudgeAnswerRequest): Promise<{ ok: boolean }>;
     };
   }
 }
@@ -231,8 +234,10 @@ async function start(): Promise<void> {
         } catch { return null; }
       },
       moved: () => panel.refit(),
+      answer: (nudge, what) => { void api.answerNudge({ nudge, what }); }, // step 42: nothing on the page changes
     });
     openBar = (id) => habitBar.open(id);
+    api.onNudge((n) => habitBar.open(n.habit, n.nudge)); // step 42: a reminder
     habits.bar = openBar;
     // Step 23 (decided at its review): an answer taken back. Saved first, as
     // for an answer; main marks it withdrawn; on the page it is struck

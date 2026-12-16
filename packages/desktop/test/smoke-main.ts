@@ -142,7 +142,9 @@ type Action =
   // what has the focus; then type its count and words (real clicks into the
   // boxes) and press 做了 or 这次不做, or Enter or Escape in its words box.
   | { hcount: string }
-  | { habitBar: { amount?: string; words?: string; press?: '做了' | '这次不做'; enter?: true; escape?: true; tap?: string } }; // tap: a real press on this part of it (a selector inside it)
+  | { habitBar: { amount?: string; words?: string; press?: '做了' | '这次不做' | '15 分钟后' | '开始'; enter?: true; escape?: true; tap?: string; away?: true; back?: true } } // tap: a real press on this part of it (a selector inside it)
+  | { nudge: true } // step 42: wait for a reminder's bar (WASTEBOOK_NUDGES gives the times)
+  | { reload: true }; // step 42: the page loads again (as ⌘R), until it is ready
 
 // A block's kind as Markdown would start its line (step 16c): '## ', '[ ] ', '[x] ', '> ', or nothing for text.
 const mark = (r: { type?: { kind: string; level?: number; done?: boolean; answer?: string; day?: string } }): string =>
@@ -169,6 +171,15 @@ function dbView(path: string): string[] {
   try { return pageBefore(s, null, 1_000_000).rows.map((r) => '  '.repeat(r.depth) + mark(r) + md(r)); } finally { s.close(); }
 }
 
+// Step 42: the reminders table, in order: what, and the habit's words.
+function nudgeRows(path: string): string[] {
+  const s = new Store(path);
+  try {
+    return (s.db.prepare(`SELECT n.what AS what, n.nudge = n.id AS own, b.plain_text AS name, l.props AS log FROM habit_nudges n LEFT JOIN blocks b ON b.id = n.habit LEFT JOIN blocks l ON l.id = n.log ORDER BY n.at, n.id`).all() as { what: string; name: string; log: string | null }[])
+      .map((r) => `${r.what} ${r.name}${r.log ? ' ' + (JSON.parse(r.log) as { by: string }).by : ''}`);
+  } finally { s.close(); }
+}
+
 // Every item in a menu, submenus included; and a shortcut spelled one way.
 const items = (m: Menu | null): MenuItem[] => (m?.items ?? []).flatMap((i) => [i, ...items(i.submenu ?? null)]);
 const accel = (parts: string[], key: string): string => [...parts, key].filter(Boolean)
@@ -181,11 +192,14 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // Anything that throws ends the run at once with the reason, instead of
 // leaving the window open until the test's timeout.
 app.whenReady().then(async () => {
+  let raised = 0; // step 42: times a reminder would have brought the window up
   const opened: string[] = []; // links the page asked to open (step 17): recorded, never opened
   // Skills go next to the test's database (step 18d): never the real ~/.claude or another agent's.
   const skillsOf = (agent: string): string => join(dirname(process.env.WASTEBOOK_DB!), agent, 'skills');
   const skills = { claude: skillsOf('claude'), codex: skillsOf('codex'), antigravity: skillsOf('antigravity'), workbuddy: skillsOf('workbuddy') };
-  const win = await openWindow(process.env.WASTEBOOK_DB!, { show: false, devUrl: parseDevUrl(process.env.WASTEBOOK_DEV_URL), openExternal: (u) => { opened.push(u); }, skills, panelEvery: 50, lateSaves: Number(process.env.WASTEBOOK_LATE_SAVES ?? 0) });
+  const win = await openWindow(process.env.WASTEBOOK_DB!, { show: false, devUrl: parseDevUrl(process.env.WASTEBOOK_DEV_URL), openExternal: (u) => { opened.push(u); }, skills, panelEvery: 50, lateSaves: Number(process.env.WASTEBOOK_LATE_SAVES ?? 0),
+    // Step 42: no reminders unless the test asks, with its times; the window is never raised (it stays hidden), only counted.
+    nudges: process.env.WASTEBOOK_NUDGES ? { ...(JSON.parse(process.env.WASTEBOOK_NUDGES) as object), away: () => false, raise: () => { raised++; } } : false });
   const wc = win.webContents;
   const url = wc.getURL();
   let reloads = 0;
@@ -445,6 +459,12 @@ app.whenReady().then(async () => {
           pause: f.querySelector('.pause span').textContent + '=' + f.querySelector('.switch').getAttribute('aria-checked'), off: f.querySelector('.off').textContent,
           focus: document.activeElement === f ? 'form' : document.activeElement?.closest('.habit-form') ? (document.activeElement.textContent || document.activeElement.name) : null,
           inView: r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth,
+          edges: (() => { const L = (e) => Math.round(e.getBoundingClientRect().left); const R = (e) => Math.round(e.getBoundingClientRect().right); const H = (e) => Math.round(e.getBoundingClientRect().height);
+            const opts = [...f.querySelectorAll('.opts')]; const lasts = opts.map((o) => [...o.querySelectorAll('.opt')].at(-1));
+            return { lefts: [...new Set([f.querySelector('.name'), f.querySelector('.head'), ...f.querySelectorAll('.q'), f.querySelector('.off')].map(L))],
+              controls: [...new Set([...opts.map((o) => o.querySelector('.opt')), a.querySelector('input'), f.querySelector('.switch')].map(L))],
+              rights: [...new Set([f.querySelector('.head'), f.querySelector('.pause'), lasts.reduce((m, e) => (R(e) > R(m) ? e : m))].map(R))],
+              heights: [...new Set([...f.querySelectorAll('.opt'), a.querySelector('input'), f.querySelector('.off'), ...f.querySelectorAll('.q')].filter(shown).map(H))] }; })(),
           underLine: line ? (r.top >= line.getBoundingClientRect().bottom || r.bottom <= line.getBoundingClientRect().top) && Math.abs(r.left - line.getBoundingClientRect().left) < 2 : null,
           underRow: (() => { const pr = [...document.querySelectorAll('.pane .row[data-habit]')].find((x) => x.querySelector('.words').textContent === f.querySelector('.name').textContent)?.querySelector('.text').getBoundingClientRect();
             return pr ? r.top >= pr.bottom && r.top - pr.bottom < 12 && Math.abs(r.left - pr.left) < 2 : null; })() }; })()`));
@@ -547,6 +567,22 @@ app.whenReady().then(async () => {
       await settled();
       continue;
     }
+    if ('reload' in a) {
+      const before = reloads; // the old page still says it is ready until the new one has loaded
+      wc.reload();
+      for (let t = 0; reloads === before; t += 20) { if (t > 10_000) throw new Error('reload: the page did not load again'); await sleep(20); }
+      while (!(await js(`document.body.dataset.ready === '1'`).catch(() => false))) await sleep(30);
+      continue;
+    }
+    if ('nudge' in a) {
+      const t0 = Date.now();
+      while (!(await js(`!!document.querySelector('.habit-bar[data-nudge]')`))) {
+        if (Date.now() - t0 > 5000) throw new Error('nudge: no reminder came');
+        await sleep(30);
+      }
+      await sleep(120);
+      continue;
+    }
     if ('habitBar' in a) {
       const f = a.habitBar;
       habitBars.push(await js(`(() => { const b = document.querySelector('.habit-bar'); if (!b) return null;
@@ -556,29 +592,42 @@ app.whenReady().then(async () => {
         const wl = top ? top.querySelector(':scope > .line').getBoundingClientRect().left : null;
         const sel = getSelection(); const caretLine = sel?.anchorNode && document.activeElement?.closest('.ProseMirror') ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement).closest('.line') : null;
         const ae = document.activeElement;
-        return { habit: b.dataset.habit, name: b.querySelector('.name').textContent, tag: [...b.querySelector('.tag').classList].join(' ') + ':' + b.querySelector('.tag').textContent,
+        return { habit: b.dataset.habit, nudge: b.dataset.nudge ?? null, name: b.querySelector('.name').textContent, tag: [...b.querySelector('.tag').classList].join(' ') + ':' + b.querySelector('.tag').textContent,
           when: b.querySelector('.when').textContent, timer: b.querySelector('.timer') ? b.querySelector('.left').textContent : null,
-          weeks: [...b.querySelectorAll('.wk')].map((w) => [...w.querySelectorAll('.d')].map((d) => ({ full: '■', some: '◧', none: '□', later: '·' })[d.classList[1]]).join('')),
+          week: [...b.querySelectorAll('.week .d')].map((d) => ({ full: '●', some: '◐', none: '○', later: '·' })[d.classList[1]]).join(''),
+          dayNames: [...b.querySelectorAll('.week .dn')].map((d) => d.textContent).join(''), today: b.querySelector('.week .today .dn')?.textContent ?? null,
+          running: b.classList.contains('running'), up: b.classList.contains('up'), hasFocus: document.hasFocus(),
           amount: b.querySelector('input.amount')?.value ?? null, words: b.querySelector('input.words').value, placeholder: b.querySelector('input.words').placeholder,
           buttons: [...b.querySelectorAll('button')].map((x) => x.textContent),
           bottom: Math.round(r.bottom), height: Math.round(r.height), left: Math.round(r.left), right: Math.round(r.right), win: { w: innerWidth, h: innerHeight },
           lineH: Math.round(b.querySelector('.l2').getBoundingClientRect().height),
           nameLeft: Math.round(ink(b.querySelector('.name')).left * 10) / 10, pageLeft: wl === null ? null : Math.round(wl * 10) / 10,
-          weeksRight: Math.round(b.querySelector('.weeks').getBoundingClientRect().right), pageRight: top ? Math.round(top.getBoundingClientRect().right) : null,
+          weeksRight: Math.round(ink([...b.querySelectorAll('.week .dn')].at(-1)).right),
+          lineLeft: Math.round(b.querySelector('.line').getBoundingClientRect().left * 10) / 10, lineRight: Math.round(b.querySelector('.line').getBoundingClientRect().right),
+          lineFont: getComputedStyle(b.querySelector('.line')).fontSize, pageFont: top ? getComputedStyle(top.querySelector(':scope > .line')).fontSize : null,
+          doneRight: Math.round(b.querySelector('button.done').getBoundingClientRect().right), goLeft: b.querySelector('button.go') ? Math.round(b.querySelector('button.go').getBoundingClientRect().left * 10) / 10 : null,
+          buttonHeights: [...new Set([...b.querySelectorAll('button')].map((x) => Math.round(x.getBoundingClientRect().height)))],
+          amountMid: b.querySelector('input.amount') ? Math.round((b.querySelector('input.amount').getBoundingClientRect().top + b.querySelector('input.amount').getBoundingClientRect().bottom) / 2) : null,
+          wordsMid: Math.round((b.querySelector('input.words').getBoundingClientRect().top + b.querySelector('input.words').getBoundingClientRect().bottom) / 2), pageRight: top ? Math.round(top.getBoundingClientRect().right) : null,
           foot: getComputedStyle(document.body).getPropertyValue('--foot-h').trim(),
           caretBottom: caretLine ? Math.round(caretLine.getBoundingClientRect().bottom) : null, barTop: Math.round(r.top),
           focus: ae?.closest('.ProseMirror') ? 'page' : ae?.closest('.habit-bar') ? (ae.name || ae.textContent) : ae?.tagName.toLowerCase() ?? null,
           railBottom: document.querySelector('.day-rail:not([hidden])') ? Math.round(document.querySelector('.day-rail').getBoundingClientRect().bottom) : null }; })()`));
       const press = async (sel: string, words?: string) => {
         const p = await js(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((x) => ${JSON.stringify(words ?? null)} === null || x.textContent === ${JSON.stringify(words ?? null)});
-          if (!e) return null; const r = e.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+          if (!e) return null; const r = e.getBoundingClientRect(); const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
+          const top = document.elementFromPoint(x, y); return { x, y, over: top && !e.contains(top) ? top.tagName + '.' + top.className + ' ' + JSON.stringify(r) : null }; })()`);
         if (!p) throw new Error(`habitBar: nothing to press at ${sel} ${words ?? ''}`);
+        if (p.over) throw new Error(`habitBar: ${sel} is under ${p.over}`);
         wc.sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y });
         wc.sendInputEvent({ type: 'mouseDown', x: p.x, y: p.y, button: 'left', clickCount: 1 });
         wc.sendInputEvent({ type: 'mouseUp', x: p.x, y: p.y, button: 'left', clickCount: 1 });
         await sleep(80);
       };
       if (f.tap) await press(`.habit-bar ${f.tap}`);
+      // The app to the back and to the front again: a hidden window never has the system's focus to lose, so its window gets the events it would.
+      if (f.away) { await js(`window.dispatchEvent(new Event('blur'))`); await sleep(40); }
+      if (f.back) { await js(`window.dispatchEvent(new Event('focus'))`); await sleep(40); }
       if (f.amount !== undefined) {
         await press('.habit-bar input.amount');
         await js(`document.querySelector('.habit-bar input.amount').select()`);
@@ -593,6 +642,7 @@ app.whenReady().then(async () => {
       }
       if (f.enter || f.escape) {
         if (!(await js(`!!document.activeElement?.closest('.habit-bar')`))) await press('.habit-bar input.words');
+        if (!(await js(`!!document.activeElement?.closest('.habit-bar')`))) throw new Error(`habitBar: the press did not reach its box (the focus is on ${await js(`document.activeElement?.tagName + '.' + document.activeElement?.className + ' hasFocus=' + document.hasFocus()`)})`);
         const k = f.enter ? 'Enter' : 'Escape';
         wc.sendInputEvent({ type: 'keyDown', keyCode: k }); wc.sendInputEvent({ type: 'keyUp', keyCode: k });
         await sleep(80);
@@ -1327,7 +1377,7 @@ app.whenReady().then(async () => {
   const files = existsSync(join(dbDir, 'files')) ? readdirSync(join(dbDir, 'files')) : [];
   const settingsFile = existsSync(join(dbDir, 'settings.json')) ? JSON.parse(readFileSync(join(dbDir, 'settings.json'), 'utf8')) : null;
   const zone = (() => { const st = new Store(process.env.WASTEBOOK_DB!); try { return st.timeZone(); } finally { st.close(); } })();
-  console.log('SMOKE ' + JSON.stringify({ ...seen, regions, looks, panels, answered, menus, cards, forms, habitViews, habitBars, panelHabits, panelSections, habitFolds, foldDots, folds, slides, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
+  console.log('SMOKE ' + JSON.stringify({ ...seen, regions, looks, panels, answered, menus, cards, forms, habitViews, habitBars, raised, nudges: nudgeRows(process.env.WASTEBOOK_DB!), panelHabits, panelSections, habitFolds, foldDots, folds, slides, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
   app.quit();
 }).catch((e: Error) => {
   console.error(`SMOKE-FAILED ${e.message}`);

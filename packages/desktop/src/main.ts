@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openWindow } from './app.ts';
 import { parseDevUrl } from './dev-url.ts';
+import { nudgeTimesFrom } from './nudges.ts';
 
 // Where the data is. The packaged app keeps it where macOS apps keep theirs,
 // ~/Library/Application Support/Wastebook/wastebook.db, and every later
@@ -31,7 +32,8 @@ else {
   // finished loading, so awaiting it here would wait forever.
   app.whenReady()
     .then(async () => {
-      const win = await openWindow(dbPath, { devUrl: parseDevUrl(process.env.WASTEBOOK_DEV_URL), backups });
+      // Step 42: from the repo, reminders can come sooner to be tried (nudgeTimesFrom).
+      const win = await openWindow(dbPath, { devUrl: parseDevUrl(process.env.WASTEBOOK_DEV_URL), backups, ...(app.isPackaged ? {} : { nudges: nudgeTimesFrom(process.env) }) });
       app.on('second-instance', () => { if (win.isMinimized()) win.restore(); win.focus(); });
     })
     .catch((e: Error) => {
