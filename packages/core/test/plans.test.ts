@@ -171,3 +171,95 @@ test('upgrading a database 0.18.9 left (data version 14) keeps every block and a
   assert.equal(s.add(text('整理简历'), { kind: 'plan_slot', props: slotProps, now: T }).kind, 'plan_slot');
   s.close();
 });
+
+// Step 45: handing a version in.
+import { checkPlan, handInPlan, planOf, planVersions, PlanError, newItem, type PlanHandIn } from '../src/index.ts';
+
+function day45() {
+  const s = store();
+  const job = s.add(text('投简历，周五前'), { now: T - 2 * H });
+  const item = newItem(s, { block: job.id }, T - 2 * H).itemBlock.props.item!;
+  const h = s.add(text('提肛 30 次'), { kind: 'habit', props: { times: 3 }, now: T - 2 * H });
+  const paused = s.add(text('深蹲 15 个'), { kind: 'habit', props: { times: 2, paused: true }, now: T - 2 * H });
+  const first: PlanHandIn = {
+    day: '2026-12-19', basedOn: 0, seen: 3, from: '15:30', agent: 'claude-code', note: '今天不排健身：昨天练过',
+    slots: [
+      { start: '15:40', end: '17:10', title: '整理简历', item, main: true, why: '周五前要交', habits: [{ habit: h.id, at: '16:25', amount: 10 }] },
+      { start: '17:30', end: '18:15', title: '学乐理', why: '你说过每天半小时' },
+      { start: '23:30', end: '00:30', title: '睡前读书', why: '你说睡前不看屏幕' },
+    ],
+  };
+  return { s, item, h, paused, first };
+}
+const problemsOf = (s: Store, h: PlanHandIn, now = T) => checkPlan(s, h, { now }).problems.map((p) => `${p.at}: ${p.what}`);
+
+test('a first version is written whole: the version row, then every slot, by start; nothing for a check', () => {
+  const { s, h, first } = day45();
+  assert.deepEqual(problemsOf(s, first), []);
+  assert.equal(planOf(s, '2026-12-19'), null, 'a check writes nothing');
+  const { plan, slots } = handInPlan(s, first, { now: T });
+  assert.deepEqual([plan.n, plan.basedOn, plan.from, plan.note, plan.agent], [1, null, '15:30', '今天不排健身：昨天练过', 'claude-code']);
+  assert.deepEqual(slots.map((x) => [x.start, x.end, x.title, x.main]), [['15:40', '17:10', '整理简历', true], ['17:30', '18:15', '学乐理', false], ['23:30', '00:30', '睡前读书', false]]);
+  assert.deepEqual(slots[0]!.habits, [{ habit: h.id, at: '16:25', amount: 10 }]);
+  assert.equal(new Set(slots.map((x) => x.slot)).size, 3, 'each slot has its own code');
+  assert.deepEqual(planVersions(s, '2026-12-19').map((v) => [v.n, v.slots]), [[1, 3]]);
+});
+
+test('a version is refused, whole, for each thing wrong with it, all at once', () => {
+  const { s, item, h, paused, first } = day45();
+  const bad = (change: Partial<PlanHandIn>, slots?: PlanHandIn['slots']) => problemsOf(s, { ...first, ...change, ...(slots ? { slots } : {}) });
+  const slot = first.slots[1]!;
+  assert.match(bad({ day: '2026-12-18' }).join(), /day: 2026-12-18 has gone by/);
+  assert.match(bad({ basedOn: 1 }).join(), /based_on: no plan for 2026-12-19 yet/);
+  assert.match(bad({ seen: 999 }).join(), /seen:/);
+  assert.match(bad({ from: '3pm' }).join(), /from:/);
+  assert.match(bad({ note: '  ' }).join(), /note:/);
+  for (const [want, slots] of [
+    [/start: HH:MM/, [{ ...slot, start: '9:00' }]],
+    [/end: the same as start/, [{ ...slot, end: slot.start }]],
+    [/only the last slot may run till "later"/, [{ ...slot, end: null }, first.slots[2]!]],
+    [/title: one line/, [{ ...slot, title: '学\n乐理' }]],
+    [/why:/, [{ ...slot, why: '' }]],
+    [/item: .* is not open on the panel/, [{ ...slot, item: uuidv7(T) }]],
+    [/main: one slot at most/, [{ ...first.slots[0]!, main: true }, { ...slot, main: true }]],
+    [/is paused/, [{ ...slot, habits: [{ habit: paused.id }] }]],
+    [/is not a habit/, [{ ...slot, habits: [{ habit: item }] }]],
+    [/twice in this slot/, [{ ...slot, habits: [{ habit: h.id }, { habit: h.id }] }]],
+    [/amount: 1 to 9999/, [{ ...slot, habits: [{ habit: h.id, amount: 0 }] }]],
+    [/overlaps 15:40–17:10 整理简历/, [first.slots[0]!, { ...slot, start: '17:00' }]],
+    [/slot: .* is not one of 2026-12-19's slots/, [{ ...slot, slot: uuidv7(T) }]],
+  ] as [RegExp, PlanHandIn['slots']][]) assert.match(bad({}, slots).join('\n'), want, String(want));
+  assert.equal(bad({ day: '2026-12-18', note: '' }, [{ ...slot, why: '' }]).length, 3, 'every problem at once');
+  assert.throws(() => handInPlan(s, { ...first, note: '' }, { now: T }), PlanError);
+  assert.equal(planOf(s, '2026-12-19'), null, 'nothing written');
+});
+
+test('a new version builds on the newest: what is past is copied, a slot under way may only end otherwise, new slots start at from', () => {
+  const { s, first } = day45();
+  const v1 = handInPlan(s, first, { now: T });
+  const [resume, music, read] = v1.slots;
+  const keep = (x: typeof resume) => ({ slot: x!.slot, start: x!.start, end: x!.end, title: x!.title, item: x!.item, main: x!.main, why: x!.why, habits: x!.habits });
+  // 16:30: something came up. Plan again from now.
+  const again: PlanHandIn = { ...first, basedOn: 1, from: '16:30', note: '临时要去取快递，学乐理挪到晚上', slots: [
+    { ...keep(resume), end: '16:30' },
+    { start: '16:40', end: '17:20', title: '取快递', why: '你刚说的' },
+    { ...keep(music), start: '20:00', end: '20:45' },
+    keep(read),
+  ] };
+  const at = T + H;
+  assert.deepEqual(problemsOf(s, again, at), []);
+  assert.match(problemsOf(s, { ...again, basedOn: 0 }, at).join(), /version 1 of 2026-12-19 is the newest/);
+  assert.match(problemsOf(s, { ...again, slots: again.slots.slice(1) }, at).join(), /starts before from 16:30: keep it/);
+  assert.match(problemsOf(s, { ...again, slots: [{ ...keep(resume), title: '整理简历和作品集', end: '16:30' }, ...again.slots.slice(1)] }, at).join(), /only its end may change/);
+  assert.match(problemsOf(s, { ...again, slots: [{ ...keep(resume), end: '16:00' }, ...again.slots.slice(1)] }, at).join(), /end: not before from 16:30/);
+  assert.match(problemsOf(s, { ...again, slots: [...again.slots, { start: '16:00', end: '16:20', title: '补一格', why: 'x' }].sort((a, b) => a.start.localeCompare(b.start)) }, at).join(), /start: 16:00 is before from 16:30/);
+  const v2 = handInPlan(s, again, { now: at });
+  assert.equal(v2.plan.n, 2);
+  assert.deepEqual(v2.slots.map((x) => x.slot).filter((c) => [resume!.slot, music!.slot, read!.slot].includes(c)).length, 3, 'the codes are kept');
+  // From 18:00, the slot that ended at 16:30 is copied as it was.
+  const third: PlanHandIn = { ...again, basedOn: 2, from: '18:00', note: '晚上不读书了', slots: v2.slots.filter((x) => x.slot !== read!.slot).map(keep) };
+  assert.deepEqual(problemsOf(s, third, T + 3 * H), []);
+  assert.match(problemsOf(s, { ...third, slots: third.slots.map((x, i) => (i === 0 ? { ...x, why: '换个说法' } : x)) }, T + 3 * H).join(), /ended before from 18:00: copy it as it was/);
+  assert.equal(handInPlan(s, third, { now: T + 3 * H }).slots.length, 3);
+  assert.throws(() => handInPlan(s, { ...third, basedOn: 2 }, { now: T + 3 * H }), (e: unknown) => e instanceof PlanError && e.stale, 'another came in since: plan again from it');
+});

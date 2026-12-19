@@ -12,7 +12,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { longRefs, MIN_REF } from './refs.ts';
 import { readHandIn } from './hand-in.ts';
-import { Store, ConflictError, CycleError, NotFoundError, NewerDatabaseError, MigrationError, text, plainText, dayKey, dayOk, clockTime, systemZone, zoneOk, type Block, type Content, type Kind, type Place, type Props, type Answer, type HabitBy, KindError, checkReview, handIn, habitsOn, habitDays, habitRates, dayStart, HABIT_TIMES_MAX, goBack, shown, answers, versions, itemIds, lastLseq, sinceSeen, ReviewError, type Review, type ItemRow, type Problem } from '@wastebook/core';
+import { readPlan } from './plan-hand-in.ts';
+import { Store, ConflictError, CycleError, NotFoundError, NewerDatabaseError, MigrationError, text, plainText, dayKey, dayOk, clockTime, systemZone, zoneOk, type Block, type Content, type Kind, type Place, type Props, type Answer, type HabitBy, KindError, checkReview, handIn, habitsOn, habitDays, habitRates, dayStart, HABIT_TIMES_MAX, goBack, shown, answers, versions, itemIds, lastLseq, sinceSeen, ReviewError, type Review, type ItemRow, type Problem, checkPlan, handInPlan, planOf, planVersions, slotCodes, said, span, minutes, PlanError, type PlanSlot } from '@wastebook/core';
 
 // `npm run package` builds this file into the app and defines this as true
 // (package.ts). Run from there, wb finds the data where the app keeps it
@@ -199,6 +200,42 @@ THE PANEL
   from the first review that touches it, and is not gone unless they answer
   not an item (merging it is fine). The panel shows these at once, so a
   review sees them as if a version had written them.
+
+A DAY'S PLAN (the AI's side, like the panel: versions, written whole)
+  wb plan [date [n]]     the newest version of that day's plan (default today),
+                         or version n: when it was made, from what time, its
+                         note; then each slot: time (▶ under way now), code,
+                         ★ the main one, title, its item; why; the habits it
+                         takes along; and 'said': what the user wrote about it
+  wb plan list [date]    every version of that day's plan, newest first
+  wb plan check [file]   try a version (JSON, from the file or stdin): every
+                         problem, or what would be written. Writes nothing
+  wb plan done [file]    hand it in: written as the day's next version, whole,
+                         or not at all. Refused if another came in since
+
+  A version is the whole day, every slot:
+  { "day": "2026-12-19", "based_on": 1, "seen": 1290, "from": "16:30",
+    "agent": "claude-code",
+    "note": "what this version thinks; what it leaves out today, and why",
+    "slots": [
+      { "slot": "4f2a1c", "start": "15:40", "end": "16:30", "title": "整理简历",
+        "item": "e1f2a3", "main": true, "why": "…",
+        "habits": [ { "habit": "115f36", "at": "16:25", "amount": 10 } ] },
+      { "start": "16:40", "end": "17:20", "title": "取快递", "why": "…" },
+      { "start": "23:30", "end": null, "title": "睡觉", "why": "…" } ] }
+  based_on     the day's newest version when you began (wb plan list; 0: none)
+  from         the time this version plans from (now, when planning again):
+               a slot of the version before that ends by then is copied as it
+               was; one under way keeps all but its end; new slots start then
+  slot         the code of a slot of this day to keep it (the user's words on
+               it follow it); left out: a new slot
+  start, end   HH:MM; end after midnight: the next morning, on this day; end
+               null: "later", only the last slot. No two slots overlap
+  title        one line: what to do. why: what it rests on: an item, the
+               user's words, or a fact of today
+  item         an open item's code (wb items); main: true on one slot at most
+  habits       micro-habits it takes along (wb habits): not paused; at, amount
+               optional
 
 RULES
   - These are the user's own words. Read them; do not write them, not even
@@ -494,17 +531,48 @@ function bundle(store: Store, from?: number): void {
 }
 
 // A hand-in comes from a file, or from stdin (no file, or '-').
-function readInput(file: string | undefined): string {
+function readInput(file: string | undefined, what = 'wb review'): string {
   try {
     return readFileSync(file === undefined || file === '-' ? 0 : file, 'utf8');
   } catch (e) {
-    fail(`wb review: cannot read ${file ?? 'stdin'}: ${(e as Error).message}`);
+    fail(`${what}: cannot read ${file ?? 'stdin'}: ${(e as Error).message}`);
   }
 }
 
-function refuse(store: Store, sub: string, problems: Problem[]): never {
+function refuse(store: Store, sub: string, problems: Problem[], what = 'wb review'): never {
   store.close();
-  fail(`wb review ${sub}: refused; nothing was written.\n` + problems.map((p) => `  ${p.at}: ${p.what}`).join('\n'));
+  fail(`${what} ${sub}: refused; nothing was written.\n` + problems.map((p) => `  ${p.at}: ${p.what}`).join('\n'));
+}
+
+// A day's plan (step 45, ADR 0007): the version's head and note, then each
+// slot: its time, code, ★ when it is the main one, title, item; why; the
+// habits it takes along; and what the user said about it (the blocks under
+// its slot blocks). The slot running now is marked ▶.
+let slotLong = new Map<string, string>();
+const slotRef = (id: string) => slotLong.get(id) ?? id.slice(-MIN_REF);
+function printPlan(store: Store, day: string, n?: number): boolean {
+  const p = planOf(store, day, n);
+  if (!p) return false;
+  slotLong = longRefs(slotCodes(store, day));
+  const top = planVersions(store, day)[0]!.n;
+  console.log(`PLAN ${day} (${zone}): version ${p.plan.n} of ${top}, ${stamp(p.plan.madeAt)}${p.plan.agent ? ` by ${p.plan.agent}` : ''}; planned from ${p.plan.from}; read the notes up to #${p.plan.seen}`);
+  console.log(`note: ${p.plan.note.replaceAll('\n', '\n      ')}`);
+  const today = dayKey(Date.now(), zone) === day;
+  const at = minutes(clockTime(Date.now(), zone));
+  const words = said(store, day);
+  const sayLines = (slot: string | null) => words.filter((w) => w.slot === slot).flatMap((w) => w.words.map((b) => `said ${stamp(b.createdAt).slice(11)}: ${markdown(b.content).replaceAll('\n', ' ')}`));
+  for (const s of p.slots) {
+    const [a, b] = span(s);
+    const now = today && at >= a && (s.end === null ? true : at < b);
+    console.log(`${now ? '▶' : ' '} ${s.start}–${s.end ?? ''}`.padEnd(14) + `  ${slotRef(s.slot)}  ${s.main ? '★ ' : ''}${s.title}${s.item ? `  〔item ${itemRef(s.item)}〕` : ''}`);
+    const pad = ' '.repeat(16);
+    console.log(`${pad}why: ${s.why}`);
+    if (s.habits.length > 0) console.log(`${pad}with: ` + s.habits.map((x) => { const h = store.get(x.habit); return `${h ? markdown(h.content) : '?'} (${ref(x.habit)})${x.at ? ' at ' + x.at : ''}${x.amount ? ' ×' + x.amount : ''}`; }).join('; '));
+    for (const l of sayLines(s.slot)) console.log(pad + l);
+  }
+  const day0 = sayLines(null);
+  if (day0.length > 0) { console.log('about the whole day:'); for (const l of day0) console.log('                ' + l); }
+  return true;
 }
 
 // What a review makes of the panel, item by item (step 20).
@@ -817,6 +885,55 @@ if (cmd === 'add') {
     store.close();
   } else {
     fail('wb review: usage: wb review [--from <version|YYYY-MM-DD>] | check|done [file] | back [version] | list');
+  }
+} else if (cmd === 'plan') {
+  // Step 45 (ADR 0007): a day's plan. Reading it, and an agent handing in a version (the AI's side: allowed read only, like wb review).
+  const [sub, a1, a2] = args;
+  if (sub === 'check' || sub === 'done') {
+    const input = readInput(a1, 'wb plan');
+    const store = open();
+    const read = readPlan(input, {
+      slots: (day) => { const codes = dayOk(day) ? slotCodes(store, day) : []; return (c) => codes.filter((id) => id.endsWith(c)); },
+      items: (c) => allItems.filter((id) => id.endsWith(c)),
+      blocks: (c) => store.idsEndingWith(c),
+    });
+    if (!read.whole) refuse(store, sub, read.problems, 'wb plan');
+    if (dayOk(read.handIn.day)) slotLong = longRefs(slotCodes(store, read.handIn.day));
+    const naming = { slot: (id: string) => read.names.get(id) ?? slotRef(id), item: (id: string) => read.names.get(id) ?? itemRef(id), block: (id: string) => read.names.get(id) ?? ref(id) };
+    const said0 = new Set(read.problems.map((x) => x.at));
+    const checked = checkPlan(store, read.handIn, { naming }).problems.filter((x) => !said0.has(x.at));
+    if (read.problems.length + checked.length > 0) refuse(store, sub, [...read.problems, ...checked], 'wb plan');
+    if (sub === 'check') {
+      console.log(`check: version ${(planVersions(store, read.handIn.day)[0]?.n ?? 0) + 1} of ${read.handIn.day} would be written, ${read.handIn.slots.length} slots. Nothing written; wb plan done hands it in.`);
+      store.close();
+    } else {
+      try {
+        const w = handInPlan(store, read.handIn, { naming });
+        console.log(`written: version ${w.plan.n} of ${w.plan.day}.`);
+        printPlan(store, w.plan.day, w.plan.n);
+      } catch (e) {
+        if (e instanceof PlanError) refuse(store, sub, e.problems, 'wb plan');
+        throw e;
+      }
+      store.close();
+    }
+  } else if (sub === 'list') {
+    const store = open();
+    const day = a1 ?? dayKey(Date.now(), zone);
+    if (!dayOk(day) || a2 !== undefined) { store.close(); fail('wb plan list: usage: wb plan list [YYYY-MM-DD]'); }
+    const vs = planVersions(store, day);
+    if (vs.length === 0) console.error(`wb plan list: no plan for ${day}`);
+    for (const v of vs) console.log(`${String(v.n).padStart(4)}  ${stamp(v.madeAt)}  from ${v.from}  ${v.slots} slot${v.slots === 1 ? '' : 's'}  read up to #${v.seen}${v.agent ? `  by ${v.agent}` : ''}`);
+    store.close();
+  } else if (sub === undefined || dayOk(sub)) {
+    const store = open();
+    const day = sub ?? dayKey(Date.now(), zone);
+    const n = a1 === undefined ? undefined : Number(a1);
+    if (a2 !== undefined || (n !== undefined && !(Number.isInteger(n) && n >= 1))) { store.close(); fail('wb plan: usage: wb plan [YYYY-MM-DD [version]]'); }
+    if (!printPlan(store, day, n)) console.error(`wb plan: no plan for ${day}${n ? `, version ${n}` : ''}`);
+    store.close();
+  } else {
+    fail('wb plan: usage: wb plan [YYYY-MM-DD [version]] | list [YYYY-MM-DD] | check|done [file]');
   }
 } else if (cmd === 'help' || cmd === undefined) {
   console.log(READ_HELP.replace('<db>', dbPath) + (readOnly ? '' : WRITE_HELP));

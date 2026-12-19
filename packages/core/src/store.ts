@@ -709,6 +709,7 @@ export const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
    WHEN (OLD.kind = 'plan_slot' OR NEW.kind = 'plan_slot')
      AND (NEW.kind IS NOT OLD.kind OR NEW.props IS NOT OLD.props OR NEW.parent_id IS NOT NULL OR NEW.content IS NOT OLD.content)
    BEGIN SELECT RAISE(ABORT, 'blocks: a plan slot block stays as it was made, at the top level; delete it instead'); END;
+   CREATE INDEX blocks_plan_slots ON blocks (space_id, json_extract(props, '$.day')) WHERE kind = 'plan_slot';
 
    CREATE TABLE plans (
      id         TEXT PRIMARY KEY,                     -- UUIDv7

@@ -41,7 +41,7 @@ function WITHOUT_STEP_44_SQL(): string {
   DROP TRIGGER plan_slots_no_delete; DROP TRIGGER plan_slots_no_update; DROP TRIGGER plan_slots_one_main; DROP TRIGGER plan_slots_into_newest;
   DROP TABLE plan_slots;
   DROP TRIGGER plans_no_delete; DROP TRIGGER plans_no_update; DROP TRIGGER plans_next; DROP TABLE plans;
-  DROP TRIGGER blocks_plan_slot_fixed; DROP TRIGGER blocks_plan_slot_made;
+  DROP INDEX blocks_plan_slots; DROP TRIGGER blocks_plan_slot_fixed; DROP TRIGGER blocks_plan_slot_made;
   DROP TRIGGER blocks_kind_known; DROP TRIGGER blocks_kind_known_update;
   CREATE TRIGGER blocks_kind_known BEFORE INSERT ON blocks
   WHEN NEW.kind NOT IN ('text', 'heading', 'todo', 'quote', 'image', 'item', 'response', 'habit', 'habit_log')

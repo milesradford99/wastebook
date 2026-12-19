@@ -619,3 +619,54 @@ test('step 44: a slot block prints its day and time, the user\'s words under it;
   assert.doesNotMatch(review, /^\+ .*\{slot /m, 'the slot block is only what it sits in');
   assert.match(on(db, { WASTEBOOK_READONLY: '1' })('help'), /\{slot 2026-12-19 15:40–17:10\}/);
 });
+
+test('step 45: an agent reading only hands in a day\'s plan; wb plan prints it, with what the user said about each slot; refusals say every problem at once', async () => {
+  const { writeFileSync } = await import('node:fs');
+  const { Store, text } = await import('@wastebook/core');
+  const db = db0();
+  const wb = on(db);
+  wb('tz', 'Asia/Shanghai');
+  wb('add', '提肛 30 次');
+  const h = last(wb);
+  wb('kind', h.ref, 'habit', '3');
+  const ro = on(db, { WASTEBOOK_READONLY: '1' });
+  const day = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+  const file = join(mkdtempSync(join(tmpdir(), 'wb-')), 'plan.json');
+  const plan = {
+    day, based_on: 0, seen: 3, from: '00:00', agent: 'claude-code', note: '今天不排健身：昨天练过',
+    slots: [
+      { start: '00:00', end: '00:01', title: '整理简历', main: true, why: '周五前要交', habits: [{ habit: h.ref, at: '00:00', amount: 10 }] },
+      { start: '23:30', end: null, title: '睡觉', why: '你说过 12 点前睡' },
+    ],
+  };
+  writeFileSync(file, JSON.stringify({ ...plan, note: '', slots: [{ ...plan.slots[0], habits: [{ habit: 'zzzzzz' }] }, { ...plan.slots[1], end: '23:30' }] }));
+  assert.throws(() => ro('plan', 'done', file), (e: { status: number; stderr: string }) => e.status === 2
+    && [/refused; nothing was written/, /^  note: /m, /^  slots\[0\]\.habits\[0\]: habit: nothing ends with zzzzzz$/m, /^  slots\[1\]: end: the same as start$/m].every((re) => re.test(e.stderr)));
+  writeFileSync(file, JSON.stringify(plan));
+  assert.match(ro('plan', 'check', file), /^check: version 1 of .* would be written, 2 slots\. Nothing written/m);
+  const done = ro('plan', 'done', file);
+  assert.match(done, /^written: version 1 of /m);
+  assert.match(done, new RegExp(`^PLAN ${day} \\(Asia/Shanghai\\): version 1 of 1, .* by claude-code; planned from 00:00`, 'm'));
+  assert.match(done, /^note: 今天不排健身：昨天练过$/m);
+  assert.match(done, /^[ ▶] 00:00–00:01 +[0-9a-f]{6}  ★ 整理简历$/m);
+  assert.match(done, new RegExp(`^ {16}with: 提肛 30 次 \\(${h.ref}\\) at 00:00 ×10$`, 'm'));
+  assert.match(done, /^[ ▶] 23:30– +[0-9a-f]{6}  睡觉$/m);
+  // The user says something about the first slot (the timeline will, step 48).
+  const s = new Store(db);
+  const p = s.db.prepare('SELECT id FROM plans').get() as { id: string };
+  const slot = (s.db.prepare(`SELECT slot FROM plan_slots WHERE title = '整理简历'`).get() as { slot: string }).slot;
+  const b = s.add(text('整理简历'), { kind: 'plan_slot', props: { day, slot, plan: p.id, time: '00:00–00:01' } });
+  s.add(text('做完了，比计划晚半小时'), { parent: b.id });
+  s.close();
+  assert.match(ro('plan'), /^ {16}said \d\d:\d\d: 做完了，比计划晚半小时$/m);
+  // Planning again: built on version 1, keeping the slots by their codes.
+  const code = /^[ ▶] 00:00–00:01 +([0-9a-f]{6,})/m.exec(done)![1]!;
+  writeFileSync(file, JSON.stringify({ ...plan, from: '00:00', based_on: 0, note: '重排' }));
+  assert.throws(() => ro('plan', 'done', file), refused(/based_on: version 1 of .* is the newest \(it came in after you read the plan\)/));
+  writeFileSync(file, JSON.stringify({ ...plan, based_on: 1, note: '重排', slots: [{ ...plan.slots[0], slot: code }, plan.slots[1]] }));
+  assert.match(ro('plan', 'done', file), /^written: version 2 of /m);
+  assert.match(ro('plan', 'list'), /^ {3}2  .*from 00:00  2 slots  read up to #3  by claude-code\n {3}1  /m);
+  assert.match(ro('plan', day, '1'), /version 1 of 2/);
+  assert.throws(() => ro('plan', 'yesterday'), refused(/wb plan: usage/));
+  assert.match(ro('help'), /wb plan check \[file\]/);
+});
