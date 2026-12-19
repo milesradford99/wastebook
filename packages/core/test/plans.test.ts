@@ -364,3 +364,14 @@ test('reminders leave the plan\'s habits alone while it is followed: a slot an h
   sayOnPlan(t.s, { day: '2026-12-19', slot: null, words: '下午被会议占了' }, at(18, 20));
   assert.deepEqual([...quietHabits(t.s, at(18, 21))], [t.h.id], 'a word on the plan, any slot or the day: quiet again');
 });
+
+test('写一句 is written whole or not at all: words that cannot be written leave no slot block behind', () => {
+  const { s, first } = day45();
+  const { slots } = handInPlan(s, first, { now: T });
+  // The words, under the slot block, refused by the database (as a full disk would).
+  s.db.exec(`CREATE TEMP TRIGGER no_words BEFORE INSERT ON blocks WHEN NEW.parent_id IS NOT NULL BEGIN SELECT RAISE(ABORT, 'refused'); END`);
+  const before = s.tail(5).map((b) => b.id);
+  assert.throws(() => sayOnPlan(s, { day: '2026-12-19', slot: slots[0]!.slot, words: '做完了' }, at(17, 40)), /refused/);
+  assert.deepEqual(s.tail(5).map((b) => b.id), before, 'no slot block on its own');
+  assert.equal((s.db.prepare(`SELECT count(*) AS n FROM blocks WHERE kind = 'plan_slot'`).get() as { n: number }).n, 0);
+});
