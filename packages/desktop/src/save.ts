@@ -48,6 +48,8 @@ export function parseBatch(x: unknown): SaveBatch {
         if (add.type?.kind === 'item' || add.type?.kind === 'response') bad('an item block or a response is not made on the page');
         // Step 40: one time a habit was done comes only from the bar (step 41), written by main.
         if (add.type?.kind === 'habit_log') bad('a habit log is not made on the page');
+        // Step 44: a slot block comes only from the timeline (step 48), written by main.
+        if (add.type?.kind === 'plan_slot') bad('a slot block is not made on the page');
         return add;
       }
       case 'restore': return { kind: 'restore', id: str(o.id, 'id'), rev: rev(o.rev) };

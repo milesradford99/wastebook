@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { longRefs, MIN_REF } from './refs.ts';
 import { readHandIn } from './hand-in.ts';
-import { Store, ConflictError, CycleError, NotFoundError, NewerDatabaseError, MigrationError, text, plainText, dayKey, dayOk, clockTime, systemZone, zoneOk, type Block, type Content, type Kind, type Place, type Props, type Answer, KindError, checkReview, handIn, habitsOn, habitDays, habitRates, dayStart, HABIT_TIMES_MAX, goBack, shown, answers, versions, itemIds, lastLseq, sinceSeen, ReviewError, type Review, type ItemRow, type Problem } from '@wastebook/core';
+import { Store, ConflictError, CycleError, NotFoundError, NewerDatabaseError, MigrationError, text, plainText, dayKey, dayOk, clockTime, systemZone, zoneOk, type Block, type Content, type Kind, type Place, type Props, type Answer, type HabitBy, KindError, checkReview, handIn, habitsOn, habitDays, habitRates, dayStart, HABIT_TIMES_MAX, goBack, shown, answers, versions, itemIds, lastLseq, sinceSeen, ReviewError, type Review, type ItemRow, type Problem } from '@wastebook/core';
 
 // `npm run package` builds this file into the app and defines this as true
 // (package.ts). Run from there, wb finds the data where the app keeps it
@@ -117,8 +117,14 @@ READ
          time, 30 as the usual count; ', paused' when it is paused.
          '{did <ref> 30, self, 2026-12-14} ' one time habit <ref> was done
          (30 of it), by the user's own hand ('after a nudge': the app had
-         reminded them), counted on that day; its text is what they wrote.
+         reminded them; 'on the plan': ticked on the day's plan), counted on
+         that day; its text is what they wrote.
          Habits and these are not items: a review leaves them out.
+         '{slot 2026-12-19 15:40–17:10} ' the user had something to say about
+         that slot of that day's plan ('23:30–': a slot that ends "later");
+         its text is a copy of the slot's title. '{slot 2026-12-19 day} ':
+         about the whole day. What they said is the blocks under it, in their own words: how
+         it went, what pushed it out, how they want days planned.
   ends   '  〔item e1: mention〕' after a block an item on the panel holds (its
          code and the block's role; several, separated by ';'), and
          '  〔item e1〕' after that item's item blocks: rg e1 finds both ends.
@@ -229,9 +235,15 @@ function marker(kind: Kind, props: Props): string {
   // Step 39: a habit (its words: its name) and one time it was done (its
   // words, if any: what the user wrote on the bar), naming its habit's block.
   if (kind === 'habit') return `{habit ${props.times}/day${props.seconds ? `, ${props.seconds}s` : ''}${props.amount ? `, ${props.amount}` : ''}${props.paused ? ', paused' : ''}} `;
-  if (kind === 'habit_log') return `{did ${ref(props.habit!)}${props.amount ? ' ' + props.amount : ''}, ${props.by === 'self' ? 'self' : 'after a nudge'}, ${props.day}} `;
+  if (kind === 'habit_log') return `{did ${ref(props.habit!)}${props.amount ? ' ' + props.amount : ''}, ${BY_WORDS[props.by!]}, ${props.day}} `;
+  // Step 44: a slot block (its words: a copy of the slot's title, or the
+  // day's name); what the user said about it is the blocks under it.
+  if (kind === 'plan_slot') return `{slot ${props.day} ${props.time ?? 'day'}} `;
   return '';
 }
+
+// Who started a habit log (step 39; step 44 adds the plan's timeline).
+const BY_WORDS: Record<HabitBy, string> = { self: 'self', reminder: 'after a nudge', plan: 'on the plan' };
 
 // How a response prints (step 19): what the user answered, in plain words.
 const ANSWER_WORDS: Record<Answer, string> = { done: 'done', later: 'later', drop: 'dropped', not_item: 'not an item', not_done: 'not done' };
@@ -439,7 +451,8 @@ function bundle(store: Store, from?: number): void {
   // What changed, where it sits: marked lines, and the lines they sit in.
   const shownIds = new Set<string>();
   // Step 39: the times a habit was done are not read by a review (ADR 0006 decision 9): many a day, never items.
-  for (const [id, how] of [...changed]) if (store.get(id)?.kind === 'habit_log') changed.delete(id);
+  // Step 44: nor is a slot block itself (a copy of a slot's title): what the user wrote under it is, with it as what it sits in.
+  for (const [id] of [...changed]) if (store.get(id)?.kind === 'habit_log' || store.get(id)?.kind === 'plan_slot') changed.delete(id);
   for (const [id, how] of changed) {
     if (how === 'deleted') continue;
     shownIds.add(id);
@@ -581,6 +594,7 @@ if (cmd === 'add') {
     console.log(`${ref(b.id)}  r${b.rev}  ${plainText(b.content)}`);
   } catch (e) {
     if (e instanceof NotFoundError) fail(`wb edit: ${e.message}`);
+    if (e instanceof KindError) fail(`wb edit: ${e.message}. Nothing was written.`); // step 44: a slot block's words
     if (!(e instanceof ConflictError)) throw e;
     fail(`wb edit: conflict. ${code} is at r${e.currentRev} now ("${plainText(current.content)}"), ` +
       `but this edit started from r${e.baseRev}. Nothing was written.`);

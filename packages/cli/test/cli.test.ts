@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { WITHOUT_STEP_39 } from '../../core/test/older.ts';
+import { WITHOUT_STEP_44 } from '../../core/test/older.ts';
 
 const main = new URL('../src/main.ts', import.meta.url).pathname;
 
@@ -242,9 +242,9 @@ test('wb opens the data as the app does: a copy before an upgrade, and a newer d
   const db = join(dir, 'wastebook.db');
   const run = on(db);
   run('add', '旧版本写的');
-  // As the last version (0.18.8) left it: one migration short (step 39's, as core's tests take it off).
+  // As the last version (0.18.9) left it: one migration short (step 44's, as core's tests take it off).
   const raw = new DatabaseSync(db);
-  raw.exec(`BEGIN; ${WITHOUT_STEP_39}
+  raw.exec(`BEGIN; ${WITHOUT_STEP_44}
     PRAGMA user_version = ${(raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version - 1}; COMMIT;`);
   raw.close();
   assert.equal(parse(run('tail').trim()).text, '旧版本写的');
@@ -587,4 +587,35 @@ test('step 39: wb kind makes a habit; its logs print what they are; wb habits co
   const review = on(db, { WASTEBOOK_READONLY: '1' })('review');
   assert.doesNotMatch(review, /\{did /, 'the times done are not in what a review reads');
   assert.match(review, /\{habit 3\/day\} 倒完水/, 'the habits are, marked as such');
+});
+
+test('step 44: a slot block prints its day and time, the user\'s words under it; a log ticked on the plan says so; neither is wb\'s to make or change', async () => {
+  const { Store, markHabit, uuidv7, text } = await import('@wastebook/core');
+  const db = db0();
+  const wb = on(db);
+  wb('tz', 'Asia/Shanghai');
+  wb('add', '提肛 30 次');
+  const h = last(wb);
+  wb('kind', h.ref, 'habit', '3');
+  const day = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10); // today in Shanghai
+  const s = new Store(db);
+  const plan = uuidv7();
+  const slot = s.add(text('整理简历'), { kind: 'plan_slot', props: { day, slot: uuidv7(), plan, time: '15:40–17:10' } });
+  s.add(text('没做，被 PR 挤掉了'), { parent: slot.id });
+  s.add(text(`${day.slice(5, 7).replace(/^0/, '')} 月这一天`), { kind: 'plan_slot', props: { day, plan } });
+  markHabit(s, s.tail(5)[0]!.id, { by: 'plan', amount: 10 });
+  s.close();
+  const out = wb('tail', 'all').trim().split('\n');
+  const at = out.findIndex((l) => l.includes('{slot '));
+  assert.equal(parse(out[at]!).text, `{slot ${day} 15:40–17:10} 整理简历`);
+  assert.match(out[at + 1]!, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}  [0-9a-f]{6}  r1      没做，被 PR 挤掉了$/, 'the user\'s words, one level in');
+  assert.match(parse(out[at + 2]!).text, new RegExp(`^\\{slot ${day} day\\} `));
+  assert.equal(parse(out[at + 3]!).text, `{did ${h.ref} 10, on the plan, ${day}}`);
+  const ref = parse(out[at]!).ref;
+  assert.throws(() => wb('edit', ref, '整理简历和作品集'), refused(/stay as they were made/));
+  assert.throws(() => wb('kind', ref, 'todo'), refused(/stays as it was made/));
+  const review = on(db, { WASTEBOOK_READONLY: '1' })('review');
+  assert.match(review, new RegExp(`^\\+ .*没做，被 PR 挤掉了`, 'm'), 'what the user wrote under it is read');
+  assert.doesNotMatch(review, /^\+ .*\{slot /m, 'the slot block is only what it sits in');
+  assert.match(on(db, { WASTEBOOK_READONLY: '1' })('help'), /\{slot 2026-12-19 15:40–17:10\}/);
 });

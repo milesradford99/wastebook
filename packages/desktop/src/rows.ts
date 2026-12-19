@@ -7,7 +7,7 @@
  * level, a to-do and whether it is done, or a quote. The database keeps this
  * in its own columns (kind, props), never in the text.
  */
-export type BlockType = { kind: 'heading'; level: 1 | 2 | 3 } | { kind: 'todo'; done: boolean } | { kind: 'quote' } | ImageType | ItemType | ResponseType | HabitType | HabitLogType;
+export type BlockType = { kind: 'heading'; level: 1 | 2 | 3 } | { kind: 'todo'; done: boolean } | { kind: 'quote' } | ImageType | ItemType | ResponseType | HabitType | HabitLogType | PlanSlotType;
 
 /**
  * An item block (step 19, ADR 0004 decision 4): made when the user answers
@@ -38,7 +38,16 @@ export type HabitType = { kind: 'habit'; times: number; seconds?: number; amount
  * started it (after a reminder, or the user), how much. Made only by the bar
  * (step 41), always at the top level; its words may change, nothing else.
  */
-export type HabitLogType = { kind: 'habit_log'; habit: string; day: string; by: 'reminder' | 'self'; amount?: number };
+export type HabitLogType = { kind: 'habit_log'; habit: string; day: string; by: 'reminder' | 'self' | 'plan'; amount?: number }; // step 44: 'plan', ticked on the day's timeline
+
+/**
+ * A slot block (step 44, ADR 0007): what the user pressed on the day's
+ * timeline (step 48) to say something about one slot of the plan, or the
+ * whole day (no slot, no time). Its words copy the slot's title; fixed once
+ * made, words included, and at the top level. What the user says is the
+ * ordinary blocks under it.
+ */
+export type PlanSlotType = { kind: 'plan_slot'; day: string; slot?: string; plan: string; time?: string };
 
 /**
  * What a habit takes (core's HABIT_* in kind.ts; the page may not import core,

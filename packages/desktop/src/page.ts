@@ -18,6 +18,8 @@ export function typeOf(b: Pick<Block, 'kind' | 'props'>): BlockType | null {
   // Step 40: a habit and one time it was done (step 39).
   if (b.kind === 'habit') return { kind: 'habit', times: b.props.times!, ...(b.props.seconds !== undefined ? { seconds: b.props.seconds } : {}), ...(b.props.amount !== undefined ? { amount: b.props.amount } : {}), ...(b.props.paused ? { paused: true as const } : {}) };
   if (b.kind === 'habit_log') return { kind: 'habit_log', habit: b.props.habit!, day: b.props.day!, by: b.props.by!, ...(b.props.amount !== undefined ? { amount: b.props.amount } : {}) };
+  // Step 44: a slot block of a day's plan.
+  if (b.kind === 'plan_slot') return { kind: 'plan_slot', day: b.props.day!, ...(b.props.slot !== undefined ? { slot: b.props.slot } : {}), plan: b.props.plan!, ...(b.props.time !== undefined ? { time: b.props.time } : {}) };
   return null;
 }
 
@@ -31,6 +33,7 @@ export function kindOf(t: BlockType | null): { kind: Kind; props: Props } {
   if (t.kind === 'response') return { kind: 'response', props: { answer: t.answer, ...(t.day !== undefined ? { day: t.day } : {}), ...(t.withdrawn ? { withdrawn: true as const } : {}) } };
   if (t.kind === 'habit') return { kind: 'habit', props: { times: t.times, ...(t.seconds !== undefined ? { seconds: t.seconds } : {}), ...(t.amount !== undefined ? { amount: t.amount } : {}), ...(t.paused ? { paused: true as const } : {}) } };
   if (t.kind === 'habit_log') return { kind: 'habit_log', props: { habit: t.habit, day: t.day, by: t.by, ...(t.amount !== undefined ? { amount: t.amount } : {}) } };
+  if (t.kind === 'plan_slot') return { kind: 'plan_slot', props: { day: t.day, ...(t.slot !== undefined ? { slot: t.slot } : {}), plan: t.plan, ...(t.time !== undefined ? { time: t.time } : {}) } };
   return { kind: t.kind, props: {} };
 }
 

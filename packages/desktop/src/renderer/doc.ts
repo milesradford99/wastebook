@@ -125,12 +125,22 @@ export function parseType(v: unknown): BlockType | null {
     && Object.keys(o).every((x) => ['kind', 'times', 'seconds', 'amount', 'paused'].includes(x))) {
     return { kind: 'habit', times: o.times as number, ...(o.seconds !== undefined ? { seconds: o.seconds as number } : {}), ...(o.amount !== undefined ? { amount: o.amount as number } : {}), ...(o.paused ? { paused: true as const } : {}) };
   }
-  if (o.kind === 'habit_log' && typeof o.habit === 'string' && BLOCK_ID.test(o.habit) && dayOk(o.day) && (o.by === 'reminder' || o.by === 'self')
+  if (o.kind === 'habit_log' && typeof o.habit === 'string' && BLOCK_ID.test(o.habit) && dayOk(o.day) && (o.by === 'reminder' || o.by === 'self' || o.by === 'plan')
     && (o.amount === undefined || whole(o.amount, HABIT_LIMITS.amount)) && Object.keys(o).every((x) => ['kind', 'habit', 'day', 'by', 'amount'].includes(x))) {
     return { kind: 'habit_log', habit: o.habit, day: o.day, by: o.by, ...(o.amount !== undefined ? { amount: o.amount as number } : {}) };
   }
+  // Step 44: a slot block, by core's rules (kind.ts; PLAN_SPAN is the same pattern).
+  if (o.kind === 'plan_slot' && dayOk(o.day) && typeof o.plan === 'string' && BLOCK_ID.test(o.plan)) {
+    if (keys === 'day,kind,plan') return { kind: 'plan_slot', day: o.day, plan: o.plan };
+    if (keys === 'day,kind,plan,slot,time' && typeof o.slot === 'string' && BLOCK_ID.test(o.slot) && typeof o.time === 'string' && PLAN_SPAN.test(o.time)) {
+      return { kind: 'plan_slot', day: o.day, slot: o.slot, plan: o.plan, time: o.time };
+    }
+  }
   return null;
 }
+
+// A slot's time, as core's PLAN_SPAN (kind.ts): 15:40–17:10, or 23:30– for one that ends "later".
+const PLAN_SPAN = /^([01]\d|2[0-3]):[0-5]\d–(([01]\d|2[0-3]):[0-5]\d)?$/;
 
 // A day on the calendar, YYYY-MM-DD: core's dayOk (time.ts), which the page cannot import.
 function dayOk(d: unknown): d is string {
@@ -154,6 +164,7 @@ export function sameType(a: BlockType | null, b: BlockType | null): boolean {
   if (a.kind === 'response' && b.kind === 'response') return a.answer === b.answer && a.day === b.day && a.withdrawn === b.withdrawn;
   if (a.kind === 'habit' && b.kind === 'habit') return a.times === b.times && a.seconds === b.seconds && a.amount === b.amount && a.paused === b.paused;
   if (a.kind === 'habit_log' && b.kind === 'habit_log') return a.habit === b.habit && a.day === b.day && a.by === b.by && a.amount === b.amount;
+  if (a.kind === 'plan_slot' && b.kind === 'plan_slot') return a.day === b.day && a.slot === b.slot && a.plan === b.plan && a.time === b.time;
   return a.kind === b.kind;
 }
 
