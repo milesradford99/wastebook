@@ -5,7 +5,9 @@ paths:
 
 # Tests
 
-- `window.test.ts` opens a real hidden window and drives it with real input events through `smoke-main.ts`. It is skipped on Linux without a display (CI): run it locally before each commit. On Linux it runs under `xvfb-run` (as root, `ELECTRON_DISABLE_SANDBOX=1`); `meta: true` is sent as Ctrl off macOS.
+- `window.test.ts` opens a real window and drives it with real input events through `smoke-main.ts`. CI runs it on every push under `xvfb-run` (job `window`); it is skipped on Linux without a display. On Linux it runs under `xvfb-run -s "-screen 0 1600x1200x24"` (as root, `ELECTRON_DISABLE_SANDBOX=1`); `meta: true` is sent as Ctrl off macOS.
+- The window is hidden on macOS and shown on Linux: on Linux a hidden window gets no animation frames (`requestAnimationFrame` never fires). Linux's window has a menu bar, so its page is 27px shorter than the Mac's: an action that presses something scrolls it out from under the panel first, or fails saying what covers it.
+- Sizes: compare one thing on the screen with another (equal, within 1px), not with a number. The page's own sizes are named once at the top of `window.test.ts` (`LINE`, `BAR`); a new number goes there, with what it is.
 - Rows are `.block:not(.stub)`. The page sets `data-ready` after Tiptap's first frame and any loading the first screen needs; `body[data-loading]` while a chunk loads.
 - Chromium refuses a scripted caret right after the first day header: the `caret` action clicks for `at: 'start'` and fails if any scripted caret is refused.
 - `type` inserts text into whatever has the focus; `press` sends real key events (for listeners on keys).

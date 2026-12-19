@@ -25,6 +25,9 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+        env:
+          # The random-editing tests: 50 rounds on a pull request, all 200 on main.
+          WASTEBOOK_RANDOM: ${{ github.event_name == 'push' && 'full' || '' }}
 
   # The real window (packages/desktop/test/window.test.ts) under a virtual
   # screen. Its own job, so the checks above report without waiting for it.
@@ -42,7 +45,8 @@ jobs:
       - run: npm ci
       # A virtual screen, and fonts with Chinese in them: the page's words are measured.
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb fonts-noto-cjk
-      - run: xvfb-run -a node --test --test-reporter=spec packages/desktop/test/window.test.ts
+      # A screen taller than the window (760 x 900), so all of it is on the screen.
+      - run: xvfb-run -a -s "-screen 0 1600x1200x24" node --test --test-reporter=spec packages/desktop/test/window.test.ts
         env:
           # The runner is not root, and its Ubuntu forbids the namespaces Chromium's sandbox needs.
           ELECTRON_DISABLE_SANDBOX: '1'

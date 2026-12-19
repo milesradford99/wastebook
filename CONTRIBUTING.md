@@ -33,7 +33,7 @@ npm run typecheck
 npm test
 ```
 
-其中 `npm test` 包含隐藏窗口测试，CI 环境没有图形界面会跳过这部分，提交前请务必在本地跑完。
+其中真窗口测试（`packages/desktop/test/window.test.ts`）在没有图形界面的 Linux 上会跳过；CI 会在虚拟屏上跑它，以 CI 的结果为准。
 
 ### 动手前建议先读
 

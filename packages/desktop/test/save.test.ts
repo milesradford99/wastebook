@@ -554,6 +554,11 @@ test('a stub\'s line changed elsewhere before it was loaded: once loaded, the pa
   assert.deepEqual(w.pending(), [], 'no edit: what the page shows is what the database holds');
 });
 
+// How many rounds the three random-editing tests below run: 50 by default (a
+// pull request, a run before a commit), 200 with WASTEBOOK_RANDOM=full (CI on
+// main, and before packaging). The seeds are fixed, so 50 is the first 50 of 200.
+const ROUNDS = process.env.WASTEBOOK_RANDOM === 'full' ? 200 : 50;
+
 // Random edits of the kinds the editor makes, many times over. A seeded
 // generator, so a failure can be replayed.
 function generator(seed: number) {
@@ -660,7 +665,7 @@ function randomEdit(rows0: DocRow[], rnd: (n: number) => number, mem: { word: nu
 
 test('random editing: after every save the database shows exactly what the page shows', () => {
   const rnd = generator(12345);
-  for (let round = 0; round < 200; round++) {
+  for (let round = 0; round < ROUNDS; round++) {
     const { store } = seeded();
     const w = session(store);
     const mem = { word: 0, removed: [] as DocRow[][] };
@@ -690,7 +695,7 @@ function deepSeeded(): Store {
 
 test('random editing on a page that opened partway down, loading more as it goes: the database always shows the whole page as edited', () => {
   const rnd = generator(777);
-  for (let round = 0; round < 200; round++) {
+  for (let round = 0; round < ROUNDS; round++) {
     const store = deepSeeded();
     const w = session(store, 1 + rnd(10));
     const mem = { word: 0, removed: [] as DocRow[][] };
@@ -718,7 +723,7 @@ test('unloading is not deleting: rows that leave the page stay in the database, 
 
 test('random editing while the window slides (loading and unloading above and below): the database always shows the whole page as edited', () => {
   const rnd = generator(4242);
-  for (let round = 0; round < 200; round++) {
+  for (let round = 0; round < ROUNDS; round++) {
     const store = deepSeeded();
     const w = session(store, 3 + rnd(20));
     const mem = { word: 0, removed: [] as DocRow[][] };
