@@ -459,6 +459,7 @@ h2 .near {
 .answer { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); }
 /* Step 40: a habit's tag, green as its done dots; grey while paused, as an answer's. */
 .habit-tag { background: color-mix(in srgb, var(--done) 14%, transparent); color: var(--done); font-weight: 500; }
+.plan-tag { background: color-mix(in srgb, var(--warn) 13%, transparent); color: var(--warn); font-weight: 500; font-variant-numeric: tabular-nums; } /* step 48: a slot block, the colour of the timeline's now line */
 .habit-tag.paused { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); font-weight: 400; }
 /* A response taken back (step 23): struck through, its tag and its words, a step lighter. The tag is
    an inline box, which a line's own line-through does not reach. */
@@ -1764,3 +1765,54 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
 .habit-bar button.go { background: var(--hover); color: var(--ink); } /* step 42 (at acceptance): the timer waits for it */
 .habit-bar button.go:hover { background: color-mix(in srgb, var(--hover) 70%, var(--muted)); }
 .habit-bar button:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
+
+/* Step 47: the day's timeline, the panel's other view (timeline.ts). The
+   items' column and grid: its lines 24px, text where the page's text starts,
+   the hours hung left of it where the items' tags hang, its slots ending
+   where the page's times end. */
+.tool.count.daybtn { display: grid; justify-items: center; }
+.tool.count.daybtn > .part { grid-area: 1 / 1; }
+.tool.count.daybtn > .ghost { visibility: hidden; } /* the widest it says, unseen: its width never changes with the minutes */
+.pane .day { --tag-w: 34px; --tag-gap: 8px; position: relative; z-index: 0; display: flow-root; box-sizing: border-box; max-width: calc(680px + 2 * 24px); margin: 0 auto; padding: 0 24px 12px; font-size: 14px; line-height: 24px; color: var(--ink); }
+.pane .day[hidden], .pane .rows[hidden] { display: none; }
+.pane .dtop, .pane .dnav { display: flex; align-items: center; gap: 8px; min-width: 0; height: 24px; margin-left: calc(1.5 * var(--fs)); white-space: nowrap; }
+.pane .dtop { margin-top: 6px; }
+.pane .dcur { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pane .dver { flex: none; margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; user-select: none; }
+.pane .dver:hover, .pane .dver.open { color: var(--ink); }
+.pane .dnote { max-width: calc(100% - 1.5 * var(--fs)); margin-top: 2px; }
+.pane .dnav { color: var(--muted); font-size: 12px; }
+.pane .dname { font-variant-numeric: tabular-nums; }
+.pane .dgo { width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--r-s); background: none; color: var(--muted); font: 14px/20px var(--font); cursor: pointer; }
+.pane .dgo:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+.pane .dgo:disabled { opacity: 0.35; cursor: default; }
+.pane .dnav .act { margin-left: auto; margin-right: -7px; }
+.pane .dsaid { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.pane .dnav .dsaid { margin-left: 4px; }
+.pane .dgrid { position: relative; margin-top: 6px; margin-left: calc(1.5 * var(--fs) - var(--tag-w) - var(--tag-gap)); background: repeating-linear-gradient(to bottom, var(--rule) 0 1px, transparent 1px 24px) no-repeat calc(var(--tag-w) + var(--tag-gap)) 0 / calc(100% - var(--tag-w) - var(--tag-gap)) 100%; }
+.pane .dhour { position: absolute; left: 0; width: var(--tag-w); color: var(--muted); font-size: 11px; line-height: 24px; text-align: center; transform: translateY(-12px); font-variant-numeric: tabular-nums; }
+.pane .dhour:first-child { transform: none; }
+.pane .dslot { position: absolute; left: calc(var(--tag-w) + var(--tag-gap)); right: 0; box-sizing: border-box; overflow: hidden; padding: 0 8px; border-left: 2px solid color-mix(in srgb, var(--muted) 45%, transparent); border-radius: 0 var(--r-s) var(--r-s) 0; background: color-mix(in srgb, var(--muted) 9%, var(--pane-bg)); cursor: pointer; }
+.pane .dslot:hover { background: color-mix(in srgb, var(--muted) 14%, var(--pane-bg)); }
+.pane .dslot.main { border-left-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--pane-bg)); }
+.pane .dslot.main .dtitle { font-weight: 600; color: var(--accent); }
+.pane .dslot.open { z-index: 2; overflow: visible; height: auto; box-shadow: var(--lift-1); }
+.pane .dline { display: flex; align-items: center; gap: 8px; height: 24px; min-width: 0; white-space: nowrap; }
+.pane .dtime { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.pane .dtitle { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pane .dtitle.linked { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; }
+.pane .dtitle.linked:hover { text-decoration-color: currentColor; }
+.pane .dhabit { flex: none; height: 18px; padding: 0 7px; border-radius: 9px; background: color-mix(in srgb, var(--done) 12%, transparent); color: var(--done); font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.pane .dhabit[role="button"]:hover { background: color-mix(in srgb, var(--done) 22%, transparent); }
+.pane .dhabit.ticked::before { content: '✓ '; }
+.pane .dhabit:not([role="button"]):not(.ticked) { background: color-mix(in srgb, var(--muted) 12%, transparent); color: var(--muted); }
+.pane .dend { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
+.pane .dend .act { display: none; margin-right: -7px; }
+.pane .dslot:hover .dend .act, .pane .dslot:has(.ddraft) .dend .act { display: block; }
+.pane .dwhy { padding: 0 0 4px; color: var(--muted); font-size: 13px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
+.pane .dnowline { position: absolute; left: calc(var(--tag-w) + var(--tag-gap) - 4px); right: 0; z-index: 3; height: 0; border-top: 1.5px solid var(--warn); pointer-events: none; }
+.pane .dnowline::before { content: ''; position: absolute; left: -3px; top: -4.75px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+.pane .ddraft { display: flex; align-items: center; height: 24px; margin-left: calc(1.5 * var(--fs)); }
+.pane .dslot .ddraft { margin-left: 0; }
+.pane .ddraft .why { flex: 1; min-width: 0; height: 24px; padding: 0; border: 0; outline: none; background: none; color: var(--ink); font: inherit; caret-color: var(--accent); }
+.pane .dslot:has(.ddraft) { z-index: 2; overflow: visible; height: auto; box-shadow: var(--lift-1); }

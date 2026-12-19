@@ -1,0 +1,340 @@
+// The day's timeline (step 47, ADR 0007 decision 3): the panel's other view,
+// 今天. Its button sits left of 事项's and says how many minutes the slot
+// under way has left (`今天 23 分`), or just 今天; there is no button when
+// neither today nor tomorrow has a plan. Pressed, the panel's place shows the
+// timeline instead of the items, in place, each with its own height (panel.ts
+// switches them; this draws the timeline).
+//
+// At its top, the slot under way and the minutes it has left (or the next
+// one), with the version and when it was planned at the right end: a press
+// there shows the version's note. Then the day, ‹ and › to the other days
+// with a plan (one gone by only shown), and 写一句 for the whole day. Then
+// the hours: a line every half hour, 24px, the page's line; each slot as
+// tall as it is long (one line at least), the main one bold and coloured;
+// its time, title, the habits it takes along, and how many blocks the user
+// wrote on it. A line marks now. It opens on now, the line in the top third.
+//
+// Step 48: a press on a slot shows why it is there; 写一句 (on a slot, under
+// the pointer, or the day's) grows a field in it, as an item's does on the
+// panel: Enter, or the focus leaving it with words in it, writes a slot
+// block at the bottom of the page and the words under it (main.ts takes the
+// rows in); Escape lets it go. A habit it takes along, pressed, is ticked
+// (a log `by: plan`): no bar. A slot's title, when it is for an item, goes
+// to that item on the 事项 panel.
+//
+// Everything is text, never HTML.
+import { WORDS_MAX, type DayPlan, type DaySlot, type PlanActResult, type PlanSayRequest, type PlanTickRequest } from '../rows.ts';
+import { dayName, dayOf, timeOf } from './clock.ts';
+
+export type DayApi = { day(day?: string): Promise<DayPlan>; onPlan(fn: () => void): void };
+export type DayActs = {
+  /** Write it: what the page holds saved first, then main; the rows taken in, the panel shown. The result, or null while an input method composes (written once it is done). */
+  say(req: PlanSayRequest): PlanActResult | null;
+  tick(req: PlanTickRequest): PlanActResult | null;
+  reveal(item: string): void;
+  editorHasFocus(): boolean;
+  refocus(): void;
+};
+
+/** Minutes from a day's start. */
+export const minutesOf = (t: string): number => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+const hm = (m: number): string => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+/** Where a slot runs, in minutes from its day's start; open-ended: until the next slot starts, or half an hour. */
+export function slotSpan(slots: Pick<DaySlot, 'start' | 'end'>[], i: number): [number, number] {
+  const s = slots[i]!;
+  const a = minutesOf(s.start);
+  if (s.end !== null) { const b = minutesOf(s.end); return [a, b <= a ? b + 1440 : b]; }
+  const next = slots[i + 1];
+  return [a, next ? Math.max(a + 30, minutesOf(next.start)) : a + 30];
+}
+
+/** The slot under way at `now` (HH:MM) of a day's slots, and the minutes it has left; null when none is. An open-ended slot is under way until the next starts, and has no minutes left to say. */
+export function underWay(slots: DaySlot[], now: string): { slot: DaySlot; left: number | null } | null {
+  const m = minutesOf(now);
+  for (let i = slots.length - 1; i >= 0; i--) {
+    const [a, b] = slotSpan(slots, i);
+    const s = slots[i]!;
+    if (m >= a && (s.end === null ? !slots[i + 1] || m < minutesOf(slots[i + 1]!.start) : m < b)) return { slot: s, left: s.end === null ? null : b - m };
+  }
+  return null;
+}
+
+/** The time a slot shows: 15:40–17:10, or 23:30– when open-ended. */
+export const slotTime = (s: Pick<DaySlot, 'start' | 'end'>): string => `${s.start}–${s.end ?? ''}`;
+
+/** The button's words: 今天 23 分 in a slot with minutes left, else 今天. */
+export function buttonDay(today: DayPlan | null, now: string): string {
+  const u = today?.plan ? underWay(today.slots, now) : null;
+  return u && u.left !== null ? `今天 ${u.left} 分` : '今天';
+}
+
+/** The top line's words: the slot under way and its minutes left, or the next one; '' when neither. */
+export function topWords(d: DayPlan, now: string): string {
+  if (!d.plan || d.day !== d.today) return '';
+  const u = underWay(d.slots, now);
+  if (u) return `${slotTime(u.slot)} ${u.slot.title}${u.left !== null ? ` · 还剩 ${u.left} 分` : ''}`;
+  const next = d.slots.find((s) => minutesOf(s.start) > minutesOf(now));
+  return next ? `接下来 ${slotTime(next)} ${next.title}` : '';
+}
+
+/** The hours the timeline draws, in minutes from the day's start, on half hours: the slots, and now when it is the day. */
+export function hoursOf(d: DayPlan, now: string): [number, number] {
+  let a = Infinity, b = -Infinity;
+  d.slots.forEach((_, i) => { const [x, y] = slotSpan(d.slots, i); a = Math.min(a, x); b = Math.max(b, y); });
+  if (d.day === d.today) { const m = minutesOf(now); a = Math.min(a, m); b = Math.max(b, m + 1); }
+  if (a === Infinity) return [0, 0];
+  return [Math.floor(a / 30) * 30, Math.ceil(b / 30) * 30];
+}
+
+const ROW = 24; // px a half hour: the page's line
+const px = (m: number) => (m / 30) * ROW;
+
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, words?: string): HTMLElementTagNameMap[K] => {
+  const e = document.createElement(tag);
+  e.className = cls;
+  if (words !== undefined) e.textContent = words;
+  return e;
+};
+const button = (cls: string, words: string, title?: string): HTMLButtonElement => {
+  const b = el('button', cls, words);
+  b.type = 'button';
+  if (title) { b.title = title; b.setAttribute('aria-label', title); }
+  b.addEventListener('mousedown', (e) => e.preventDefault()); // never takes the caret from the editor
+  return b;
+};
+
+/** A version and when it was handed in: 第 3 版 · 14:05 排 (its day too when not the day it plans). */
+export function versionWords(d: DayPlan): string {
+  if (!d.plan) return '';
+  const made = dayOf(d.plan.madeAt);
+  return `第 ${d.plan.n} 版 · ${made === d.day ? '' : `${made.slice(5)} `}${timeOf(d.plan.madeAt)} 排`;
+}
+
+export function startDay(api: DayApi, acts: DayActs): {
+  el: HTMLElement; button: HTMLButtonElement; has(): boolean; opened(list: HTMLElement): void; show(d: DayPlan): void; refresh(): Promise<void>; fit: (() => void) | null;
+} {
+  const root = el('div', 'day');
+  root.hidden = true;
+  const btn = button('tool count daybtn', '');
+  btn.title = '今天';
+  btn.setAttribute('aria-label', '今天');
+  // Its words over a twin of the widest it says, unseen: the button keeps that width whatever it says.
+  const words = el('span', 'part');
+  const ghost = el('span', 'part ghost');
+  ghost.append(el('span', 'word', '今天'), el('span', 'n', '999'), el('span', 'word', '分'));
+  ghost.setAttribute('aria-hidden', 'true');
+  btn.append(ghost, words);
+
+  let today: DayPlan | null = null; // for the button
+  let shown: DayPlan | null = null; // what the timeline shows
+  const openSlots = new Set<string>(); // slots showing why
+  let noteOpen = false;
+  let draft: { slot: string | null; input: HTMLInputElement; sent?: true; refocus: boolean } | null = null;
+  let stale = false;
+  const out = { el: root, button: btn, has: () => false, opened: (_l: HTMLElement) => {}, show: (_d: DayPlan) => {}, refresh: async () => {}, fit: null as (() => void) | null };
+
+  const nowHM = () => timeOf(Date.now());
+  const has = () => !!today && (today.days.includes(today.today) || today.days.includes(next(today.today)));
+  const next = (day: string) => new Date(Date.parse(day + 'T00:00:00Z') + 86_400_000).toISOString().slice(0, 10);
+
+  const say = () => {
+    words.replaceChildren();
+    const w = buttonDay(today, nowHM());
+    const [word, n, unit] = w.split(' ');
+    words.append(el('span', 'word', word!));
+    if (n) words.append(el('span', 'n', n), el('span', 'word', unit!));
+  };
+
+  const closeDraft = (back = true) => {
+    const d = draft;
+    if (!d) return;
+    draft = null;
+    d.input.closest('.ddraft')?.remove();
+    if (back && d.refocus) acts.refocus();
+    if (stale) { stale = false; draw(); } else out.fit?.();
+  };
+  const write = (back: boolean) => {
+    const d = draft;
+    if (!d || d.sent || !shown) return;
+    const text = d.input.value.trim();
+    if (text === '') { closeDraft(back); return; }
+    d.sent = true;
+    const day = shown.day;
+    closeDraft(back);
+    const r = acts.say({ day, slot: d.slot, words: text });
+    if (r?.ok) show(r.day);
+  };
+  const openDraft = (slot: string | null, put: (row: HTMLElement) => void) => {
+    const refocus = draft ? draft.refocus : acts.editorHasFocus();
+    if (draft) { if (draft.input.value.trim()) write(false); else closeDraft(false); }
+    const row = el('div', 'ddraft');
+    const input = el('input', 'why');
+    input.type = 'text';
+    input.maxLength = WORDS_MAX;
+    row.append(input);
+    put(row);
+    draft = { slot, input, refocus };
+    const mine = draft;
+    input.addEventListener('keydown', (e) => {
+      if (draft !== mine) return;
+      if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); write(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeDraft(); }
+    });
+    input.addEventListener('blur', () => {
+      if (draft !== mine || !document.hasFocus()) return; // the window went to the back: it waits
+      if (input.value.trim()) write(false); else closeDraft(false);
+    });
+    input.focus({ preventScroll: true });
+    out.fit?.();
+  };
+
+  const draw = () => {
+    if (draft) { stale = true; return; }
+    const d = shown;
+    root.replaceChildren();
+    if (!d) return;
+    const now = nowHM();
+    const editable = d.day >= d.today;
+    // The top line: the slot under way, the version.
+    const top = el('div', 'dtop');
+    top.append(el('span', 'dcur', topWords(d, now)));
+    if (d.plan) {
+      const v = el('span', `dver${noteOpen ? ' open' : ''}`, versionWords(d));
+      v.setAttribute('role', 'button');
+      v.title = noteOpen ? '收起' : '展开';
+      v.dataset.act = 'note';
+      top.append(v);
+    }
+    root.append(top);
+    if (d.plan && noteOpen) root.append(el('div', 'quote whole dnote', d.plan.note));
+    // The day, the other days with a plan, 写一句 on the whole day.
+    const nav = el('div', 'dnav');
+    const i = d.days.indexOf(d.day);
+    const before = i === -1 ? [...d.days].reverse().find((x) => x < d.day) : d.days[i - 1];
+    const after = i === -1 ? d.days.find((x) => x > d.day) : d.days[i + 1];
+    const prev = button('dgo', '‹', '前一天');
+    prev.disabled = !before;
+    if (before) prev.dataset.day = before;
+    const nextB = button('dgo', '›', '后一天');
+    nextB.disabled = !after;
+    if (after) nextB.dataset.day = after;
+    const name = dayName(d.day) + (d.day === d.today ? ' · 今天' : d.day === next(d.today) ? ' · 明天' : '');
+    nav.append(prev, el('span', 'dname', name), nextB);
+    if (d.said) nav.append(el('span', 'dsaid', `${d.said} 句`));
+    if (d.plan && editable) { const b = button('act', '写一句'); b.dataset.act = 'say'; nav.append(b); }
+    root.append(nav);
+    if (!d.plan) return;
+    // The hours.
+    const [a, b] = hoursOf(d, now);
+    const grid = el('div', 'dgrid');
+    grid.style.height = `${px(b - a)}px`; // CSSOM, which the CSP allows
+    for (let m = a; m < b; m += 30) {
+      const h = el('span', `dhour${m % 60 === 0 ? '' : ' half'}`, m % 60 === 0 ? hm(m) : '');
+      h.style.top = `${px(m - a)}px`;
+      grid.append(h);
+    }
+    d.slots.forEach((s, k) => {
+      const [x, y] = slotSpan(d.slots, k);
+      const box = el('div', `dslot${s.main ? ' main' : ''}${openSlots.has(s.slot) ? ' open' : ''}${s.end === null ? ' later' : ''}`);
+      box.dataset.slot = s.slot;
+      box.style.top = `${px(x - a)}px`;
+      box.style.minHeight = `${Math.max(ROW, px(y - x))}px`;
+      const line = el('div', 'dline');
+      line.append(el('span', 'dtime', slotTime(s)));
+      const t = el('span', `dtitle${s.item ? ' linked' : ''}`, s.title);
+      if (s.item) { t.dataset.item = s.item.id; t.title = s.item.title || s.title; }
+      line.append(t);
+      for (const h of s.habits) {
+        const c = el('span', `dhabit${h.ticked ? ' ticked' : ''}`, [h.name, h.at, h.amount !== undefined ? `×${h.amount}` : ''].filter(Boolean).join(' '));
+        c.dataset.habit = h.habit;
+        if (!h.ticked && d.day === d.today) c.setAttribute('role', 'button');
+        line.append(c);
+      }
+      const end = el('span', 'dend');
+      if (s.said) end.append(el('span', 'dsaid', `${s.said} 句`));
+      if (editable) { const w = button('act', '写一句'); w.dataset.act = 'say'; end.append(w); }
+      line.append(end);
+      box.append(line);
+      if (openSlots.has(s.slot) && s.why) box.append(el('div', 'dwhy', s.why));
+      grid.append(box);
+    });
+    if (d.day === d.today) {
+      const n = el('div', 'dnowline');
+      n.style.top = `${px(minutesOf(now) - a)}px`;
+      grid.append(n);
+    }
+    root.append(grid);
+  };
+
+  const show = (d: DayPlan) => {
+    if (shown?.day !== d.day) { openSlots.clear(); noteOpen = false; }
+    shown = d;
+    if (d.day === d.today) today = d;
+    say();
+    btn.hidden = !has();
+    draw();
+    out.fit?.();
+  };
+  const go = async (day?: string) => show(await api.day(day));
+  const refresh = async () => {
+    const t = await api.day();
+    today = t;
+    if (!shown || shown.day === t.day) show(t);
+    else { say(); btn.hidden = !has(); await go(shown.day); }
+  };
+
+  root.addEventListener('mousedown', (e) => {
+    const t = e.target as HTMLElement;
+    if (t.closest('.ddraft')) return; // its field takes the caret
+    e.preventDefault();
+    if (e.button !== 0 || !shown) return;
+    const g = t.closest<HTMLButtonElement>('.dgo');
+    if (g) { if (g.dataset.day) void go(g.dataset.day); return; }
+    if (t.closest('[data-act="note"]')) { noteOpen = !noteOpen; draw(); out.fit?.(); return; }
+    if (t.closest('.act')) return; // on its click
+    const item = t.closest<HTMLElement>('.dtitle.linked');
+    if (item) { acts.reveal(item.dataset.item!); return; }
+    const h = t.closest<HTMLElement>('.dhabit[role="button"]');
+    const box = t.closest<HTMLElement>('.dslot');
+    if (h && box) {
+      const r = acts.tick({ day: shown.day, slot: box.dataset.slot!, habit: h.dataset.habit! });
+      if (r?.ok) show(r.day);
+      return;
+    }
+    if (box) {
+      const id = box.dataset.slot!;
+      if (openSlots.has(id)) openSlots.delete(id); else openSlots.add(id);
+      draw();
+      out.fit?.();
+    }
+  });
+  root.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('.act[data-act="say"]');
+    if (!b || !shown) return;
+    const box = b.closest<HTMLElement>('.dslot');
+    if (draft && draft.slot === (box?.dataset.slot ?? null)) { draft.input.focus({ preventScroll: true }); return; }
+    openDraft(box?.dataset.slot ?? null, (row) => { if (box) box.append(row); else root.querySelector('.dnav')!.after(row); });
+  });
+
+  api.onPlan(() => { void refresh(); });
+  // The minutes move on with the clock: the button and the top line each minute, the now line with them.
+  setInterval(() => { say(); if (shown?.day === shown?.today && !draft) draw(); }, 30_000);
+
+  out.has = has;
+  out.show = show;
+  out.refresh = refresh;
+  // Shown: on today when it has a plan, else tomorrow; on now, its line a third of the way down.
+  out.opened = (list) => {
+    if (!today) return;
+    if (!shown || (!shown.plan && has())) {
+      const want = today.days.includes(today.today) ? undefined : next(today.today);
+      if (want !== undefined) { void go(want).then(() => out.opened(list)); return; }
+    }
+    const line = root.querySelector<HTMLElement>('.dnowline') ?? root.querySelector<HTMLElement>('.dslot');
+    if (!line) return;
+    const r = line.getBoundingClientRect(), l = list.getBoundingClientRect();
+    list.scrollTop += r.top - l.top - list.clientHeight / 3;
+  };
+  return out;
+}

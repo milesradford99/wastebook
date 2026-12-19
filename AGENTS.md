@@ -44,5 +44,6 @@ Every string the user can see says what a thing is or what happened, in as few w
   - `refs-search.md`: links, references, the search box, the day rail.
   - `look.md`: themes, settings, images, the top bar.
   - `panel.md`: the panel in the window and its answers.
+  - `plan.md`: a day's plan in the window: the timeline, 写一句 on it, the reminders it quiets.
   - `window-tests.md`: the smoke script that drives the real window.
 - Merge a PR by fast-forwarding main (`git push origin <branch>:main`), never GitHub's merge button: it rewrites the committer email.

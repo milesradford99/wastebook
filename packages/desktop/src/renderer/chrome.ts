@@ -59,7 +59,7 @@ export function applySettings(s: Settings): void {
  * Start the top bar and the settings box. `onZone` runs when the time zone
  * changed (the page draws its days and times again); `openSearch` is ⌘K's box.
  */
-export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () => void; openSearch: () => void; refocus: () => void; lead?: HTMLElement }): { open(): void; update(s: Settings): void } {
+export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () => void; openSearch: () => void; refocus: () => void; lead?: HTMLElement[] }): { open(): void; update(s: Settings): void } {
   let s = first;
   const bar = document.querySelector<HTMLElement>('.topbar')!;
   const tools = document.createElement('div');
@@ -67,7 +67,7 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
   const pin = button('pin', '窗口置顶（⌘⇧P）', ICONS.pin(), () => void set({ pinned: !s.pinned }));
   const mode = button('mode', '', ICONS.sun(), () => void set({ appearance: isDark(s.appearance) ? 'light' : 'dark' }));
   tools.append(
-    ...(opts.lead ? [opts.lead] : []), // the panel's button (step 22), right before the rest
+    ...(opts.lead ?? []), // the panel's buttons (step 22; step 47: 今天 before 事项), right before the rest
     button('find', '搜索（⌘K）', ICONS.search(), () => opts.openSearch()),
     pin,
     mode,

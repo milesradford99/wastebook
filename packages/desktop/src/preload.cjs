@@ -70,6 +70,15 @@ contextBridge.exposeInMainWorld('wastebook', {
   habits: (ids) => ipcRenderer.invoke('page:habits', ids),
   /** Step 40b: a habit's settings from the panel's form ({ id, type }: type null makes it text): { ok, row, panel }. Synchronous. */
   setHabit: (req) => ipcRenderer.sendSync('panel:habit', req),
+  // Steps 47 and 48: a day's plan.
+  /** A day as the timeline shows it (YYYY-MM-DD, or nothing for today): rows.ts, DayPlan. */
+  day: (day) => ipcRenderer.invoke('plan:day', day ?? null),
+  /** Call `fn` (with nothing) when what the timeline shows may have changed: ask again. */
+  onPlan: (fn) => { ipcRenderer.on('plan:changed', () => fn()); },
+  /** 写一句 on a slot or the whole day ({ day, slot, words }): rows.ts, PlanActResult. Synchronous. */
+  sayOnDay: (req) => ipcRenderer.sendSync('plan:say', req),
+  /** A habit a slot takes along, ticked ({ day, slot, habit }): rows.ts, PlanActResult. Synchronous. */
+  tick: (req) => ipcRenderer.sendSync('plan:tick', req),
   // Step 41: the bar at the window's bottom.
   /** One habit as the bar shows it: { id, name, type, done, today, days } (rows.ts, HabitBar), or null when it is no longer a habit. */
   habitBar: (id) => ipcRenderer.invoke('page:habitBar', id),

@@ -1,5 +1,5 @@
-// A slot block on the page (step 44, ADR 0007), without a window. Nothing
-// makes one yet (the timeline, step 48, will), but whatever the page is
+// A slot block on the page (step 44, ADR 0007), without a window. Only the
+// timeline makes one (step 48, through main); whatever the page is
 // given it keeps as core does: read and sent back the same, never made by
 // the page, its kind, props and words fixed, at the top level; what the
 // user writes under it is ordinary words.
@@ -71,4 +71,72 @@ test('a slot block stays at the top level: no indent puts it inside a block', ()
   let next: EditorState | null = null;
   indent(caret, (tr) => { next = caret.applyTransaction(tr).state; });
   assert.ok(next === null || next === caret, 'refused');
+});
+
+// Steps 47 and 48: what main gives the timeline, and what it takes from it.
+import { handInPlan, lastLseq, markHabit } from '@wastebook/core';
+import { readDay, sayOnDay, tickOnDay } from '../src/plan.ts';
+import { buttonDay, hoursOf, topWords, underWay } from '../src/renderer/timeline.ts';
+import { tagOf } from '../src/renderer/kinds.ts';
+
+function planned() {
+  const store = new Store(':memory:');
+  store.setTimeZone('Asia/Shanghai', T - 3_600_000);
+  const h = store.add(text('提肛'), { kind: 'habit', props: { times: 3, amount: 30 }, now: T - 3_600_000 });
+  const { slots } = handInPlan(store, {
+    day: '2026-12-19', basedOn: 0, seen: lastLseq(store), from: '15:30', note: '下午做简历',
+    slots: [
+      { start: '15:40', end: '17:10', title: '整理简历', main: true, why: '周五前要交', habits: [{ habit: h.id, amount: 10 }] },
+      { start: '17:30', end: '18:15', title: '学乐理', why: '每天半小时', habits: [{ habit: h.id, at: '17:45' }] },
+      { start: '22:30', end: null, title: '读书', why: '睡前' },
+    ],
+  }, { now: T });
+  return { store, h, slots };
+}
+
+test('a day as the timeline shows it: the version, every slot, the habits ticked in turn, the words said on each', () => {
+  const { store, h, slots } = planned();
+  const none = readDay(store, '2026-12-20', T);
+  assert.deepEqual([none.plan, none.slots, none.today, none.days], [null, [], '2026-12-19', ['2026-12-19']]);
+  markHabit(store, h.id, { by: 'plan', now: T + 60_000 });
+  markHabit(store, h.id, { by: 'self', now: T + 61_000 }); // by the user's own hand: not a tick on the timeline
+  sayOnDay(store, { day: '2026-12-19', slot: slots[0]!.slot, words: '做完了' }, T + 120_000);
+  sayOnDay(store, { day: '2026-12-19', slot: slots[0]!.slot, words: '比计划晚' }, T + 121_000);
+  sayOnDay(store, { day: '2026-12-19', slot: null, words: '排得太满' }, T + 122_000);
+  const d = readDay(store, undefined, T + 180_000);
+  assert.deepEqual([d.day, d.now, d.plan?.n, d.plan?.note, d.said], ['2026-12-19', '15:33', 1, '下午做简历', 1]);
+  assert.deepEqual(d.slots.map((s) => [s.start, s.end, s.title, s.main, s.said, s.habits.map((x) => [x.name, x.at ?? null, x.amount ?? null, x.ticked])]), [
+    ['15:40', '17:10', '整理简历', true, 2, [['提肛', null, 10, true]]],
+    ['17:30', '18:15', '学乐理', false, 0, [['提肛', '17:45', null, false]]],
+    ['22:30', null, '读书', false, 0, []],
+  ], 'one tick on the timeline: the first slot that takes it along is ticked, not the second');
+});
+
+test('写一句 and a tick from the page: only these shapes reach core; refused with a reason the page words', () => {
+  const { store, h, slots } = planned();
+  const said = sayOnDay(store, { day: '2026-12-19', slot: slots[0]!.slot, words: '做完了' }, T);
+  assert.ok(said.ok && said.parent === null && said.rows.length === 2 && said.rows[0]!.type?.kind === 'plan_slot' && said.rows[1]!.depth === 1);
+  const again = sayOnDay(store, { day: '2026-12-19', slot: slots[0]!.slot, words: '再一句' }, T);
+  assert.ok(again.ok && again.parent === said.rows[0]!.id && again.rows.length === 1);
+  const ticked = tickOnDay(store, { day: '2026-12-19', slot: slots[0]!.slot, habit: h.id }, T);
+  assert.ok(ticked.ok && ticked.rows[0]!.type?.kind === 'habit_log');
+  for (const bad of [null, [], { day: '2026-12-19', slot: slots[0]!.slot }, { day: '19 号', slot: null, words: 'x' }, { day: '2026-12-19', slot: 'x', words: 'x' },
+    { day: '2026-12-19', slot: null, words: 'x'.repeat(100_000) }, { day: '2026-12-19', slot: null, words: 'x', extra: 1 }]) {
+    assert.deepEqual(sayOnDay(store, bad, T), { ok: false, reason: 'request' }, JSON.stringify(bad)?.slice(0, 60));
+  }
+  assert.deepEqual(sayOnDay(store, { day: '2026-12-19', slot: null, words: ' ' }, T), { ok: false, reason: 'words' });
+  assert.deepEqual(tickOnDay(store, { day: '2026-12-19', slot: slots[2]!.slot, habit: h.id }, T), { ok: false, reason: 'habit' });
+  assert.deepEqual(tickOnDay(store, { day: '2026-12-19', slot: slots[0]!.slot, habit: 'x' }, T), { ok: false, reason: 'request' });
+});
+
+test('the timeline\'s words: the slot under way and its minutes left, the next one, the button, the hours drawn; a slot block\'s tag', () => {
+  const { store } = planned();
+  const d = readDay(store, undefined, T);
+  assert.deepEqual([topWords(d, '15:35'), topWords(d, '16:00'), topWords(d, '17:20'), topWords(d, '23:00')],
+    ['接下来 15:40–17:10 整理简历', '15:40–17:10 整理简历 · 还剩 70 分', '接下来 17:30–18:15 学乐理', '22:30– 读书']);
+  assert.deepEqual([buttonDay(d, '16:00'), buttonDay(d, '17:20'), buttonDay(d, '23:00'), buttonDay(null, '16:00')], ['今天 70 分', '今天', '今天', '今天'], 'open-ended: no minutes to say');
+  assert.equal(underWay(d.slots, '17:10'), null, 'a slot ends at its end');
+  assert.deepEqual(hoursOf(d, '15:35'), [15 * 60 + 30, 23 * 60], 'from now (15:35, on the half hour before) to the open-ended slot\'s half hour');
+  assert.deepEqual(hoursOf({ ...d, day: '2026-12-20' }, '15:35'), [15 * 60 + 30, 23 * 60]);
+  assert.deepEqual([tagOf(slotType), tagOf(dayType)], ['计划 15:40–17:10', '计划']);
 });

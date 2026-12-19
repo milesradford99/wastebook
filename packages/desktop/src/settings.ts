@@ -1,21 +1,23 @@
 // This computer's settings (step 18c): light or dark, the theme, whether the
 // window stays on top; and (step 22) whether the panel shows, and how tall;
-// (step 40b) which of its sections are folded. A small JSON file next to the database (settings.json),
+// (step 40b) which of its sections are folded; (step 47) whether it shows the
+// items or the day's timeline, and the timeline's own height. A small JSON file next to the database (settings.json),
 // never in Chromium's folder (~/Library/Caches/Wastebook, which cleaners may
 // empty). The time zone is not here: it belongs to the space, in the
 // database, so every device counts days the same way (Store.setTimeZone).
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { APPEARANCES, DEFAULT_THEME, PANEL_SECTIONS, PANEL_SHARE, THEMES, type Appearance, type PanelSection, type ThemeId } from './rows.ts';
+import { APPEARANCES, DEFAULT_THEME, PANEL_SECTIONS, PANEL_SHARE, PANEL_VIEWS, THEMES, type Appearance, type PanelSection, type PanelView, type ThemeId } from './rows.ts';
 
-export type LocalSettings = { appearance: Appearance; theme: ThemeId; pinned: boolean; panel: boolean; panelShare: number; panelFolded: PanelSection[] };
+export type LocalSettings = { appearance: Appearance; theme: ThemeId; pinned: boolean; panel: boolean; panelShare: number; panelFolded: PanelSection[]; panelView: PanelView; dayShare: number };
 
-export const DEFAULTS: LocalSettings = { appearance: 'system', theme: DEFAULT_THEME, pinned: false, panel: true, panelShare: PANEL_SHARE.initial, panelFolded: [] };
+export const DEFAULTS: LocalSettings = { appearance: 'system', theme: DEFAULT_THEME, pinned: false, panel: true, panelShare: PANEL_SHARE.initial, panelFolded: [], panelView: 'items', dayShare: PANEL_SHARE.initial };
 
 const isAppearance = (v: unknown): v is Appearance => (APPEARANCES as readonly unknown[]).includes(v);
 const isTheme = (v: unknown): v is ThemeId => THEMES.some((t) => t.id === v);
 /** The panel's sections folded: each one known, once; kept in the panel's order, so the same set is always written the same way. */
 const isFolded = (v: unknown): v is PanelSection[] => Array.isArray(v) && v.every((x) => (PANEL_SECTIONS as readonly unknown[]).includes(x)) && new Set(v).size === v.length;
 const inOrder = (v: PanelSection[]): PanelSection[] => PANEL_SECTIONS.filter((x) => v.includes(x));
+const isView = (v: unknown): v is PanelView => (PANEL_VIEWS as readonly unknown[]).includes(v);
 const isShare = (v: unknown): v is number => typeof v === 'number' && v >= PANEL_SHARE.min && v <= PANEL_SHARE.max;
 
 /**
@@ -32,6 +34,8 @@ export function parseLocal(v: unknown): LocalSettings {
     panel: typeof o.panel === 'boolean' ? o.panel : DEFAULTS.panel,
     panelShare: isShare(o.panelShare) ? o.panelShare : DEFAULTS.panelShare,
     panelFolded: isFolded(o.panelFolded) ? inOrder(o.panelFolded) : DEFAULTS.panelFolded,
+    panelView: isView(o.panelView) ? o.panelView : DEFAULTS.panelView,
+    dayShare: isShare(o.dayShare) ? o.dayShare : DEFAULTS.dayShare,
   };
 }
 
@@ -50,6 +54,8 @@ export function parsePatch(v: unknown): Partial<LocalSettings> & { timeZone?: st
     else if (k === 'panel' && typeof x === 'boolean') out.panel = x;
     else if (k === 'panelShare' && isShare(x)) out.panelShare = x;
     else if (k === 'panelFolded' && isFolded(x)) out.panelFolded = inOrder(x); // step 40b
+    else if (k === 'panelView' && isView(x)) out.panelView = x; // step 47
+    else if (k === 'dayShare' && isShare(x)) out.dayShare = x;
     else if (k === 'timeZone' && typeof x === 'string' && x.length <= 64) out.timeZone = x;
     else throw new Error(`settings: ${k} cannot be set to ${JSON.stringify(x)}`);
   }

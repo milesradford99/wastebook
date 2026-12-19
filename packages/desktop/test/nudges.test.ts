@@ -153,3 +153,24 @@ test('做了 on a reminder\'s bar: the log is the reminder\'s, its nudge answere
   assert.deepEqual(answerBar(store, { nudge: k3, what: 'skipped' }, T), { ok: true, nudge: k3, what: 'skipped' });
   assert.equal(store.tail(1).at(-1)!.kind, 'habit_log', 'neither writes a block');
 });
+
+// Step 49 (ADR 0007 decision 6): today's plan's habits are left alone while it is followed.
+import { handInPlan, lastLseq, sayOnPlan } from '@wastebook/core';
+test('which habit, with a plan today: none the plan takes along while it is followed; again once a slot is an hour over with nothing said', () => {
+  const { store, look, water, stand } = notes();
+  const { slots } = handInPlan(store, {
+    day: '2026-12-16', basedOn: 0, seen: lastLseq(store), from: '11:00', note: '上午写代码',
+    slots: [
+      { start: '11:00', end: '12:00', title: '写代码', why: '上午脑子清楚', habits: [{ habit: water.id }] },
+      { start: '14:00', end: '15:00', title: '回消息', why: '下午消息多', habits: [{ habit: stand.id }] },
+    ],
+  }, { now: at(11) });
+  assert.equal(pickHabit(store, at(11, 30)), look.id, 'water and stand are the plan\'s: look, though it has fewer to go');
+  markHabit(store, look.id, { by: 'self', now: at(11, 31) });
+  markHabit(store, look.id, { by: 'self', now: at(11, 32) });
+  assert.equal(pickHabit(store, at(11, 40)), null, 'only the plan\'s are left: nothing, and nothing written');
+  assert.equal(lastNudges(store).last, null);
+  assert.equal(pickHabit(store, at(13)), water.id, '写代码 ended 12:00, nothing said by 13:00: nudged again');
+  sayOnPlan(store, { day: '2026-12-16', slot: slots[0]!.slot, words: '写完了' }, at(13, 5));
+  assert.equal(pickHabit(store, at(13, 10)), null, 'a word on it: quiet again');
+});

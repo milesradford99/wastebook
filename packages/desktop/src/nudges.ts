@@ -10,7 +10,7 @@
 // the next is counted from then. The settings for the hours and the interval
 // are step 42b's; until then they are these.
 import { execFile } from 'node:child_process';
-import { clockTime, dayKey, dayStart, habitsOn, inSight, lastNudges, nudge, systemZone, type Store } from '@wastebook/core';
+import { clockTime, dayKey, dayStart, habitsOn, inSight, lastNudges, nudge, quietHabits, systemZone, type Store } from '@wastebook/core';
 
 export type NudgeTimes = {
   /** The interval, in ms, from one nudge's answer to the next: picked at random in [least, most]. */
@@ -84,23 +84,27 @@ export function nextAt(now: number, zone: string, t: Pick<NudgeTimes, 'every' | 
  * last nudge was for, unless it is the only one; of the rest, the one with
  * the most times still to go; between equals, the one nudged longest ago
  * (never first), then the one written first. None when every habit is done
- * for the day.
+ * for the day. Step 49 (ADR 0007 decision 6): none that today's plan takes
+ * along while the user follows it (core's `quietHabits`); a reminder left
+ * alone is never written.
  */
 export function pickHabit(store: Store, now: number): string | null {
   const today = dayKey(now, store.timeZone() ?? systemZone());
   const { last, at } = lastNudges(store);
+  const quiet = quietHabits(store, now);
   let open = habitsOn(store, today).filter(({ block, done }) => {
     const p = block.props as { times: number; paused?: true };
-    return p.paused !== true && done < p.times;
+    return p.paused !== true && done < p.times && !quiet.has(block.id);
   }).map(({ block, done }, written) => ({ id: block.id, left: (block.props as { times: number }).times - done, nudged: at.get(block.id) ?? -Infinity, written }));
   if (open.length > 1) open = open.filter((h) => h.id !== last);
   open.sort((a, b) => b.left - a.left || a.nudged - b.nudged || a.written - b.written);
   return open[0]?.id ?? null;
 }
 
-/** Whether habit `id` may still be nudged today: in sight, not paused, not done as often as asked. */
+/** Whether habit `id` may still be nudged today: in sight, not paused, not done as often as asked; step 49: not quiet for the plan. */
 function stillOpen(store: Store, id: string, now: number): boolean {
   const today = dayKey(now, store.timeZone() ?? systemZone());
+  if (quietHabits(store, now).has(id)) return false;
   return habitsOn(store, today).some(({ block, done }) => block.id === id && (block.props as { paused?: true }).paused !== true && done < (block.props as { times: number }).times);
 }
 

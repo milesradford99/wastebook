@@ -60,6 +60,7 @@ export const isFixed = (t: BlockType | null | undefined): boolean =>
 export function tagOf(t: BlockType | null | undefined): string | null {
   if (t?.kind === 'item') return '事项';
   if (t?.kind === 'habit') return '习惯'; // step 40: the same tag as an item's, so the two read as one family
+  if (t?.kind === 'plan_slot') return t.time ? `计划 ${t.time}` : '计划'; // step 48: a slot block, with the slot's time (its words are its title, or the day)
   if (t?.kind !== 'response') return null;
   if (t.answer === 'later') {
     const [, m, d] = (t.day ?? '').split('-').map(Number);
@@ -307,7 +308,7 @@ export const BlockKinds = Extension.create({
               // before the caret's place there, so it never takes a line of its own.
               decos.push(Decoration.widget(pos + 2, () => {
                 const el = document.createElement('span');
-                el.className = type?.kind === 'item' ? 'tag item-tag' : type?.kind === 'habit' ? `tag habit-tag${paused ? ' paused' : ''}` : 'tag answer';
+                el.className = type?.kind === 'item' ? 'tag item-tag' : type?.kind === 'plan_slot' ? 'tag plan-tag' : type?.kind === 'habit' ? `tag habit-tag${paused ? ' paused' : ''}` : 'tag answer';
                 el.contentEditable = 'false';
                 el.textContent = tag;
                 return el;

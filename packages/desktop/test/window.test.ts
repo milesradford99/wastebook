@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { existsSync, mkdtempSync, readlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { Store, handIn, lastLseq, plainText, text, uuidv7, respond, comment, markHabit, type HandIn } from '@wastebook/core';
+import { Store, handIn, handInPlan, lastLseq, plainText, text, uuidv7, respond, comment, markHabit, type HandIn } from '@wastebook/core';
 
 // These open the real Electron window on a scratch database and act on it
 // like a person: real key events, real typed text. Electron needs a screen:
@@ -83,7 +83,7 @@ test('the window shows the bottom of the page in an editor, nested, and the page
   assert.equal(seen.atBottom, true, 'opens at the bottom, where you left off');
   assert.equal(seen.focusedAtOpen, true, 'ready to type at once');
   assert.equal(seen.notice, '', 'nothing to warn about');
-  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'habits', 'setHabit', 'habitBar', 'doneHabit', 'onNudge', 'answerNudge', 'onSettings', 'onCommand', 'onInsertImage'] });
+  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'habits', 'setHabit', 'day', 'onPlan', 'sayOnDay', 'tick', 'habitBar', 'doneHabit', 'onNudge', 'answerNudge', 'onSettings', 'onCommand', 'onInsertImage'] });
 });
 
 test('typing goes into the line; Enter at the end starts a new block below', { skip }, async () => {
@@ -553,7 +553,7 @@ test('in development the window loads the page from Vite\'s server; when the pag
     assert.equal(seen.urlAtEnd, url, 'and went nowhere else, not even elsewhere on the dev server');
     assert.equal(seen.rows.at(-1)!.text, '第 4 句，刷新前刚打的', 'after the reload, it is on the page: it was saved as the page went');
     assert.equal(seen.db.at(-1), '第 4 句，刷新前刚打的');
-    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'habits', 'setHabit', 'habitBar', 'doneHabit', 'onNudge', 'answerNudge', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
+    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'habits', 'setHabit', 'day', 'onPlan', 'sayOnDay', 'tick', 'habitBar', 'doneHabit', 'onNudge', 'answerNudge', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
     assert.deepEqual(seen.logs.filter((l) => /Content.Security.Policy|Refused/i.test(l)), [], 'nothing the CSP had to refuse');
   } finally {
     await server.close();
@@ -1228,7 +1228,7 @@ test('settings: the zone set on first open is the computer\'s; days and times fo
   assert.deepEqual([settings!.settingsOpen, settings!.checkedTheme], [true, 'bear'], '⌘, opens the settings, the theme in use checked');
   assert.equal(settings!.settingsPin, false, 'keeping the window on top is the bar\'s and the menu\'s, not the settings\'');
   assert.equal(closed!.settingsOpen, false, 'Escape closes them');
-  assert.deepEqual(seen.settingsFile, { appearance: 'dark', theme: 'bear', pinned: true, panel: true, panelShare: 0.5, panelFolded: [] }, 'this computer\'s settings, in the file next to the database');
+  assert.deepEqual(seen.settingsFile, { appearance: 'dark', theme: 'bear', pinned: true, panel: true, panelShare: 0.5, panelFolded: [], panelView: 'items', dayShare: 0.5 }, 'this computer\'s settings, in the file next to the database');
   assert.deepEqual(seen.logs.filter((l) => /Content Security Policy|Refused/.test(l)), []);
 });
 
@@ -2198,4 +2198,63 @@ test('step 42: reminders: the bar comes up by itself, for the habit with the mos
   assert.equal(logs.length, 1, 'only 做了 writes a block');
   assert.equal(rows.at(-1)!.kind, 'habit_log', 'at the bottom of the page');
   assert.match(rows.at(-1)!.text, /提醒了才喝/);
+});
+
+test('steps 47 and 48: 今天 shows the day\'s timeline in the panel\'s place and back to 事项, each its own; a habit pressed is ticked; 写一句 writes a slot block at the bottom with the words under it', { skip }, async () => {
+  const { db, store } = scratch();
+  // A zone where it is about noon now, so the slots stand round now whenever the test runs.
+  const off = 12 - new Date().getUTCHours();
+  const zone = off === 0 ? 'Etc/GMT' : `Etc/GMT${off > 0 ? '-' : '+'}${Math.abs(off)}`; // IANA's Etc names count the other way
+  store.setTimeZone(zone, Date.now() - 3_600_000);
+  store.add(text('上午'), { now: Date.now() - 3_600_000 });
+  const h = store.add(text('倒完水，提肛'), { kind: 'habit', props: { times: 3, amount: 30 }, now: Date.now() - 3_600_000 });
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(new Date());
+  handInPlan(store, {
+    day, basedOn: 0, seen: lastLseq(store), from: '10:00', note: '中午前做完简历',
+    slots: [
+      { start: '10:00', end: '13:30', title: '改简历', main: true, why: '周五前要交', habits: [{ habit: h.id, amount: 10 }] },
+      { start: '13:30', end: '14:00', title: '午饭', why: '饭点' },
+      { start: '15:00', end: '16:00', title: '学乐理', why: '每天半小时' },
+    ],
+  }, { now: Date.now() - 60_000 });
+  store.close();
+  const width = `document.querySelector('.daybtn').getBoundingClientRect().width`;
+  const state = `(() => { const pane = document.querySelector('.pane'); const day = document.querySelector('.pane .day'); const rows = document.querySelector('.pane .rows');
+    return { pane: pane.hidden ? 0 : pane.getBoundingClientRect().height, day: !day.hidden, rows: !rows.hidden, dayPressed: document.querySelector('.daybtn').getAttribute('aria-pressed'), itemsPressed: document.querySelector('.tool.count.itemsbtn').getAttribute('aria-pressed'),
+      top: document.querySelector('.dcur')?.textContent ?? null, button: document.querySelector('.daybtn').textContent }; })()`;
+  const lines = `(() => { const t = document.querySelector('.dcur').getBoundingClientRect(); const l = document.querySelector('.block:not(.stub) > .line').getBoundingClientRect();
+    const s = document.querySelector('.dslot').getBoundingClientRect(); const g = document.querySelector('.dgrid').getBoundingClientRect(); const now = document.querySelector('.dnowline').getBoundingClientRect(); const list = document.querySelector('.pane .list').getBoundingClientRect();
+    return { textLeft: Math.round(t.left - l.left), slotLeft: Math.round(s.left - l.left), slotTop: Math.round(s.top - g.top), slotHeight: Math.round(s.height), nowIn: now.top >= list.top && now.top <= list.bottom,
+      hours: [...document.querySelectorAll('.dhour')].map((x) => x.textContent).filter(Boolean) }; })()`;
+  const seen = await open(db, [
+    { read: width },
+    { tap: '.daybtn' }, { read: state }, { read: lines }, { read: width },
+    { tap: '.tool.count.itemsbtn' }, { read: state },
+    { tap: '.tool.count.itemsbtn' }, { read: state },
+    { tap: '.daybtn' }, { read: state },
+    { tap: '.dslot .dhabit[role="button"]' },
+    { read: `[...document.querySelectorAll('.dhabit')].map((x) => x.className)` },
+    { tap: '.dslot .act', k: 0 }, { type: '压到一页了' }, { key: 'Enter' }, { wait: 300 },
+    { tap: '.dslot .act', k: 0 }, { type: '再看一遍' }, { key: 'Enter' }, { wait: 300 },
+    { read: `[...document.querySelectorAll('.dsaid')].map((x) => x.textContent)` },
+  ]) as Seen & { reads: unknown[]; settingsFile: { panelView?: string } | null };
+  const [w0, inDay, geo, w1, inItems, hidden, back, ticked, said] = seen.reads as [number, Record<string, unknown>, Record<string, unknown>, number, Record<string, unknown>, Record<string, unknown>, Record<string, unknown>, string[], string[]];
+  assert.equal(w0, w1, '今天 keeps its width whatever it says');
+  assert.deepEqual([inDay.day, inDay.rows, inDay.dayPressed, inDay.itemsPressed], [true, false, 'true', 'false'], '今天: the timeline in the panel\'s place');
+  assert.match(String(inDay.button), /^今天999分今天\d+分$/, 'in a slot: its minutes left (the widest it says is there, unseen)');
+  assert.match(String(inDay.top), /^10:00–13:30 改简历 · 还剩 \d+ 分$/);
+  assert.ok(Number(inDay.pane) > LINE, 'it shows');
+  assert.deepEqual([geo.textLeft, geo.slotLeft], [0, 0], 'its words and its slots start where the page\'s text starts');
+  assert.equal(geo.slotTop, 0, 'the first slot at the top of the hours');
+  assert.equal(geo.slotHeight, LINE * 7, '10:00 to 13:30: seven half hours, a line each');
+  assert.deepEqual(geo.hours, ['10:00', '11:00', '12:00', '13:00', '14:00', '15:00']);
+  assert.ok(geo.nowIn, 'the now line in sight');
+  assert.deepEqual([inItems.day, inItems.rows, inItems.dayPressed, inItems.itemsPressed], [false, true, 'false', 'true'], '事项: the items, in the same place');
+  assert.equal(hidden.pane, 0, '事项 again: hidden');
+  assert.deepEqual([back.day, back.dayPressed], [true, 'true'], '今天 again: the timeline');
+  assert.deepEqual(ticked, ['dhabit ticked'], 'pressed: ticked');
+  assert.deepEqual(said, ['2 句'], 'two words on 改简历');
+  assert.deepEqual(seen.db.slice(-4), ['{did} ', '{slot 10:00–13:30} 改简历', '  压到一页了', '  再看一遍'], 'a log, then the slot block at the bottom with both words under it');
+  assert.equal(seen.settingsFile?.panelView, 'day', 'kept on this computer');
+  assert.deepEqual(seen.logs, []);
 });

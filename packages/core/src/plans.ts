@@ -9,6 +9,8 @@ import { PLAN_TIME, HABIT_AMOUNT_MAX } from './kind.ts';
 import { inSight } from './words.ts';
 import { lastLseq, shown, versions, type Problem } from './review.ts';
 import type { Block, Store } from './store.ts';
+import { text } from './content.ts';
+import { markHabit } from './habits.ts';
 
 /** A habit a slot takes along: the habit block, and maybe when (16:25) and how much (×10). */
 export type SlotHabit = { habit: string; at?: string; amount?: number };
@@ -310,4 +312,114 @@ export function planNumbers(store: Store, day: string, now: number = Date.now())
     answered += ended.filter((s) => yes.has(s.slot)).length;
   }
   return { days: 14, written: byDay.size, first: hm(median(firsts)), last: hm(median(lasts)), planned, slots, answered };
+}
+
+/** Why a word or a tick on the timeline was not written (step 48): no such slot in the day's newest version; a day it cannot be (gone by, or not today for a tick); no words; not a habit the slot takes along. */
+export class PlanActError extends Error {
+  readonly reason: 'slot' | 'day' | 'words' | 'habit';
+  constructor(reason: PlanActError['reason'], why: string) {
+    super(why);
+    this.name = 'PlanActError';
+    this.reason = reason;
+  }
+}
+
+/** A day as a whole-day slot block says it: 12 月 19 日这一天. */
+export const dayWords = (day: string): string => `${Number(day.slice(5, 7))} 月 ${Number(day.slice(8, 10))} 日这一天`;
+
+/**
+ * 写一句 on the timeline (step 48, ADR 0007 decision 4): the user's words on
+ * a slot of the day's newest version (or the whole day, `slot` null), as
+ * an item's 写一句 is: under the slot block at the bottom of the page if it
+ * is this slot's (top level, `tail(1)`), else a new slot block at the
+ * bottom (its words the slot's title, or the day; its time copied; the
+ * version they were looking at), then the words under it, in one
+ * transaction. Not for a day gone by.
+ */
+export function sayOnPlan(store: Store, r: { day: string; slot: string | null; words: string }, now: number = Date.now()): { made: boolean; slotBlock: Block; block: Block } {
+  return store.transaction(() => {
+    const words = r.words.trim();
+    if (words === '') throw new PlanActError('words', 'no words');
+    const zone = store.timeZone() ?? systemZone();
+    if (!dayOk(r.day) || r.day < dayKey(now, zone)) throw new PlanActError('day', `${r.day} has gone by`);
+    const p = planOf(store, r.day);
+    if (!p) throw new PlanActError('slot', `no plan for ${r.day}`);
+    const slot = r.slot === null ? null : p.slots.find((s) => s.slot === r.slot);
+    if (slot === undefined) throw new PlanActError('slot', `no slot ${r.slot} in ${r.day}'s plan`);
+    const last = store.tail(1)[0];
+    const mine = last && last.kind === 'plan_slot' && last.deletedAt === null && last.props.day === r.day && (last.props.slot ?? null) === r.slot;
+    const slotBlock = mine ? last : store.add(text(slot ? slot.title : dayWords(r.day)), {
+      kind: 'plan_slot', now,
+      props: slot ? { day: r.day, slot: slot.slot, plan: p.plan.id, time: `${slot.start}–${slot.end ?? ''}` } : { day: r.day, plan: p.plan.id },
+    });
+    const block = store.add(text(words), { parent: slotBlock.id, now });
+    return { made: !mine, slotBlock, block };
+  });
+}
+
+/**
+ * A habit a slot takes along, ticked on the timeline (step 48, ADR 0007
+ * decision 5): a log `by: 'plan'`, as much as the slot says, else the
+ * habit's usual. Only today, and only a habit the slot (of today's newest
+ * version) takes along.
+ */
+export function tickOnPlan(store: Store, r: { day: string; slot: string; habit: string }, now: number = Date.now()): Block {
+  const zone = store.timeZone() ?? systemZone();
+  if (r.day !== dayKey(now, zone)) throw new PlanActError('day', 'only today\'s plan is ticked');
+  const slot = planOf(store, r.day)?.slots.find((s) => s.slot === r.slot);
+  if (!slot) throw new PlanActError('slot', `no slot ${r.slot} in today's plan`);
+  const take = slot.habits.find((x) => x.habit === r.habit);
+  if (!take) throw new PlanActError('habit', 'not a habit this slot takes along');
+  const h = store.get(r.habit);
+  const amount = take.amount ?? h?.props.amount;
+  return markHabit(store, r.habit, { by: 'plan', now, ...(amount !== undefined ? { amount } : {}) });
+}
+
+/** Every day that has a plan, oldest first (the timeline's ‹ and ›). */
+export function planDays(store: Store): string[] {
+  return (store.db.prepare('SELECT DISTINCT day FROM plans WHERE space_id = ? ORDER BY day').all(store.spaceId) as { day: string }[]).map((r) => r.day);
+}
+
+/** How many times each habit was ticked on the timeline on `day` (logs `by: 'plan'`, live). */
+export function planTicks(store: Store, day: string): Map<string, number> {
+  const rows = store.db.prepare(`SELECT json_extract(props, '$.habit') AS h, count(*) AS n FROM blocks WHERE space_id = ? AND kind = 'habit_log'
+    AND deleted_at IS NULL AND json_extract(props, '$.by') = 'plan' AND json_extract(props, '$.day') = ? GROUP BY h`).all(store.spaceId, day) as { h: string; n: number }[];
+  return new Map(rows.map((r) => [r.h, r.n]));
+}
+
+/** How long after a slot ends with no word and no tick its plan's habits may be nudged again (ADR 0007 decision 6). */
+export const QUIET_GRACE = 60;
+
+/**
+ * The habits reminders leave alone now (step 49, ADR 0007 decision 6): the
+ * ones today's newest plan takes along, while the user follows it. They stop
+ * following it when a slot ended QUIET_GRACE minutes ago with no word and no
+ * tick (`answeredSlots`); a word on the plan or a tick after that moment
+ * (the latest such moment) follows it again. Empty with no plan today, or
+ * when not followed. Worked out each time, never stored: nothing is written
+ * for a reminder left alone.
+ */
+export function quietHabits(store: Store, now: number = Date.now()): Set<string> {
+  const zone = store.timeZone() ?? systemZone();
+  const day = dayKey(now, zone);
+  const p = planOf(store, day);
+  if (!p) return new Set();
+  const habits = new Set(p.slots.flatMap((s) => s.habits.map((h) => h.habit)));
+  if (habits.size === 0) return habits;
+  const at = minutes(clockTime(now, zone));
+  const answered = answeredSlots(store, day, p.slots);
+  const dayStart = now - at * 60_000; // this day's 00:00, near enough: minutes from it
+  let lapsed = -Infinity;
+  for (const s of p.slots) {
+    if (s.end === null || answered.has(s.slot)) continue;
+    const back = span(s)[1] + QUIET_GRACE;
+    if (back <= at) lapsed = Math.max(lapsed, dayStart + back * 60_000);
+  }
+  if (lapsed === -Infinity) return habits;
+  let last = -Infinity; // the newest word on the plan, or tick on it, today
+  for (const w of said(store, day)) for (const b of w.words) if (b.content.runs.some((r) => r.t.trim() !== '')) last = Math.max(last, b.createdAt);
+  const tick = store.db.prepare(`SELECT max(created_at) AS t FROM blocks WHERE space_id = ? AND kind = 'habit_log' AND deleted_at IS NULL
+    AND json_extract(props, '$.by') = 'plan' AND json_extract(props, '$.day') = ?`).get(store.spaceId, day) as { t: number | null };
+  if (tick.t !== null) last = Math.max(last, tick.t);
+  return last >= lapsed ? habits : new Set();
 }

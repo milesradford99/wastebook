@@ -298,3 +298,69 @@ test('a slot counts as answered with a word under its slot block, or a habit it 
   assert.deepEqual([n.planned, n.slots, n.answered], [1, 3, 2], 'every slot of a day gone by has ended');
   void read;
 });
+
+// Steps 48 and 49: what the timeline writes, and the reminders it quiets.
+import { sayOnPlan, tickOnPlan, PlanActError, quietHabits } from '../src/index.ts';
+const at = (h: number, m = 0) => Date.UTC(2026, 11, 19, h - 8, m); // h:m in Shanghai on 2026-12-19
+const reason = (f: () => unknown) => { try { f(); } catch (e) { if (e instanceof PlanActError) return e.reason; throw e; } return 'written'; };
+
+test('写一句 on a slot: a slot block at the bottom (the title, the time, the version), the words under it; again under the same; the whole day its own', () => {
+  const { s, first } = day45();
+  const { plan, slots } = handInPlan(s, first, { now: T });
+  const a = sayOnPlan(s, { day: '2026-12-19', slot: slots[0]!.slot, words: '  做完了，比计划晚半小时 ' }, at(17, 40));
+  assert.equal(a.made, true);
+  assert.deepEqual([a.slotBlock.kind, a.slotBlock.props, plainText(a.slotBlock.content), a.slotBlock.parentId], ['plan_slot', { day: '2026-12-19', slot: slots[0]!.slot, plan: plan.id, time: '15:40–17:10' }, '整理简历', null]);
+  assert.deepEqual([plainText(a.block.content), a.block.parentId, a.block.kind], ['做完了，比计划晚半小时', a.slotBlock.id, 'text'], 'the words, trimmed, an ordinary block under it');
+  const b = sayOnPlan(s, { day: '2026-12-19', slot: slots[0]!.slot, words: '以后简历放上午' }, at(17, 41));
+  assert.deepEqual([b.made, b.slotBlock.id, b.block.parentId], [false, a.slotBlock.id, a.slotBlock.id], 'the bottom is this slot\'s block: under it');
+  const d = sayOnPlan(s, { day: '2026-12-19', slot: null, words: '下午排得太满' }, at(17, 42));
+  assert.deepEqual([d.made, d.slotBlock.props, plainText(d.slotBlock.content)], [true, { day: '2026-12-19', plan: plan.id }, '12 月 19 日这一天']);
+  const c = sayOnPlan(s, { day: '2026-12-19', slot: slots[0]!.slot, words: '再说一句' }, at(17, 43));
+  assert.equal(c.made, true, 'the bottom is the day\'s block now: a new one for the slot');
+  const open = sayOnPlan(s, { day: '2026-12-19', slot: slots[2]!.slot, words: '会晚点睡' }, at(17, 44));
+  assert.equal(open.slotBlock.props.time, '23:30–00:30');
+  assert.deepEqual([
+    reason(() => sayOnPlan(s, { day: '2026-12-19', slot: slots[0]!.slot, words: '   ' }, at(17, 45))),
+    reason(() => sayOnPlan(s, { day: '2026-12-19', slot: uuidv7(), words: '哪一格' }, at(17, 45))),
+    reason(() => sayOnPlan(s, { day: '2026-12-18', slot: null, words: '昨天' }, at(17, 45))),
+    reason(() => sayOnPlan(s, { day: '2026-12-20', slot: null, words: '明天还没排' }, at(17, 45))),
+  ], ['words', 'slot', 'day', 'slot'], 'no words; a slot not in the newest version; a day gone by; a day with no plan');
+});
+
+test('a habit ticked on the timeline: a log by plan, the slot\'s amount, else the habit\'s; only today, only a habit the slot takes along', () => {
+  const { s, h, first } = day45();
+  const deep = s.add(text('深呼吸'), { kind: 'habit', props: { times: 3, amount: 5 }, now: T - H });
+  first.slots[1]!.habits = [{ habit: deep.id }];
+  const { slots } = handInPlan(s, first, { now: T });
+  const log = tickOnPlan(s, { day: '2026-12-19', slot: slots[0]!.slot, habit: h.id }, at(16, 25));
+  assert.deepEqual([log.kind, log.props, log.parentId], ['habit_log', { habit: h.id, day: '2026-12-19', by: 'plan', amount: 10 }, null]);
+  assert.equal(tickOnPlan(s, { day: '2026-12-19', slot: slots[1]!.slot, habit: deep.id }, at(17, 40)).props.amount, 5, 'the slot says none: the habit\'s');
+  assert.deepEqual([
+    reason(() => tickOnPlan(s, { day: '2026-12-19', slot: slots[1]!.slot, habit: h.id }, at(17, 41))),
+    reason(() => tickOnPlan(s, { day: '2026-12-19', slot: slots[0]!.slot, habit: h.id }, at(24 + 1, 0))),
+    reason(() => tickOnPlan(s, { day: '2026-12-19', slot: uuidv7(), habit: h.id }, at(17, 41))),
+  ], ['habit', 'day', 'slot']);
+});
+
+test('reminders leave the plan\'s habits alone while it is followed: a slot an hour over with no word and no tick wakes them; a word or a tick after that quiets them again', () => {
+  const { s, h, first } = day45();
+  const other = s.add(text('远眺'), { kind: 'habit', props: { times: 2 }, now: T - H });
+  assert.deepEqual([...quietHabits(s, at(16))], [], 'no plan today: none');
+  first.slots[1]!.habits = [{ habit: other.id }];
+  const { slots } = handInPlan(s, first, { now: T });
+  const q = (hh: number, mm = 0) => [...quietHabits(s, at(hh, mm))].sort();
+  const both = [h.id, other.id].sort();
+  assert.deepEqual(q(16), both, 'the plan\'s habits, while it is followed');
+  assert.deepEqual(q(18, 9), both, '整理简历 ended 17:10: 59 minutes on, still');
+  assert.deepEqual(q(18, 10), [], 'an hour on with no word and no tick: nudged again');
+  tickOnPlan(s, { day: '2026-12-19', slot: slots[1]!.slot, habit: other.id }, at(18, 12));
+  assert.deepEqual(q(18, 13), both, 'a tick after that (in another slot): quiet again, 整理简历 still without a word');
+  assert.deepEqual(q(23), both);
+  // The same day again, a word on the whole day instead of a tick.
+  const t = day45();
+  t.first.slots[1]!.habits = [];
+  handInPlan(t.s, t.first, { now: T });
+  assert.deepEqual([...quietHabits(t.s, at(18, 10))], []);
+  sayOnPlan(t.s, { day: '2026-12-19', slot: null, words: '下午被会议占了' }, at(18, 20));
+  assert.deepEqual([...quietHabits(t.s, at(18, 21))], [t.h.id], 'a word on the plan, any slot or the day: quiet again');
+});

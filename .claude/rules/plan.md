@@ -1,0 +1,19 @@
+---
+paths:
+  - "packages/core/src/plans.ts"
+  - "packages/desktop/src/plan.ts"
+  - "packages/desktop/src/nudges.ts"
+  - "packages/desktop/src/renderer/timeline.ts"
+  - "packages/desktop/test/plans.test.ts"
+  - "packages/core/test/plans.test.ts"
+---
+
+# A day's plan in the window (ADR 0007; the store: core.md)
+
+- The timeline is the panel's other view (`DayView`, renderer/panel.ts; drawn by renderer/timeline.ts). Its button 今天 sits left of 事项's (`chrome`'s `lead`), says `今天 N 分` while a slot with an end is under way, else `今天`, and keeps the width of `今天 999 分` (an unseen twin of it under the words, `.ghost`). It is absent when neither today nor tomorrow has a plan (`has`). Each button shows its view, or hides the panel when its view already shows; which view and the timeline's own height are this computer's (`panelView`, `dayShare`; `panelShare` stays the items'). Everything panel.md says of coming, going, sliding and dragging holds for both: `place` measures the view that shows (`active`). The items' button is `.itemsbtn`, the timeline's `.daybtn`; tests name them so.
+- Never lay out the hidden panel (found at step 47; it was so since step 22): Chromium renders a subtree `content-visibility` hides and logs it, which the window tests fail on. `placeNow` shows the pane before it measures it when it comes; `markCut` waits until it shows; a view switched while hidden is scrolled on the next frame. Measuring with `pane.hidden = false` for a moment (`content`) is for a pane already shown.
+- The timeline's grid is the page's: a half hour a 24px line, slot boxes from where the page's text starts, the hours hung left where the items' tags hang; a slot is as tall as it is long (one line at least); an open-ended one runs to the next slot or half an hour. It opens on now (the now line a third of the way down). Its top line is the slot under way and its minutes left, or the next one; the version and when it was handed in at its right end (a press shows `note`). ‹ › go to the other days with a plan (`planDays`); a day gone by is only shown (no 写一句, no ticks); tomorrow takes 写一句 but no tick.
+- Main tells the page `plan:changed` (nothing more) when a version comes in, the day turns or the notes changed (ops: once a look found none new, as `watchPanel`); the page asks for the day again (`plan:day`, `readDay`). Never send the day on every op.
+- 写一句 (step 48) and a tick are written as an answer is: what the page holds saved first, then `plan:say` / `plan:tick` (synchronous), the rows taken in at the page's bottom (`takeIn`), the panel and the day shown from the result. Only `{ day, slot, words }` and `{ day, slot, habit }` reach core (`sayOnDay`, `tickOnDay`); core's `sayOnPlan` writes the slot block and the words in one transaction, under the slot block at the bottom when it is the same slot's (as `respond`), its words the slot's title or `12 月 19 日这一天`, its `plan` the newest version, its `time` copied; `tickOnPlan` writes a log `by: 'plan'` with the slot's amount, else the habit's, only today, only for a habit the slot takes along. Refused: `PlanActError` with a reason the page words (`NOT_ON_PLAN`). A slot block on the page has the tag `计划 15:40–17:10` (`tagOf`), the colour of the now line.
+- A habit a slot takes along is shown ticked once the day has as many ticks of it on the timeline (`planTicks`, logs `by: 'plan'`) as slots up to that one take it along: a log does not say which slot it was ticked in. A slot's `said` counts the blocks with words under its slot blocks (`said`).
+- Reminders (step 49, ADR 0007 decision 6): `pickHabit` and a 15 分钟后 coming back both leave out `quietHabits` (core): the habits today's newest plan takes along, unless a slot with an end ended `QUIET_GRACE` (60) minutes ago with no word and no tick (`answeredSlots`) and nothing was said or ticked on the plan since that moment. Worked out each time; a reminder left alone writes nothing in `habit_nudges`.
