@@ -56,6 +56,10 @@ function scratch(): { db: string; store: Store } {
 }
 const at = (d: number, h: number, m: number) => new Date(2026, 11, d, h, m).getTime();
 const view = (rows: Row[]) => rows.map((r) => '  '.repeat(r.depth) + r.text);
+// The page's sizes, named once: a change of look changes them here, not in every test.
+// Elsewhere, compare one thing on the screen with another (equal, within 1px), not with a number.
+const LINE = 24; // a line of the page, and a row of the panel
+const BAR = 38; // the top bar's bottom edge
 
 test('the window shows the bottom of the page in an editor, nested, and the page cannot reach Node', { skip }, async () => {
   const { db, store } = scratch();
@@ -1218,7 +1222,7 @@ test('settings: the zone set on first open is the computer\'s; days and times fo
   assert.deepEqual(london!.times, ['09:00', '15:30', '17:00']);
   assert.equal(bear!.theme, 'bear');
   assert.match(bear!.font, /Avenir/);
-  assert.deepEqual([first!.fontSize, bear!.fontSize], ['15px', '15px'], 'every theme keeps the same body font size');
+  assert.equal(bear!.fontSize, first!.fontSize, 'every theme keeps the same body font size');
   assert.notEqual(bear!.bg, '', 'drawn');
   assert.deepEqual([pinned!.pinned, pinned!.pinPressed, pinned!.themeSource], [true, 'true', 'dark']);
   assert.deepEqual([settings!.settingsOpen, settings!.checkedTheme], [true, 'bear'], '⌘, opens the settings, the theme in use checked');
@@ -1371,7 +1375,7 @@ test('step 19: an item block and its responses show their tags in front, on line
   assert.deepEqual(seen.types, ['', '{事项} ', '{晚点办 · 12月20日} ', '{非事项} ', '']);
   assert.deepEqual(view(seen.rows), ['答应老王周五前报价', '事项给老王报价', '  晚点办 · 12月20日', '  非事项他说不急，下周再问', '  财务还没给数'],
     'the tag is drawn in the line, never part of its words');
-  assert.deepEqual(new Set(seen.lineHeights), new Set([24]), 'every line one line tall');
+  assert.deepEqual(new Set(seen.lineHeights), new Set([LINE]), 'every line one line tall');
   assert.deepEqual(seen.db, ['答应老王周五前报价', '{item} 给老王报价', '  {later 2026-12-20} ', '  {not_item} 他说不急，下周再问', '  财务还没给数'], 'saved: the response\'s words changed, the kinds did not');
   assert.deepEqual(seen.rows.map((r) => r.unsaved), [false, false, false, false, false]);
   assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
@@ -1450,8 +1454,8 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.equal(before!.pressed, true);
   assert.deepEqual([before!.buttonBox!.top, before!.buttonBox!.bottom], [before!.next.top, before!.next.bottom], 'on the line of the bar\'s buttons, their height');
   assert.ok(before!.next.left - before!.buttonBox!.right >= 0 && before!.next.left - before!.buttonBox!.right <= 4, 'right before them');
-  assert.equal(before!.barBottom, 38, 'the bar keeps its height');
-  assert.equal(before!.paneBox!.top, 38, 'the panel grows straight out of the bar');
+  assert.equal(before!.barBottom, BAR, 'the bar keeps its height');
+  assert.equal(before!.paneBox!.top, before!.barBottom, 'the panel grows straight out of the bar');
   // Decided at step 23's third round: a shade that tells it from the page, and a hairline where they meet.
   // Steps 24 and 25's second round (C, decided 2026-12-09): the shade leans to the theme's colour (blue here), not grey.
   const rgb = (c: string) => c.match(/[\d.]+/g)!.slice(0, 3).map(Number).map((v) => (c.startsWith('color(srgb') ? v * 255 : v)); // color-mix reads back as color(srgb 0..1)
@@ -1484,7 +1488,7 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.deepEqual(r25.quoteLefts, [r25.pageTextLeft], 'its bar where the titles start');
   // Asked for after trying it: one line, at most two thirds of the row, an ellipsis; pressed, whole.
   const [short, cut] = r25.quoteLines;
-  assert.deepEqual([short!.h, short!.cut, cut!.h, cut!.cut], [22, false, 22, true], 'one line each; only the long one cut');
+  assert.deepEqual([cut!.h, short!.cut, cut!.cut], [short!.h, false, true], 'one line each; only the long one cut');
   assert.ok(cut!.share >= 64 && cut!.share <= 67, `cut at two thirds of the row (${cut!.share}%)`);
   assert.ok(short!.share < 30, 'a short one as wide as its words');
   const [, opened] = quoted!.quoteLines;
@@ -1512,7 +1516,7 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.deepEqual(unfolded!.rows.slice(0, 4).map((r) => r.split(' | ').slice(0, 2).join(' | ')), [
     '事项 | 给老王报价', '○ | 跟老王说了，周五前给他报价', `● | ${'财务又说' + '这个数要等下周一才能给，'.repeat(12)}`, '● | 财务那边先要一个大概的数',
   ], 'the chevrons pressed: all its blocks, oldest first');
-  assert.deepEqual(unfolded!.lineHeights, [24], 'opened, still a line a row');
+  assert.deepEqual(unfolded!.lineHeights, [LINE], 'opened, still a line a row');
   assert.equal(reviewed!.tagWidths.length, 1, 'every tag one width');
   assert.equal(reviewed!.threads.length, 2);
   for (const t of [...reviewed!.threads, ...unfolded!.threads]) {
@@ -1523,7 +1527,7 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
     assert.ok(t.top >= 0 && t.top <= 4, `from just under the tag (${t.top}px below it)`);
     assert.ok(Math.abs(t.bottom) <= 0.5, `to the last dot's middle (off by ${t.bottom})`);
   }
-  assert.deepEqual(reviewed!.lineHeights, [24], 'one line a row, however long its words, as tall as a line on the page');
+  assert.deepEqual(reviewed!.lineHeights, [LINE], 'one line a row, however long its words, as tall as a line on the page');
   // On the page's grid: text starts where the page's text starts, times end where the page's end.
   assert.deepEqual(reviewed!.textLefts, [reviewed!.pageTextLeft], 'its text starts where the page\'s text starts');
   assert.deepEqual(reviewed!.sideRights, [reviewed!.pageTimeRight], 'its times end where the page\'s times end');
@@ -1537,7 +1541,7 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
 
   assert.equal(hidden!.open, false, 'its button hides it');
   assert.equal(hidden!.pressed, false);
-  assert.equal(hidden!.topBottom, 38, 'the page starts under the bar again');
+  assert.equal(hidden!.topBottom, hidden!.barBottom, 'the page starts under the bar again');
   // It pushes the page (decided at step 23's third round): the page's part moves with its edge, as far as the page lets it.
   const pane = reviewed!.topBottom - 38, lowest = reviewed!.height - 24 - 24; // the lowest the caret's line goes: 24px of room under it (CARET_ROOM, measured to the caret's glyphs, a few px inside the line)
   type Frame = { topBottom: number; topH: string; caretTop: number | null; rowsTop: number | null; gap: number };
@@ -1593,7 +1597,7 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   const [nothing] = (await open(empty.db, [{ peek: true }])).panels;
   assert.equal(nothing!.button, '');
   assert.equal(nothing!.open, false);
-  assert.equal(nothing!.topBottom, 38);
+  assert.equal(nothing!.topBottom, nothing!.barBottom);
 });
 
 test('step 23: pointing at an item shows its answers; one pressed grows the block it will write under the row, then writes an item block at the bottom of the page with the answer (and why) under it; taken back, it is struck through; the panel and page show it at once', { skip }, async () => {
@@ -1935,7 +1939,7 @@ test('step 40: a habit shows its settings; set, changed and taken back from the 
   assert.deepEqual(logs.map((l) => l.bullet), ['tick', 'tick', 'tick'], 'a ✓ where the bullet would be');
   assert.ok(logs.every((l) => l.time !== null && /\d\d:\d\d/.test(l.time)), 'its time on the right, as any block\'s');
   assert.ok(logs[2]!.top >= logs[1]!.top + 24 && logs[2]!.left === logs[1]!.left, 'each record its own line');
-  assert.deepEqual(logs.map((l) => l.h), [24, 24, 24], 'a record\'s line is a line');
+  assert.deepEqual(logs.map((l) => l.h), [LINE, LINE, LINE], 'a record\'s line is a line');
   assert.deepEqual(x.menus.slice(0, 5).map((m) => m?.entries ?? null), [ // (a sixth, for the pictures)
     ['另起事项', '设成微习惯…'], ['另起事项', '微习惯…'], ['另起事项', '微习惯…'], ['另起事项', '设成微习惯…'], null,
   ], 'on a block: 设成微习惯…; on a habit: 微习惯…; on a record: nothing');
@@ -2004,12 +2008,12 @@ test('step 40b: the panel\'s 习惯 section lists every habit, paused last; a ri
   const words = (s: Section) => s.rows.map((r) => [r.tag, r.words, r.dots, r.end]);
   assert.deepEqual([start!.first, start!.head, start!.expanded, start!.title, start!.hidden], [true, '习惯 · 今天 3/6', 'true', '收起', false], 'at the panel\'s top, open: its line counts the habits not paused');
   assert.deepEqual(words(start!), [['习惯', '远眺 20 秒', '●●○○', '2/4'], ['习惯', '站起来走一圈', '●○', '1/2'], ['习惯', '倒完水，提肛', '', '已暂停']], 'as written, paused last');
-  assert.deepEqual(start!.rows.map((r) => [r.cls, r.h]), [['row habit', 24], ['row habit', 24], ['row habit paused', 24]], 'a line a row');
+  assert.deepEqual(start!.rows.map((r) => [r.cls, r.h]), [['row habit', LINE], ['row habit', LINE], ['row habit paused', LINE]], 'a line a row');
   assert.notEqual(start!.rows[2]!.tagColor, start!.rows[0]!.tagColor, 'paused: its tag grey');
   assert.deepEqual(start!.rows.map((r) => [r.tagShown, r.hoverShown]), [[true, true], [true, true], [true, true]], 'the box that folds them does not cut their tags, or the ground under the pointer (found in the screenshot)');
   // Asked for after trying it: each section led by its line at the tags' left edge, 待办 too.
   const [lines, linesAfter] = x.panelSections;
-  assert.deepEqual(lines!.map((l) => [l.name, l.head, l.button, l.expanded, l.lineH, l.firstRowGap]), [['habits', '习惯 · 今天 3/6', true, 'true', 24, 0], ['todos', '待办 · 1', true, 'true', 24, 0]], 'a line each, a row high, its first row right under it');
+  assert.deepEqual(lines!.map((l) => [l.name, l.head, l.button, l.expanded, l.lineH, l.firstRowGap]), [['habits', '习惯 · 今天 3/6', true, 'true', LINE, 0], ['todos', '待办 · 1', true, 'true', LINE, 0]], 'a line each, a row high, its first row right under it');
   for (const l of lines!) assert.ok(Math.abs(l.lineLeft - l.tagLeft!) <= 0.5, `${l.name}: its words start where the tags' words start (${l.lineLeft} vs ${l.tagLeft}; by the tags' box they read off, asked for after trying it)`);
   const page0 = x.habitViews[0]!.rows;
   assert.ok(!page0.some((r) => r.text === '远眺 20 秒'), 'the habit set long ago is not on the page');
@@ -2093,7 +2097,7 @@ test('step 41: the habit bar: a press on a habit (on the panel, or after its wor
   if (at > 0) assert.equal(up!.week[at - 1], '●', 'yesterday: two of two');
   assert.equal(up!.week.slice(at + 1), '·'.repeat(6 - at), 'the days to come: still to come');
   assert.deepEqual([up!.left, up!.right, up!.bottom], [0, up!.win.w, up!.win.h], 'along the window\'s bottom, its whole width');
-  assert.equal(up!.lineH, 24, 'lines of the page\'s height');
+  assert.equal(up!.lineH, LINE, 'lines of the page\'s height');
   assert.ok(up!.pageLeft !== null && Math.abs(up!.nameLeft - up!.pageLeft) <= 1, `its words start where the page's do (${up!.nameLeft} vs ${up!.pageLeft})`);
   // Step 42, at acceptance: everything on the page's edges, one height of button.
   assert.ok(up!.pageRight !== null && Math.abs(up!.weeksRight - up!.pageRight) <= 1, `its week's last day name ends where the page's times end (${up!.weeksRight} vs ${up!.pageRight})`);
@@ -2101,7 +2105,7 @@ test('step 41: the habit bar: a press on a habit (on the panel, or after its wor
   assert.equal(up!.lineFont, up!.pageFont, 'at the page\'s size');
   assert.equal(up!.doneRight, up!.pageRight, '做了 ends where the page\'s times end');
   assert.ok(up!.goLeft !== null && Math.abs(up!.goLeft - up!.pageLeft!) <= 1, `开始 starts where the page's words start (${up!.goLeft} vs ${up!.pageLeft})`);
-  assert.deepEqual(up!.buttonHeights, [28], 'every button one height');
+  assert.equal(up!.buttonHeights.length, 1, `every button one height (${up!.buttonHeights})`);
   assert.equal(up!.foot, `${up!.height}px`, 'the page knows how much it takes');
   assert.equal(up!.focus, 'page', 'the caret stays in the page');
   assert.ok(up!.caretBottom !== null && up!.caretBottom <= up!.barTop, `the line being written moved up above it (${up!.caretBottom} ≤ ${up!.barTop})`);

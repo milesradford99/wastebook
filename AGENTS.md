@@ -5,7 +5,8 @@ Wastebook: one endless page to write everything on. `packages/core` (SQLite stor
 ## Commands
 
 - `npm install` once. The Electron binary downloads on first use.
-- `npm test`: every package's tests (`node --test`). The window tests (`packages/desktop/test/window.test.ts`) open a real hidden window; CI skips them, so run them locally before each commit.
+- `npm test`: every package's tests (`node --test`). While working, run only the files the change touches (`node --test packages/desktop/test/save.test.ts`); the whole of it once before each commit. The three random-editing tests run 50 rounds; `WASTEBOOK_RANDOM=full` runs all 200 (CI on main, and before `npm run package`).
+- The window tests (`packages/desktop/test/window.test.ts`) open a real window. CI runs them on every push (job `window`, a virtual screen); that run counts. Run them yourself only for a change to the page or the main process you want to see before pushing, by name: `--test-name-pattern`. On Linux: `ELECTRON_DISABLE_SANDBOX=1 xvfb-run -a -s "-screen 0 1600x1200x24" node --test packages/desktop/test/window.test.ts`.
 - `npm run typecheck`: `tsc` for Node and for the page. Node runs `.ts` without checking types, so a test can pass with a type error. Run it before each commit.
 - `npm run dev`: the app with the page hot-reloading (main-process changes need a restart). `npm run desktop`: the same on the built page. `npm run package`: `packages/desktop/dist/Wastebook.app`.
 - `npm run -s wb -- <command>`: the dev CLI; `wb help` describes it (it is also what agents read, step 18d).

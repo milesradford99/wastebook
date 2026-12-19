@@ -197,8 +197,11 @@ app.whenReady().then(async () => {
   // Skills go next to the test's database (step 18d): never the real ~/.claude or another agent's.
   const skillsOf = (agent: string): string => join(dirname(process.env.WASTEBOOK_DB!), agent, 'skills');
   const skills = { claude: skillsOf('claude'), codex: skillsOf('codex'), antigravity: skillsOf('antigravity'), workbuddy: skillsOf('workbuddy') };
-  const win = await openWindow(process.env.WASTEBOOK_DB!, { show: false, devUrl: parseDevUrl(process.env.WASTEBOOK_DEV_URL), openExternal: (u) => { opened.push(u); }, skills, panelEvery: 50, lateSaves: Number(process.env.WASTEBOOK_LATE_SAVES ?? 0),
-    // Step 42: no reminders unless the test asks, with its times; the window is never raised (it stays hidden), only counted.
+  // Hidden on macOS. On Linux the tests run on a virtual screen (xvfb-run), where
+  // a hidden window gets no animation frames: requestAnimationFrame never fires,
+  // so the path bar, dragging and the panel never update. Shown there, nobody sees it.
+  const win = await openWindow(process.env.WASTEBOOK_DB!, { show: process.platform === 'linux', devUrl: parseDevUrl(process.env.WASTEBOOK_DEV_URL), openExternal: (u) => { opened.push(u); }, skills, panelEvery: 50, lateSaves: Number(process.env.WASTEBOOK_LATE_SAVES ?? 0),
+    // Step 42: no reminders unless the test asks, with its times; the window is never raised, only counted.
     nudges: process.env.WASTEBOOK_NUDGES ? { ...(JSON.parse(process.env.WASTEBOOK_NUDGES) as object), away: () => false, raise: () => { raised++; } } : false });
   const wc = win.webContents;
   const url = wc.getURL();
@@ -558,8 +561,16 @@ app.whenReady().then(async () => {
       continue;
     }
     if ('hcount' in a) {
-      const at = await js(`(() => { const l = [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => { const c = l.cloneNode(true); c.querySelectorAll('[contenteditable=false]').forEach((x) => x.remove()); return c.textContent === ${JSON.stringify(a.hcount)} && l.querySelector('.hcount'); });
-        if (!l) throw new Error('no habit on the page says that'); const r = l.querySelector('.hcount').getBoundingClientRect(); return { x: Math.round(r.left + 12), y: Math.round(r.top + r.height / 2) }; })()`);
+      // The count's spot, and whether something (the panel) is over it. How much
+      // the panel covers depends on the window's inner height, which differs by
+      // platform (Linux has a menu bar), so a covered count is scrolled to first.
+      const find = (scroll: boolean) => js(`(() => { const l = [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => { const c = l.cloneNode(true); c.querySelectorAll('[contenteditable=false]').forEach((x) => x.remove()); return c.textContent === ${JSON.stringify(a.hcount)} && l.querySelector('.hcount'); });
+        if (!l) throw new Error('no habit on the page says that'); const h = l.querySelector('.hcount'); if (${scroll}) h.scrollIntoView({ block: 'center' });
+        const r = h.getBoundingClientRect(); const x = Math.round(r.left + 12), y = Math.round(r.top + r.height / 2); const top = document.elementFromPoint(x, y);
+        return { x, y, over: top && !h.contains(top) ? top.tagName + '.' + top.className : null }; })()`);
+      let at = await find(false);
+      if (at.over) { at = await find(true); await sleep(100); await settled(); at = await find(false); }
+      if (at.over) throw new Error(`hcount: the count is under ${at.over}`);
       wc.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
       wc.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
       wc.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
