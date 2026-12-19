@@ -263,3 +263,38 @@ test('a new version builds on the newest: what is past is copied, a slot under w
   assert.equal(handInPlan(s, third, { now: T + 3 * H }).slots.length, 3);
   assert.throws(() => handInPlan(s, { ...third, basedOn: 2 }, { now: T + 3 * H }), (e: unknown) => e instanceof PlanError && e.stale, 'another came in since: plan again from it');
 });
+
+// Step 46: the numbers a planner is given.
+import { planNumbers, answeredSlots } from '../src/index.ts';
+
+test('the numbers: the first and last block of each of the 14 days before (a day starting at 04:00), days with a plan, slots answered', () => {
+  const s = store();
+  const at = (d: number, hh: number, mm = 0) => Date.UTC(2026, 11, d, hh - 8, mm); // Shanghai time on 2026-12-d
+  // Up at 08:00, 09:00, 10:00; to bed 23:00, 01:30 (the night before's), 00:30.
+  for (const [d, first, last] of [[10, [8, 0], [23, 0]], [11, [9, 0], [25, 30]], [12, [10, 0], [24, 30]]] as [number, number[], number[]][]) {
+    s.add(text('起来写一句'), { now: at(d, first[0]!, first[1]) });
+    s.add(text('睡前一句'), { now: at(d, last[0]!, last[1]) });
+  }
+  s.add(text('太早，不算'), { now: at(4, 9) });
+  const n = planNumbers(s, '2026-12-19', T);
+  assert.deepEqual([n.written, n.first, n.last], [3, '09:00', '00:30']);
+  assert.deepEqual([n.planned, n.slots, n.answered], [0, 0, 0]);
+});
+
+test('a slot counts as answered with a word under its slot block, or a habit it takes along ticked on the plan', () => {
+  const { s, first, h } = day45();
+  const v = handInPlan(s, { ...first, day: '2026-12-19' }, { now: T });
+  const [resume, music, read] = v.slots;
+  assert.deepEqual(answeredSlots(s, '2026-12-19', v.slots), new Set());
+  const b = s.add(text('学乐理'), { kind: 'plan_slot', props: { day: '2026-12-19', slot: music!.slot, plan: v.plan.id, time: '17:30–18:15' }, now: T });
+  s.add(text(''), { parent: b.id, now: T });
+  assert.deepEqual(answeredSlots(s, '2026-12-19', v.slots), new Set(), 'an empty line says nothing');
+  s.add(text('没做'), { parent: b.id, now: T });
+  markHabit(s, h.id, { by: 'self', now: T });
+  assert.deepEqual(answeredSlots(s, '2026-12-19', v.slots), new Set([music!.slot]), 'ticked by the user\'s own hand is not on the plan');
+  markHabit(s, h.id, { by: 'plan', now: T });
+  assert.deepEqual(answeredSlots(s, '2026-12-19', v.slots), new Set([music!.slot, resume!.slot]));
+  const n = planNumbers(s, '2026-12-20', Date.UTC(2026, 11, 20, 2));
+  assert.deepEqual([n.planned, n.slots, n.answered], [1, 3, 2], 'every slot of a day gone by has ended');
+  void read;
+});

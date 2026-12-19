@@ -670,3 +670,33 @@ test('step 45: an agent reading only hands in a day\'s plan; wb plan prints it, 
   assert.throws(() => ro('plan', 'yesterday'), refused(/wb plan: usage/));
   assert.match(ro('help'), /wb plan check \[file\]/);
 });
+
+test('step 46: wb plan context gives the how first, word for word, then the user\'s words on plans, the day, what to plan, the numbers, and where to hand it in', async () => {
+  const { Store, text, uuidv7 } = await import('@wastebook/core');
+  const db = db0();
+  const wb = on(db);
+  wb('tz', 'Asia/Shanghai');
+  wb('add', '提肛 30 次');
+  wb('kind', last(wb).ref, 'habit', '3');
+  wb('add', '[ ] 买牙膏');
+  wb('kind', last(wb).ref, 'todo');
+  const day = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+  const yesterday = new Date(Date.parse(day) - 86_400_000).toISOString().slice(0, 10);
+  const s = new Store(db);
+  const b = s.add(text('学乐理'), { kind: 'plan_slot', props: { day: yesterday, slot: uuidv7(), plan: uuidv7(), time: '17:30–18:15' } });
+  s.add(text('没做，被 PR 挤掉了'), { parent: b.id });
+  s.close();
+  const ro = on(db, { WASTEBOOK_READONLY: '1' });
+  const a = ro('plan', 'context');
+  assert.equal(a.split('\n')[0], 'HOW TO PLAN A DAY');
+  assert.equal(ro('plan', 'context').split('\n\n')[0], a.split('\n\n')[0], 'the how is the same every time');
+  const at = (re: RegExp) => { const m = re.exec(a); assert.ok(m, String(re)); return m.index; };
+  const parts = [/^1\. WHAT THE USER SAID ABOUT PLANS/m, /^2\. \d{4}-\d\d-\d\d, \w+day, now \d\d:\d\d \(Asia\/Shanghai\)$/m, /^3\. WHAT TO PLAN$/m, /^4\. NUMBERS/m, /^5\. MORE: /m, /^Hand it in with "day": "\d{4}-\d\d-\d\d", "based_on": 0, "seen": \d+, "from": "\d\d:\d\d"/m].map(at);
+  assert.deepEqual([...parts].sort((x, y) => x - y), parts, 'in that order');
+  assert.match(a, new RegExp(`^ {4}${yesterday} 17:30–18:15 学乐理: 没做，被 PR 挤掉了$`, 'm'), 'their words, with the slot (the plan itself is gone: its slot block still reads)');
+  assert.match(a, /^ {4}.*\[ \] 买牙膏$/m);
+  assert.match(a, /^ {4}[0-9a-f]{6}  0\/3  提肛 30 次$/m);
+  assert.match(a, /of 0 slots that ended, the user answered 0: too few to go by$/m);
+  assert.throws(() => ro('plan', 'context', 'today'), refused(/wb plan context: usage/));
+  assert.match(ro('help'), /wb plan context \[date\]/);
+});

@@ -252,3 +252,62 @@ export function said(store: Store, day: string): { block: Block; slot: string | 
     return { block, slot: block.props.slot ?? null, words };
   });
 }
+
+/**
+ * The slots of a day the user said something about (step 46; step 49 reads
+ * it too): a slot block of that slot with a live block under it that has
+ * words, or a habit the slot takes along ticked on the timeline that day
+ * (a log `by: 'plan'`). A log does not say which slot it was ticked in, so
+ * a habit two slots take along answers both.
+ */
+export function answeredSlots(store: Store, day: string, slots: PlanSlot[]): Set<string> {
+  const out = new Set<string>();
+  for (const w of said(store, day)) if (w.slot !== null && w.words.some((b) => b.content.runs.some((r) => r.t.trim() !== ''))) out.add(w.slot);
+  const ticked = new Set((store.db.prepare(`SELECT DISTINCT json_extract(props, '$.habit') AS h FROM blocks WHERE space_id = ? AND kind = 'habit_log'
+    AND deleted_at IS NULL AND json_extract(props, '$.by') = 'plan' AND json_extract(props, '$.day') = ?`).all(store.spaceId, day) as { h: string }[]).map((r) => r.h));
+  for (const s of slots) if (s.habits.some((x) => ticked.has(x.habit))) out.add(s.slot);
+  return out;
+}
+
+/** The day `n` days before `day` (YYYY-MM-DD; negative: after). */
+export const daysBefore = (day: string, n: number): string => new Date(Date.parse(day + 'T00:00:00Z') - n * 86_400_000).toISOString().slice(0, 10);
+
+/** A day for the hours the user keeps starts at 04:00: a block at 01:30 is the night before's, not the morning's. */
+export const NIGHT_ENDS = 4 * 60;
+
+/**
+ * The numbers a planner is given (step 46, ADR 0007 decision 7, part 5),
+ * worked out here, never by a model, over the 14 days before `day`:
+ * the median time of each day's first and last top-level block (days for
+ * this start at 04:00), how many days had a plan, and how many slots that
+ * had ended the user answered (a word or a tick).
+ */
+export function planNumbers(store: Store, day: string, now: number = Date.now()): { days: number; written: number; first: string | null; last: string | null; planned: number; slots: number; answered: number } {
+  const zone = store.timeZone() ?? systemZone();
+  const from = daysBefore(day, 14);
+  const byDay = new Map<string, number[]>();
+  for (const t of store.topTimes()) {
+    const m = minutes(clockTime(t.createdAt, zone));
+    const d = m < NIGHT_ENDS ? daysBefore(dayKey(t.createdAt, zone), 1) : dayKey(t.createdAt, zone);
+    if (d < from || d >= day) continue;
+    (byDay.get(d) ?? byDay.set(d, []).get(d)!).push(m < NIGHT_ENDS ? m + 1440 : m);
+  }
+  const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); return s.length === 0 ? null : s[Math.floor((s.length - 1) / 2)]!; };
+  const hm = (m: number | null) => m === null ? null : `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  const firsts = [...byDay.values()].map((xs) => Math.min(...xs));
+  const lasts = [...byDay.values()].map((xs) => Math.max(...xs));
+  let planned = 0, slots = 0, answered = 0;
+  const today = dayKey(now, zone);
+  const at = minutes(clockTime(now, zone));
+  for (let i = 1; i <= 14; i++) {
+    const d = daysBefore(day, i);
+    const p = planOf(store, d);
+    if (!p) continue;
+    planned++;
+    const ended = p.slots.filter((s) => d < today || (d === today && s.end !== null && span(s)[1] <= at));
+    const yes = answeredSlots(store, d, ended);
+    slots += ended.length;
+    answered += ended.filter((s) => yes.has(s.slot)).length;
+  }
+  return { days: 14, written: byDay.size, first: hm(median(firsts)), last: hm(median(lasts)), planned, slots, answered };
+}

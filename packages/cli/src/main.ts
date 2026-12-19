@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { longRefs, MIN_REF } from './refs.ts';
 import { readHandIn } from './hand-in.ts';
 import { readPlan } from './plan-hand-in.ts';
-import { Store, ConflictError, CycleError, NotFoundError, NewerDatabaseError, MigrationError, text, plainText, dayKey, dayOk, clockTime, systemZone, zoneOk, type Block, type Content, type Kind, type Place, type Props, type Answer, type HabitBy, KindError, checkReview, handIn, habitsOn, habitDays, habitRates, dayStart, HABIT_TIMES_MAX, goBack, shown, answers, versions, itemIds, lastLseq, sinceSeen, ReviewError, type Review, type ItemRow, type Problem, checkPlan, handInPlan, planOf, planVersions, slotCodes, said, span, minutes, PlanError, type PlanSlot } from '@wastebook/core';
+import { Store, ConflictError, CycleError, NotFoundError, NewerDatabaseError, MigrationError, text, plainText, dayKey, dayOk, clockTime, systemZone, zoneOk, type Block, type Content, type Kind, type Place, type Props, type Answer, type HabitBy, KindError, checkReview, handIn, habitsOn, habitDays, habitRates, dayStart, HABIT_TIMES_MAX, goBack, shown, answers, versions, itemIds, lastLseq, sinceSeen, ReviewError, type Review, type ItemRow, type Problem, checkPlan, handInPlan, planOf, planVersions, slotCodes, said, span, minutes, PlanError, type PlanSlot, planNumbers, daysBefore, answeredSlots } from '@wastebook/core';
 
 // `npm run package` builds this file into the app and defines this as true
 // (package.ts). Run from there, wb finds the data where the app keeps it
@@ -202,6 +202,10 @@ THE PANEL
   review sees them as if a version had written them.
 
 A DAY'S PLAN (the AI's side, like the panel: versions, written whole)
+  wb plan context [date] what planning a day reads, and how to do it: the
+                         user's words on plans, that day, what to plan, the
+                         numbers. Start every plan here; it gives based_on,
+                         seen and from
   wb plan [date [n]]     the newest version of that day's plan (default today),
                          or version n: when it was made, from what time, its
                          note; then each slot: time (▶ under way now), code,
@@ -575,6 +579,108 @@ function printPlan(store: Store, day: string, n?: number): boolean {
   return true;
 }
 
+// How to plan a day (step 46, ADR 0007 decision 7, part 1): what `wb plan
+// context` puts first, word for word the same every time (so a model's
+// prompt cache keeps it). The rules a version is checked against are in
+// checkPlan (core/plans.ts) and wb help; these are the ones a check cannot hold.
+const HOW_PLAN = `HOW TO PLAN A DAY
+  Plan the day as slots (when, what to do) from "from" until bedtime. Build it
+  only from what is below: the open items, the to-dos and the micro-habits are
+  what to plan; rest, meals, moving about and winding down you may add. Do not
+  ask the user for goals, or for when they sleep: part 4 says.
+  - Each slot's why names what it rests on: an item, the user's words (part 1),
+    or a fact of today. A title says only what to do.
+  - One slot at most is main: the thing that matters most today.
+  - Plan a little less than the user has managed before: part 4 says how many
+    slots they answered, and their words say what got pushed out.
+  - The user's words about plans (part 1) win over what you would do. Something
+    they said not to plan is not planned again without a word: if you do, say
+    why in the note.
+  - Habits go along with a slot (habits), at a time if it fits (at).
+  - note: how you thought the day through, and what you left out today and why.
+    It is shown at the top of the day.
+  - Planning again (something came up, or the user asks): from is now; keep
+    the slots of the version before by their codes; what ended is copied as it
+    was, the slot under way may end now; plan the rest again.
+  Try it with wb plan check, hand it in with wb plan done (the format: wb help).
+  Then tell the user the plan in a few lines, in their language.`;
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+// wb plan context (step 46): everything a planner reads, in ADR 0007's order.
+function planContext(store: Store, day: string): void {
+  const now = Date.now();
+  const at = clockTime(now, zone);
+  console.log(HOW_PLAN);
+  console.log('');
+  // 1. What the user said about plans, the 14 days before, newest first.
+  console.log(`1. WHAT THE USER SAID ABOUT PLANS (the 14 days to ${day}, newest first; in their words, which win)`);
+  let any = false;
+  for (let i = 0; i <= 14; i++) {
+    const d = daysBefore(day, i);
+    const slots = new Map<string, PlanSlot>();
+    for (const v of planVersions(store, d).reverse()) for (const x of planOf(store, d, v.n)!.slots) slots.set(x.slot, x);
+    for (const w of said(store, d).reverse()) {
+      const words = w.words.map((b) => markdown(b.content).replaceAll('\n', ' ')).filter((t) => t.trim() !== '');
+      if (words.length === 0) continue;
+      any = true;
+      const x = w.slot === null ? null : slots.get(w.slot);
+      const what = w.slot === null ? 'the whole day' : `${w.block.props.time} ${x?.title ?? markdown(w.block.content)}`;
+      console.log(`${INDENT}${d} ${what}: ${words.join(' / ')}`);
+    }
+  }
+  if (!any) console.log(`${INDENT}nothing yet`);
+  console.log('');
+  // 2. Today.
+  const wd = WEEKDAYS[new Date(day + 'T12:00:00Z').getUTCDay()];
+  console.log(`2. ${day}, ${wd}${dayKey(now, zone) === day ? `, now ${at}` : ''} (${zone})`);
+  const top = store.topTimes().filter((t) => dayKey(t.createdAt, zone) === day).map((t) => store.get(t.id)!);
+  console.log(top.length === 0 ? `${INDENT}nothing written ${day} yet` : `${INDENT}written ${day}:`);
+  for (const { block, depth } of store.outline(top, { insideFolded: true })) console.log(INDENT + line(block, depth));
+  const yesterday = daysBefore(day, 1);
+  console.log('');
+  if (planOf(store, yesterday)) { console.log(`${INDENT}the day before:`); printPlan(store, yesterday); }
+  else console.log(`${INDENT}no plan for ${yesterday}`);
+  console.log('');
+  if (planOf(store, day)) { console.log(`${INDENT}this day's plan so far (planning again builds on it):`); printPlan(store, day); }
+  else console.log(`${INDENT}no plan for ${day} yet`);
+  console.log('');
+  // 3. What to plan.
+  console.log('3. WHAT TO PLAN');
+  const v = versions(store)[0];
+  const p = shown(store, v?.n ?? 0);
+  const said0 = answers(store);
+  let open = 0;
+  for (const [id, row] of p.items) {
+    if (row.state !== 'open') continue;
+    open++;
+    const lastAt = Math.max(0, ...[...p.blocks].filter(([k, r]) => r !== null && k.startsWith(id + ' ')).map(([k]) => store.get(k.slice(id.length + 1))?.createdAt ?? 0));
+    printItem(store, p, said0, id, row, false);
+    if (lastAt > 0) console.log(`${INDENT}last written about: ${dayKey(lastAt, zone)}`);
+  }
+  if (open === 0) console.log(`${INDENT}no open items`);
+  const todos = (store.db.prepare(`SELECT id FROM blocks WHERE space_id = ? AND kind = 'todo' AND deleted_at IS NULL
+    AND json_extract(props, '$.done') = 0 ORDER BY created_at DESC, id DESC LIMIT 200`).all(store.spaceId) as { id: string }[])
+    .map((r) => store.get(r.id)!).filter((b) => { const up = store.ancestors(b.id); return !up.some((a) => a.deletedAt !== null) && b.content.runs.some((r) => r.t.trim() !== ''); }).slice(0, 30);
+  console.log(todos.length === 0 ? `${INDENT}no open to-dos` : `${INDENT}open to-dos, newest first:`);
+  for (const b of todos) console.log(INDENT + line(b));
+  const habits = habitsOn(store, day);
+  console.log(habits.length === 0 ? `${INDENT}no micro-habits` : `${INDENT}micro-habits (done ${day} / a day):`);
+  for (const { block, done } of habits) console.log(`${INDENT}${ref(block.id)}  ${done}/${block.props.times}${block.props.seconds ? `  ${block.props.seconds}s` : ''}${block.props.paused ? '  paused: not to plan' : ''}  ${markdown(block.content)}`);
+  console.log('');
+  // 4. Numbers, worked out here.
+  const n = planNumbers(store, day, now);
+  console.log(`4. NUMBERS (the 14 days to ${day}, worked out by wb)`);
+  console.log(`${INDENT}written on ${n.written} of ${n.days} days; the first block of a day, as a rule, at ${n.first ?? '—'}, the last at ${n.last ?? '—'} (a day here starts at 04:00): when they are up and when they sleep`);
+  const share = n.slots === 0 ? '' : ` (${Math.round((100 * n.answered) / n.slots)}%)`;
+  console.log(`${INDENT}a plan on ${n.planned} of ${n.days} days; of ${n.slots} slots that ended, the user answered ${n.answered}${share}${n.slots < 10 || n.answered / Math.max(1, n.slots) < 0.3 ? ': too few to go by' : ''}`);
+  console.log('');
+  console.log('5. MORE: wb day <date>, wb search <words>, wb show <ref>, wb plan list <date>. The user\'s rules written elsewhere (\"no phone while studying\") are found with wb search.');
+  console.log('');
+  const newest = planVersions(store, day)[0]?.n ?? 0;
+  console.log(`Hand it in with "day": "${day}", "based_on": ${newest}, "seen": ${lastLseq(store)}, "from": "${dayKey(now, zone) === day ? at : '00:00'}" (or later).`);
+}
+
 // What a review makes of the panel, item by item (step 20).
 const FIELD_NAMES: [keyof ItemRow, string][] = [['title', 'title'], ['state', 'state'], ['progress', 'progress'], ['due', 'due'], ['nextStep', 'next_step'], ['mergedInto', 'merged_into']];
 function describe(store: Store, r: Review, name: (id: string) => string): void {
@@ -917,6 +1023,12 @@ if (cmd === 'add') {
       }
       store.close();
     }
+  } else if (sub === 'context') {
+    const store = open();
+    const day = a1 ?? dayKey(Date.now(), zone);
+    if (!dayOk(day) || a2 !== undefined) { store.close(); fail('wb plan context: usage: wb plan context [YYYY-MM-DD]'); }
+    planContext(store, day);
+    store.close();
   } else if (sub === 'list') {
     const store = open();
     const day = a1 ?? dayKey(Date.now(), zone);
@@ -933,7 +1045,7 @@ if (cmd === 'add') {
     if (!printPlan(store, day, n)) console.error(`wb plan: no plan for ${day}${n ? `, version ${n}` : ''}`);
     store.close();
   } else {
-    fail('wb plan: usage: wb plan [YYYY-MM-DD [version]] | list [YYYY-MM-DD] | check|done [file]');
+    fail('wb plan: usage: wb plan [YYYY-MM-DD [version]] | context [YYYY-MM-DD] | list [YYYY-MM-DD] | check|done [file]');
   }
 } else if (cmd === 'help' || cmd === undefined) {
   console.log(READ_HELP.replace('<db>', dbPath) + (readOnly ? '' : WRITE_HELP));
