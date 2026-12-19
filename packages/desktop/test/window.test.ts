@@ -2200,7 +2200,7 @@ test('step 42: reminders: the bar comes up by itself, for the habit with the mos
   assert.match(rows.at(-1)!.text, /提醒了才喝/);
 });
 
-test('steps 47 and 48: 今天 shows the day\'s timeline in the panel\'s place and back to 事项, each its own; a habit pressed is ticked; 写一句 writes a slot block at the bottom with the words under it', { skip }, async () => {
+test('steps 47 and 48: 今天 shows the day\'s timeline in the panel\'s place and back to 事项, each its own; slots as rows, as tall as what they hold, why shown and folded by its chevron; a habit pressed is ticked; 写一句 writes a slot block at the bottom with the words under it, shown under the slot', { skip }, async () => {
   const { db, store } = scratch();
   // A zone where it is about noon now, so the slots stand round now whenever the test runs.
   const off = 12 - new Date().getUTCHours();
@@ -2219,13 +2219,18 @@ test('steps 47 and 48: 今天 shows the day\'s timeline in the panel\'s place an
   }, { now: Date.now() - 60_000 });
   store.close();
   const width = `document.querySelector('.daybtn').getBoundingClientRect().width`;
-  const state = `(() => { const pane = document.querySelector('.pane'); const day = document.querySelector('.pane .day'); const rows = document.querySelector('.pane .rows');
+  const state = `(() => { const pane = document.querySelector('.pane'); const day = document.querySelector('.pane .dayview'); const rows = document.querySelector('.pane .rows');
     return { pane: pane.hidden ? 0 : pane.getBoundingClientRect().height, day: !day.hidden, rows: !rows.hidden, dayPressed: document.querySelector('.daybtn').getAttribute('aria-pressed'), itemsPressed: document.querySelector('.tool.count.itemsbtn').getAttribute('aria-pressed'),
       top: document.querySelector('.dcur')?.textContent ?? null, button: document.querySelector('.daybtn').textContent }; })()`;
   const lines = `(() => { const t = document.querySelector('.dcur').getBoundingClientRect(); const l = document.querySelector('.block:not(.stub) > .line').getBoundingClientRect();
-    const s = document.querySelector('.dslot').getBoundingClientRect(); const g = document.querySelector('.dgrid').getBoundingClientRect(); const now = document.querySelector('.dnowline').getBoundingClientRect(); const list = document.querySelector('.pane .list').getBoundingClientRect();
-    return { textLeft: Math.round(t.left - l.left), slotLeft: Math.round(s.left - l.left), slotTop: Math.round(s.top - g.top), slotHeight: Math.round(s.height), nowIn: now.top >= list.top && now.top <= list.bottom,
-      hours: [...document.querySelectorAll('.dhour')].map((x) => x.textContent).filter(Boolean) }; })()`;
+    const slot = document.querySelector('.dslot'); const head = slot.querySelector('.dhead').getBoundingClientRect(); const title = slot.querySelector('.title').getBoundingClientRect();
+    const habits = slot.querySelector('.dhabits').getBoundingClientRect(); const why = slot.querySelector('.dwhy').getBoundingClientRect(); const list = document.querySelector('.pane .list').getBoundingClientRect();
+    const under = document.querySelector('.dslot.under');
+    return { textLeft: Math.round(t.left - l.left), titleLeft: Math.round(title.left - l.left), headHeight: Math.round(head.height), lineHeight: Math.round(l.height),
+      habitsBelow: habits.top >= head.bottom - 1, whyBelow: why.top >= habits.bottom - 1, why: [...document.querySelectorAll('.dwhy')].map((x) => x.textContent),
+      starts: [...document.querySelectorAll('.dhead .label')].map((x) => x.textContent), under: under?.querySelector('.label').textContent ?? null,
+      underIn: !!under && under.getBoundingClientRect().top >= list.top && under.getBoundingClientRect().bottom <= list.bottom }; })()`;
+  const whyShown = `!!document.querySelector('.dslot.under .dwhy')`;
   const seen = await open(db, [
     { read: width },
     { tap: '.daybtn' }, { read: state }, { read: lines }, { read: width },
@@ -2234,26 +2239,33 @@ test('steps 47 and 48: 今天 shows the day\'s timeline in the panel\'s place an
     { tap: '.daybtn' }, { read: state },
     { tap: '.dslot .dhabit[role="button"]' },
     { read: `[...document.querySelectorAll('.dhabit')].map((x) => x.className)` },
-    { tap: '.dslot .act', k: 0 }, { type: '压到一页了' }, { key: 'Enter' }, { wait: 300 },
-    { tap: '.dslot .act', k: 0 }, { type: '再看一遍' }, { key: 'Enter' }, { wait: 300 },
-    { read: `[...document.querySelectorAll('.dsaid')].map((x) => x.textContent)` },
+    // 写一句 at a slot's right end under the pointer, as an item's: the pointer on the slot first.
+    { tap: '.dslot.under .dhead', dx: 300 }, { tap: '.dslot.under .act' }, { type: '压到一页了' }, { key: 'Enter' }, { wait: 300 },
+    { tap: '.dslot.under .dhead', dx: 300 }, { tap: '.dslot.under .act' }, { type: '再看一遍' }, { key: 'Enter' }, { wait: 300 },
+    { read: `[...document.querySelectorAll('.dslot.under .row.after .words')].map((x) => x.textContent)` },
+    { tap: '.dslot.under .dhead', dx: 300 }, { tap: '.dslot.under .chev' }, { read: whyShown },
+    { read: `document.querySelectorAll('.dslot.under .row.after').length` },
+    { tap: '.dslot.under .chev' }, { read: whyShown },
   ]) as Seen & { reads: unknown[]; settingsFile: { panelView?: string } | null };
-  const [w0, inDay, geo, w1, inItems, hidden, back, ticked, said] = seen.reads as [number, Record<string, unknown>, Record<string, unknown>, number, Record<string, unknown>, Record<string, unknown>, Record<string, unknown>, string[], string[]];
+  const [w0, inDay, geo, w1, inItems, hidden, back, ticked, said, foldedWhy, foldedWords, openWhy] = seen.reads as [number, Record<string, unknown>, Record<string, unknown>, number, Record<string, unknown>, Record<string, unknown>, Record<string, unknown>, string[], string[], boolean, number, boolean];
   assert.equal(w0, w1, '今天 keeps its width whatever it says');
   assert.deepEqual([inDay.day, inDay.rows, inDay.dayPressed, inDay.itemsPressed], [true, false, 'true', 'false'], '今天: the timeline in the panel\'s place');
   assert.match(String(inDay.button), /^今天999分今天\d+分$/, 'in a slot: its minutes left (the widest it says is there, unseen)');
   assert.match(String(inDay.top), /^10:00–13:30 改简历 · 还剩 \d+ 分$/);
   assert.ok(Number(inDay.pane) > LINE, 'it shows');
-  assert.deepEqual([geo.textLeft, geo.slotLeft], [0, 0], 'its words and its slots start where the page\'s text starts');
-  assert.equal(geo.slotTop, 0, 'the first slot at the top of the hours');
-  assert.equal(geo.slotHeight, LINE * 7, '10:00 to 13:30: seven half hours, a line each');
-  assert.deepEqual(geo.hours, ['10:00', '11:00', '12:00', '13:00', '14:00', '15:00']);
-  assert.ok(geo.nowIn, 'the now line in sight');
+  assert.deepEqual([geo.textLeft, geo.titleLeft], [0, 0], 'its words and its slots\' titles start where the page\'s text starts');
+  assert.equal(geo.headHeight, geo.lineHeight, 'a slot\'s line is a page line, however long the slot');
+  assert.deepEqual([geo.habitsBelow, geo.whyBelow], [true, true], 'the habits on a line of their own, why under them');
+  assert.deepEqual(geo.why, ['周五前要交', '饭点', '每天半小时'], 'why shows without a press');
+  assert.deepEqual(geo.starts, ['10:00', '13:30', '15:00'], 'each slot\'s start where a tag hangs');
+  assert.equal(geo.under, '10:00', 'the slot under way');
+  assert.ok(geo.underIn, 'in sight');
   assert.deepEqual([inItems.day, inItems.rows, inItems.dayPressed, inItems.itemsPressed], [false, true, 'false', 'true'], '事项: the items, in the same place');
   assert.equal(hidden.pane, 0, '事项 again: hidden');
   assert.deepEqual([back.day, back.dayPressed], [true, 'true'], '今天 again: the timeline');
   assert.deepEqual(ticked, ['dhabit ticked'], 'pressed: ticked');
-  assert.deepEqual(said, ['2 句'], 'two words on 改简历');
+  assert.deepEqual(said, ['压到一页了', '再看一遍'], 'both words under 改简历, as blocks');
+  assert.deepEqual([foldedWhy, foldedWords, openWhy], [false, 0, true], 'the chevron folds why and the words, and opens them');
   assert.deepEqual(seen.db.slice(-4), ['{did} ', '{slot 10:00–13:30} 改简历', '  压到一页了', '  再看一遍'], 'a log, then the slot block at the bottom with both words under it');
   assert.equal(seen.settingsFile?.panelView, 'day', 'kept on this computer');
   assert.deepEqual(seen.logs, []);

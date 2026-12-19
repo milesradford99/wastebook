@@ -5,7 +5,7 @@
 import { BLOCK_ID, dayKey, dayOk, nowHM, planDays, planOf, planTicks, plainText, PlanActError, said, sayOnPlan, systemZone, tickOnPlan, type Store } from '@wastebook/core';
 import { toRow } from './page.ts';
 import { itemTitles } from './panel.ts';
-import { WORDS_MAX, type DayPlan, type DaySlot, type PlanActResult } from './rows.ts';
+import { WORDS_MAX, type DayPlan, type DaySaid, type DaySlot, type PlanActResult } from './rows.ts';
 
 const hasWords = (b: { content: { runs: { t: string }[] } }) => b.content.runs.some((r) => r.t.trim() !== '');
 
@@ -15,9 +15,14 @@ export function readDay(store: Store, day?: string, now = Date.now()): DayPlan {
   const d = day ?? today;
   const days = planDays(store);
   const p = planOf(store, d);
-  if (!p) return { day: d, today, now: nowHM(store, now), days, plan: null, slots: [], said: 0 };
-  const words = new Map<string | null, number>();
-  for (const w of said(store, d)) words.set(w.slot, (words.get(w.slot) ?? 0) + w.words.filter(hasWords).length);
+  if (!p) return { day: d, today, now: nowHM(store, now), days, plan: null, slots: [], said: [] };
+  const words = new Map<string | null, DaySaid[]>();
+  for (const w of said(store, d)) {
+    const list = words.get(w.slot) ?? [];
+    for (const b of w.words.filter(hasWords)) list.push({ id: b.id, words: plainText(b.content).replaceAll('\n', ' '), at: b.createdAt });
+    words.set(w.slot, list);
+  }
+  for (const list of words.values()) list.sort((x, y) => x.at - y.at);
   const ticks = planTicks(store, d);
   const seen = new Map<string, number>(); // how many slots so far take each habit along
   const titles = new Map(itemTitles(store, p.slots.flatMap((s) => (s.item ? [s.item] : []))));
@@ -30,9 +35,9 @@ export function readDay(store: Store, day?: string, now = Date.now()): DayPlan {
       const b = store.get(h.habit);
       return { habit: h.habit, name: b ? plainText(b.content).replaceAll('\n', ' ') : '', ...(h.at ? { at: h.at } : {}), ...(h.amount !== undefined ? { amount: h.amount } : {}), ticked: (ticks.get(h.habit) ?? 0) >= k };
     }),
-    said: words.get(s.slot) ?? 0,
+    said: words.get(s.slot) ?? [],
   }));
-  return { day: d, today, now: nowHM(store, now), days, plan: { n: p.plan.n, madeAt: p.plan.madeAt, note: p.plan.note, from: p.plan.from }, slots, said: words.get(null) ?? 0 };
+  return { day: d, today, now: nowHM(store, now), days, plan: { n: p.plan.n, madeAt: p.plan.madeAt, note: p.plan.note, from: p.plan.from }, slots, said: words.get(null) ?? [] };
 }
 
 /** A day the page asked for: YYYY-MM-DD, or nothing (today). */

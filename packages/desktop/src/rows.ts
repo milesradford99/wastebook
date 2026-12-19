@@ -426,14 +426,15 @@ export type HabitDoneResult =
  * title, the item it is for (and that item's title now), whether it is the
  * day's main one, why it is there (shown when pressed), the habits it takes
  * along (each ticked once the day has as many ticks of it on the timeline
- * as slots up to this one take it along), and how many blocks with words
- * the user wrote under its slot blocks (step 48).
+ * as slots up to this one take it along), and the blocks with words the
+ * user wrote under its slot blocks, oldest first (step 48).
  */
+export type DaySaid = { id: string; words: string; at: number };
 export type DaySlot = {
   slot: string; start: string; end: string | null; title: string;
   item: { id: string; title: string } | null; main: boolean; why: string;
   habits: { habit: string; name: string; at?: string; amount?: number; ticked: boolean }[];
-  said: number;
+  said: DaySaid[];
 };
 
 /**
@@ -445,7 +446,7 @@ export type DaySlot = {
 export type DayPlan = {
   day: string; today: string; now: string; days: string[];
   plan: { n: number; madeAt: number; note: string; from: string } | null;
-  slots: DaySlot[]; said: number;
+  slots: DaySlot[]; said: DaySaid[];
 };
 
 /** Step 48: 写一句 on a slot (`slot` its code) or the whole day (`slot` null). */

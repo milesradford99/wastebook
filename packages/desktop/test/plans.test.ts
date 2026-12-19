@@ -76,7 +76,7 @@ test('a slot block stays at the top level: no indent puts it inside a block', ()
 // Steps 47 and 48: what main gives the timeline, and what it takes from it.
 import { handInPlan, lastLseq, markHabit } from '@wastebook/core';
 import { readDay, sayOnDay, tickOnDay } from '../src/plan.ts';
-import { buttonDay, hoursOf, topWords, underWay } from '../src/renderer/timeline.ts';
+import { buttonDay, topWords, underWay } from '../src/renderer/timeline.ts';
 import { tagOf } from '../src/renderer/kinds.ts';
 
 function planned() {
@@ -104,12 +104,14 @@ test('a day as the timeline shows it: the version, every slot, the habits ticked
   sayOnDay(store, { day: '2026-12-19', slot: slots[0]!.slot, words: '比计划晚' }, T + 121_000);
   sayOnDay(store, { day: '2026-12-19', slot: null, words: '排得太满' }, T + 122_000);
   const d = readDay(store, undefined, T + 180_000);
-  assert.deepEqual([d.day, d.now, d.plan?.n, d.plan?.note, d.said], ['2026-12-19', '15:33', 1, '下午做简历', 1]);
-  assert.deepEqual(d.slots.map((s) => [s.start, s.end, s.title, s.main, s.said, s.habits.map((x) => [x.name, x.at ?? null, x.amount ?? null, x.ticked])]), [
-    ['15:40', '17:10', '整理简历', true, 2, [['提肛', null, 10, true]]],
-    ['17:30', '18:15', '学乐理', false, 0, [['提肛', '17:45', null, false]]],
-    ['22:30', null, '读书', false, 0, []],
+  assert.deepEqual([d.day, d.now, d.plan?.n, d.plan?.note, d.said.map((w) => w.words)], ['2026-12-19', '15:33', 1, '下午做简历', ['排得太满']]);
+  assert.deepEqual(d.slots.map((s) => [s.start, s.end, s.title, s.main, s.said.map((w) => w.words), s.habits.map((x) => [x.name, x.at ?? null, x.amount ?? null, x.ticked])]), [
+    ['15:40', '17:10', '整理简历', true, ['做完了', '比计划晚'], [['提肛', null, 10, true]]],
+    ['17:30', '18:15', '学乐理', false, [], [['提肛', '17:45', null, false]]],
+    ['22:30', null, '读书', false, [], []],
   ], 'one tick on the timeline: the first slot that takes it along is ticked, not the second');
+  assert.deepEqual(d.slots[0]!.said.map((w) => w.at), [T + 120_000, T + 121_000], 'each with when it was written, oldest first');
+  assert.ok(d.slots[0]!.said.every((w) => store.get(store.get(w.id)!.parentId!)?.kind === 'plan_slot'), 'each the block itself, under a slot block');
 });
 
 test('写一句 and a tick from the page: only these shapes reach core; refused with a reason the page words', () => {
@@ -129,14 +131,12 @@ test('写一句 and a tick from the page: only these shapes reach core; refused 
   assert.deepEqual(tickOnDay(store, { day: '2026-12-19', slot: slots[0]!.slot, habit: 'x' }, T), { ok: false, reason: 'request' });
 });
 
-test('the timeline\'s words: the slot under way and its minutes left, the next one, the button, the hours drawn; a slot block\'s tag', () => {
+test('the timeline\'s words: the slot under way and its minutes left, the next one, the button; a slot block\'s tag', () => {
   const { store } = planned();
   const d = readDay(store, undefined, T);
   assert.deepEqual([topWords(d, '15:35'), topWords(d, '16:00'), topWords(d, '17:20'), topWords(d, '23:00')],
     ['接下来 15:40–17:10 整理简历', '15:40–17:10 整理简历 · 还剩 70 分', '接下来 17:30–18:15 学乐理', '22:30– 读书']);
   assert.deepEqual([buttonDay(d, '16:00'), buttonDay(d, '17:20'), buttonDay(d, '23:00'), buttonDay(null, '16:00')], ['今天 70 分', '今天', '今天', '今天'], 'open-ended: no minutes to say');
   assert.equal(underWay(d.slots, '17:10'), null, 'a slot ends at its end');
-  assert.deepEqual(hoursOf(d, '15:35'), [15 * 60 + 30, 23 * 60], 'from now (15:35, on the half hour before) to the open-ended slot\'s half hour');
-  assert.deepEqual(hoursOf({ ...d, day: '2026-12-20' }, '15:35'), [15 * 60 + 30, 23 * 60]);
   assert.deepEqual([tagOf(slotType), tagOf(dayType)], ['计划 15:40–17:10', '计划']);
 });

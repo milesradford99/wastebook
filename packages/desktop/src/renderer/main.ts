@@ -140,6 +140,7 @@ async function start(): Promise<void> {
       say: (req) => sayingOnDay?.(req) ?? null,
       tick: (req) => ticking?.(req) ?? null,
       reveal: (item) => { panel.reveal(item); },
+      jump: (id) => { refs.jump?.(id); },
       editorHasFocus: () => editorView?.hasFocus() ?? false,
       refocus: () => editorView?.focus(),
     });
