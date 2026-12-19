@@ -4,7 +4,7 @@
 - 日期：2026-12-08
 - 范围：第三组（AI）的地基。修改 [ADR 0001](0001-data-model.md) 的解读层、"Agent 访问层"和两条硬规则，修改 [brief](../design/brief.md) 的"一个地基、一个调度器、几个出口"。
 - 示意图：[items-panel.html](../design/items-panel.html)（图里的事和字都是编的）
-- 修改：[ADR 0007](0007-day-plans.md)（待批，2026-12-19）给决定 9 加了例外：日程块、没写字的表态、规划偏好自动算无关；`wb plan check` 和 `wb plan done` 像 `wb review` 一样，只读的 skill 也能用。
+- 修改：[ADR 0007](0007-day-plans.md)（待批，2026-12-19）给决定 9 加了例外：格子块本身自动算无关，下面的字照常交代；`wb plan check` 和 `wb plan done` 像 `wb review` 一样，只读的 skill 也能用。
 
 ## 背景
 
