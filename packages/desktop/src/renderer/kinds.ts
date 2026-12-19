@@ -49,7 +49,8 @@ export function markerAt(text: string): { type: BlockType; marker: string } | nu
  * marker, a command or a paste, and never changed into another kind or back.
  */
 export const isFixed = (t: BlockType | null | undefined): boolean =>
-  t?.kind === 'image' || t?.kind === 'item' || t?.kind === 'response' || t?.kind === 'habit_log'; // step 40: one time a habit was done, from the bar only
+  t?.kind === 'image' || t?.kind === 'item' || t?.kind === 'response' || t?.kind === 'habit_log' // step 40: one time a habit was done, from the bar only
+  || t?.kind === 'plan_slot'; // step 44: a slot of a day's plan, from the timeline only
 
 /**
  * What the tag in front of an item block, a response or a habit says (steps
@@ -59,6 +60,7 @@ export const isFixed = (t: BlockType | null | undefined): boolean =>
 export function tagOf(t: BlockType | null | undefined): string | null {
   if (t?.kind === 'item') return '事项';
   if (t?.kind === 'habit') return '习惯'; // step 40: the same tag as an item's, so the two read as one family
+  if (t?.kind === 'plan_slot') return t.time ? `计划 ${t.time}` : '计划'; // step 48: a slot block, with the slot's time (its words are its title, or the day)
   if (t?.kind !== 'response') return null;
   if (t.answer === 'later') {
     const [, m, d] = (t.day ?? '').split('-').map(Number);
@@ -162,6 +164,7 @@ export const keepFixed = new Plugin({
  * the database keeps it (it counts a log by the log alone, never by the
  * blocks above it). An indent, a drag or a paste that would put one inside
  * another block is refused here, before a save the database would refuse.
+ * Step 44: so does a slot block of a day's plan (ADR 0007).
  *
  * It runs on every change, keystrokes too, so it looks only at the top-level
  * blocks a change touched (and one each side): a log can only end up inside
@@ -184,7 +187,8 @@ export const keepLogsTop = new Plugin({
       let inside = false;
       doc.child(k).descendants((n) => {
         if (inside || n.type.name === 'line') return false;
-        if ((n.attrs.blockType as BlockType | null | undefined)?.kind === 'habit_log') inside = true;
+        const k = (n.attrs.blockType as BlockType | null | undefined)?.kind;
+        if (k === 'habit_log' || k === 'plan_slot') inside = true; // step 44: a slot block sits at the top level too
         return !inside;
       });
       if (inside) return false;
@@ -208,7 +212,8 @@ function fixedOf(doc: PMNode): { words: Map<string, { node: PMNode; pos: number 
     if (n.type.name === 'line') return false;
     const id = n.attrs.blockId as string | null;
     const type = n.attrs.blockType as BlockType | null | undefined;
-    if (id && type?.kind === 'item' && n.type.name === 'block') words.set(id, { node: n.firstChild!, pos: pos + 1 });
+    // Step 44: a slot block's words are its slot's title, copied, as an item block's are its item's.
+    if (id && (type?.kind === 'item' || type?.kind === 'plan_slot') && n.type.name === 'block') words.set(id, { node: n.firstChild!, pos: pos + 1 });
     if (id && type?.kind === 'response') under.set(id, (parent?.attrs.blockId as string | null | undefined) ?? null);
     return true;
   });
@@ -303,7 +308,7 @@ export const BlockKinds = Extension.create({
               // before the caret's place there, so it never takes a line of its own.
               decos.push(Decoration.widget(pos + 2, () => {
                 const el = document.createElement('span');
-                el.className = type?.kind === 'item' ? 'tag item-tag' : type?.kind === 'habit' ? `tag habit-tag${paused ? ' paused' : ''}` : 'tag answer';
+                el.className = type?.kind === 'item' ? 'tag item-tag' : type?.kind === 'plan_slot' ? 'tag plan-tag' : type?.kind === 'habit' ? `tag habit-tag${paused ? ' paused' : ''}` : 'tag answer';
                 el.contentEditable = 'false';
                 el.textContent = tag;
                 return el;

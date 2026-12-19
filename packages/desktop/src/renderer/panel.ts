@@ -57,7 +57,7 @@
 // so, 习惯, 事项, 待办, each led by its line at the tags' left edge, which
 // folds and opens it (`panelFolded`); 事项's line carries the review's words
 // at its right end (the user chose it of three drawn).
-import { PANEL_SECTIONS, PANEL_SHARE, WORDS_MAX, type Answer, type AnswerRequest, type Found, type Panel, type PanelHabit, type PanelItem, type PanelSection, type Settings, type SettingsPatch, type WithdrawRequest } from '../rows.ts';
+import { PANEL_SECTIONS, PANEL_SHARE, WORDS_MAX, type PanelView, type Answer, type AnswerRequest, type Found, type Panel, type PanelHabit, type PanelItem, type PanelSection, type Settings, type SettingsPatch, type WithdrawRequest } from '../rows.ts';
 import { dayOf, timeOf, weekdayOf, whenOf } from './clock.ts';
 import { panelSide, sectionWords } from './habit-words.ts';
 import { foot } from './foot.ts';
@@ -352,12 +352,19 @@ export function ease(u: number): number {
 export const SLIDE_MS = 260;
 const CARET_ROOM = 24; // px kept under the caret's line when the panel pushes the page down
 
-export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: (id: string) => boolean, acts: PanelActs): { button: HTMLButtonElement; redraw(): void; update(s: Settings): void; show(p: Panel): void; current(): Panel; refit(): void; reveal(item: string): boolean } {
+/**
+ * Step 47: the panel's other view, the day's timeline (timeline.ts): its
+ * box, its button, whether there is a plan to show, and what to do once it
+ * is shown (scroll to now). panel.ts places it as it places the items.
+ */
+export type DayView = { el: HTMLElement; button: HTMLButtonElement; has(): boolean; opened(list: HTMLElement): void; fit: (() => void) | null };
+
+export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: (id: string) => boolean, acts: PanelActs, day: DayView | null = null): { button: HTMLButtonElement; redraw(): void; update(s: Settings): void; show(p: Panel): void; current(): Panel; refit(): void; reveal(item: string): boolean } {
   const top = document.querySelector<HTMLElement>('.topbar')!;
   const bar = top.querySelector<HTMLElement>('.bar')!;
   const root = document.documentElement;
 
-  const button = el('button', 'tool count');
+  const button = el('button', 'tool count itemsbtn'); // step 47: 今天's (timeline.ts) is the other
   button.type = 'button';
   button.title = '面板';
   button.setAttribute('aria-label', '面板');
@@ -367,13 +374,41 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
   pane.setAttribute('aria-label', '面板');
   const list = el('div', 'list');
   const rows = el('div', 'rows');
-  list.append(rows);
+  list.append(rows, ...(day ? [day.el] : []));
   const grip = el('div', 'grip');
   pane.append(list, grip);
   top.append(pane);
 
   let shown = first;
   let s = settings;
+  // Step 47: which view shows: the timeline when chosen and there is a plan
+  // to show, else the items. Each keeps its own height and where it was
+  // scrolled to.
+  const viewOf = (): PanelView => (s.panelView === 'day' && day?.has() ? 'day' : 'items');
+  let view: PanelView = viewOf();
+  // As it was left, from the start: opened on the timeline, the timeline is what shows (found at
+  // acceptance: only the items were shown, the timeline left hidden, so the panel was empty and 今天
+  // hid it).
+  rows.hidden = view !== 'items';
+  if (day) day.el.hidden = view !== 'day';
+  const scrolled: Record<PanelView, number> = { items: 0, day: 0 };
+  const active = () => (view === 'day' && day ? day.el : rows);
+  const showView = (laidOut: boolean) => {
+    const v = viewOf();
+    if (v === view) return false;
+    // Where each was scrolled to, kept only while it was laid out (shown
+    // before this placing): a pane just shown is scrolled on the next frame,
+    // never in the same task (Chromium renders the subtree it had hidden, and
+    // says so; found at step 47).
+    if (laidOut) scrolled[view] = list.scrollTop;
+    view = v;
+    rows.hidden = view !== 'items';
+    if (day) day.el.hidden = view !== 'day';
+    const to = scrolled[view];
+    if (laidOut) list.scrollTop = to;
+    else if (view === 'items') requestAnimationFrame(() => { list.scrollTop = to; });
+    return true;
+  };
   let at = bar.offsetHeight; // where its edge is seen, in px, as of the last slide's end or stop (--top-h is already the end's while it slides)
   let placed = false; // the first placing comes before the page has anything to move
   // riders: what moves with the edge on its frames (step 25b: a box of an item's blocks growing), called with how far along it is.
@@ -535,11 +570,11 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
   const growing = new Map<HTMLElement, number>();
   const content = () => {
     const was = pane.hidden;
-    pane.hidden = false; // measured, and put back, before anything is drawn
+    pane.hidden = false; // measured, and put back, before anything is drawn (placeNow shows it first when it comes, so this is for a pane already shown)
     const l = getComputedStyle(list), p = getComputedStyle(pane);
     let still = 0;
     for (const [box, to] of growing) if (box.isConnected) still += box.offsetHeight - to;
-    const h = rows.offsetHeight - still + parseFloat(l.paddingTop) + parseFloat(l.paddingBottom) + parseFloat(p.borderTopWidth) + parseFloat(p.borderBottomWidth);
+    const h = active().offsetHeight - still + parseFloat(l.paddingTop) + parseFloat(l.paddingBottom) + parseFloat(p.borderTopWidth) + parseFloat(p.borderBottomWidth);
     pane.hidden = was;
     return h;
   };
@@ -552,16 +587,22 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
   };
   const placeNow = (slow: boolean) => {
     const words = buttonWords(shown);
-    const show = s.panel && words.length > 0;
+    const show = s.panel && (viewOf() === 'day' || words.length > 0);
+    const shownBefore = !pane.hidden;
+    // Coming: shown before anything is measured. Measured hidden (shown for
+    // the moment and hidden again, as it was until step 47), Chromium
+    // renders the hidden subtree and says so; found at step 47.
+    if (show && pane.hidden) { pane.hidden = false; top.classList.add('with-pane'); if (cutStale) markCut(); }
+    const switched = showView(shownBefore);
     button.hidden = words.length === 0;
-    button.setAttribute('aria-pressed', String(show));
-    const next = bar.offsetHeight + (show ? paneHeight(s.panelShare, window.innerHeight, bar.offsetHeight, content(), foot.h) : 0);
+    button.setAttribute('aria-pressed', String(show && view === 'items'));
+    if (day) { day.button.hidden = !day.has(); day.button.setAttribute('aria-pressed', String(show && view === 'day')); }
+    const next = bar.offsetHeight + (show ? paneHeight(view === 'day' ? s.dayShare : s.panelShare, window.innerHeight, bar.offsetHeight, content(), foot.h) : 0);
+    if (show && view === 'day' && (switched || pane.hidden)) requestAnimationFrame(() => day?.opened(list)); // on now, once laid out
     if (sliding?.goal === next) return; // on its way there already
     sliding?.stop();
     if (!show) closeDraft(false);
     if (!placed) { setTop(next); at = next; placed = true; settle(show); return; }
-    const shownBefore = !pane.hidden;
-    if (show) { pane.hidden = false; top.classList.add('with-pane'); }
     if (next === at) { settle(show); return; }
     if (slow && !reduce.matches) { slide(next, show, shownBefore && show); return; }
     moveTo(next);
@@ -736,7 +777,12 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
 
   // Step 25b: which quotes are cut (their words run past two thirds of the
   // row): only those can be pressed open. Measured shown, as `content` is.
+  // Hidden, not measured (step 47: Chromium renders the hidden subtree and
+  // says so): measured once it shows.
+  let cutStale = false;
   const markCut = () => {
+    if (pane.hidden) { cutStale = true; return; }
+    cutStale = false;
     const was = pane.hidden;
     pane.hidden = false;
     rows.querySelectorAll<HTMLElement>('.quote').forEach((q) => q.classList.toggle('cut', q.classList.contains('whole') || q.scrollWidth > q.clientWidth + 1));
@@ -821,11 +867,16 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     grow(box, from, to);
   };
 
-  button.addEventListener('click', () => {
-    s = { ...s, panel: !s.panel };
+  // Each button shows its view, or hides the panel when it shows already (step 47: 今天 and 事项 switch in place).
+  const press = (v: PanelView) => {
+    const on = s.panel && view === v;
+    s = { ...s, panel: !on, panelView: v };
     place(true);
-    void api.setSettings({ panel: s.panel });
-  });
+    void api.setSettings({ panel: s.panel, panelView: v });
+  };
+  button.addEventListener('click', () => press('items'));
+  day?.button.addEventListener('click', () => press('day'));
+  if (day) day.fit = () => { if (view === 'day') place(true); };
   rows.addEventListener('mousedown', (e) => {
     if ((e.target as HTMLElement).closest('.draft')) return; // its field takes the caret
     e.preventDefault(); // the caret stays where it was until the jump moves it
@@ -864,14 +915,15 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     e.preventDefault();
     document.body.dataset.resizing = '1';
     const move = (m: MouseEvent) => {
-      s = { ...s, panelShare: Math.min(PANEL_SHARE.max, Math.max(PANEL_SHARE.min, (m.clientY - bar.offsetHeight) / window.innerHeight)) };
+      const share = Math.min(PANEL_SHARE.max, Math.max(PANEL_SHARE.min, (m.clientY - bar.offsetHeight) / window.innerHeight));
+      s = view === 'day' ? { ...s, dayShare: share } : { ...s, panelShare: share };
       place();
     };
     const up = () => {
       window.removeEventListener('mousemove', move, true);
       window.removeEventListener('mouseup', up, true);
       delete document.body.dataset.resizing;
-      void api.setSettings({ panelShare: Math.round(s.panelShare * 1000) / 1000 });
+      void api.setSettings(view === 'day' ? { dayShare: Math.round(s.dayShare * 1000) / 1000 } : { panelShare: Math.round(s.panelShare * 1000) / 1000 });
     };
     window.addEventListener('mousemove', move, true);
     window.addEventListener('mouseup', up, true);
@@ -907,10 +959,11 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
       const g = head.closest<HTMLElement>('.section');
       const unfold = g !== null && s.panelFolded.includes(g.dataset.section as PanelSection);
       if (unfold) sectionFold(g, false); // step 40b: folded, it is opened to show the row (at once: measured right after)
-      const hidden = !s.panel;
+      const hidden = !s.panel || view !== 'items'; // step 47: from the timeline too
       if (hidden) {
-        s = { ...s, panel: true };
-        void api.setSettings({ panel: true });
+        s = { ...s, panel: true, panelView: 'items' };
+        void api.setSettings({ panel: true, panelView: 'items' });
+        place(true);
       }
       if (unfold || hidden) place(true);
       const r = head.getBoundingClientRect(), l = list.getBoundingClientRect(); // both under the same slide, which cancels out

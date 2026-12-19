@@ -20,6 +20,8 @@ type Action =
   | { edge: 'top' | 'bottom' } // keep scrolling to the top (or bottom) until the page has no more to load there
   | { sweep: number } // scroll from the top to the bottom and back, this many pixels at a time; at each stop, check the path (see below)
   | { wait: number } // ms, e.g. to let the autosave run
+  | { tap: string; k?: number; dx?: number } // step 47: a real left press on the k-th element matching a selector (dx px in from its left edge, else its middle), once no slide is left
+  | { read: string } // step 47: an expression read in the page, pushed to `reads`
   | { navigate: string } // the page tries to go to this URL; the window must refuse
   | { serverReload: true } // print SMOKE-RELOAD-PLEASE (the test then has the dev server tell the page to reload) and wait until the page is back
   | { external: { block: number; text: string } } // another writer edits the n-th row's block in the database
@@ -152,6 +154,7 @@ const mark = (r: { type?: { kind: string; level?: number; done?: boolean; answer
     : r.type.kind === 'image' ? `![${(r.type as { w?: number }).w}x${(r.type as { h?: number }).h}] ` // an image (step 18c): its size, then its caption
     : r.type.kind === 'habit' ? `{habit ${(r.type as { times?: number }).times}${(r.type as { seconds?: number }).seconds ? `, ${(r.type as { seconds?: number }).seconds}s` : ''}${(r.type as { amount?: number }).amount ? `, ${(r.type as { amount?: number }).amount}` : ''}${(r.type as { paused?: true }).paused ? ', paused' : ''}} ` // step 40
     : r.type.kind === 'habit_log' ? '{did} '
+    : r.type.kind === 'plan_slot' ? `{slot ${(r.type as { time?: string }).time ?? 'day'}} ` // step 48
     : r.type.kind === 'item' ? '{item} ' : r.type.kind === 'response' ? `{${r.type.answer}${r.type.day ? ' ' + r.type.day : ''}${(r.type as { withdrawn?: true }).withdrawn ? ', withdrawn' : ''}} ` // step 19
     : '> ';
 
@@ -233,6 +236,7 @@ app.whenReady().then(async () => {
   const panels: unknown[] = []; // step 22: per peek action
   const answered: unknown[] = []; // step 23: per answer action
   const menus: unknown[] = []; // step 24 and 25: per menu opened
+  const reads: unknown[] = []; // step 47: what each `read` found
   const cards: unknown[] = []; // step 25b: per item block pressed, its card (null: none, the panel opened at it)
   const forms: unknown[] = []; // step 40: per habit form filled, its fields as it opened
   const habitViews: unknown[] = []; // step 40: per look, the page's habits as drawn
@@ -348,7 +352,7 @@ app.whenReady().then(async () => {
         ? `(() => { const g = [...document.querySelectorAll('.pane .group')].find((x) => x.querySelector('.row[data-item] .title')?.textContent === ${JSON.stringify((a as { panelFold: string }).panelFold)});
             const f = g?.querySelector('.fold'); if (!f) throw new Error('nothing folded'); const r = f.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`
         : 'strip' in a
-        ? `(() => { const r = document.querySelector('.topbar .tool.count:not([hidden])').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`
+        ? `(() => { const r = document.querySelector('.topbar .tool.count.itemsbtn:not([hidden])').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`
         : `(() => { const l = [...document.querySelectorAll('.pane:not([hidden]) .row')].find((x) => (x.querySelector('.words, .title')?.textContent) === ${JSON.stringify(a.panelLine)});
             if (!l) throw new Error('no row in the panel says ${a.panelLine.replaceAll("'", '')}');
             l.scrollIntoView({ block: 'nearest' }); const r = l.getBoundingClientRect(); return { x: Math.round(r.left + 60), y: Math.round(r.top + r.height / 2) }; })()`);
@@ -409,7 +413,7 @@ app.whenReady().then(async () => {
     }
     if ('panelSays' in a) {
       const t = Date.now();
-      const says = () => js(`(() => { const s = document.querySelector('.topbar .tool.count'); return !s || s.hidden ? '' : [...s.querySelectorAll('.part')].map((x) => [...x.children].map((y) => y.textContent).join(' ')).join(' '); })()`);
+      const says = () => js(`(() => { const s = document.querySelector('.topbar .tool.count.itemsbtn'); return !s || s.hidden ? '' : [...s.querySelectorAll('.part')].map((x) => [...x.children].map((y) => y.textContent).join(' ')).join(' '); })()`);
       while ((await says()) !== a.panelSays) {
         if (Date.now() - t > 3000) throw new Error(`the panel's button says "${await says()}", not "${a.panelSays}"`);
         await sleep(25);
@@ -749,7 +753,7 @@ app.whenReady().then(async () => {
     }
     if ('peek' in a) {
       panels.push(await js(`(() => {
-        const button = document.querySelector('.topbar .tool.count');
+        const button = document.querySelector('.topbar .tool.count.itemsbtn');
         const pane = document.querySelector('.topbar > .pane');
         const box = (e) => { const r = e.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right) }; };
         // A row: its tag, what its text says (each part), its side; the blocks it sits in apart (aboves).
@@ -966,6 +970,23 @@ app.whenReady().then(async () => {
     if ('clipboard' in a) {
       if (a.html === undefined) await clipboard.writeText(a.clipboard);
       else await clipboard.write([new ClipboardItem({ 'text/plain': a.clipboard, 'text/html': a.html })]);
+      continue;
+    }
+    if ('tap' in a) {
+      for (let t = Date.now(); Date.now() - t < 2000 && await js(`!!document.querySelector('.pane.sliding')`);) await sleep(20);
+      const p = await js(`(() => { const e = document.querySelectorAll(${JSON.stringify(a.tap)})[${a.k ?? 0}]; if (!e) return null; const r = e.getBoundingClientRect();
+        return { x: Math.round(${a.dx === undefined ? 'r.left + r.width / 2' : `r.left + ${a.dx}`}), y: Math.round(r.top + Math.min(12, r.height / 2)) }; })()`);
+      if (!p) throw new Error(`nothing to tap for ${a.tap}`);
+      wc.sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y });
+      await sleep(30);
+      wc.sendInputEvent({ type: 'mouseDown', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+      wc.sendInputEvent({ type: 'mouseUp', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+      await sleep(250);
+      for (let t = Date.now(); Date.now() - t < 2000 && await js(`!!document.querySelector('.pane.sliding')`);) await sleep(20);
+      continue;
+    }
+    if ('read' in a) {
+      reads.push(await js(a.read));
       continue;
     }
     if ('wait' in a) {
@@ -1388,7 +1409,7 @@ app.whenReady().then(async () => {
   const files = existsSync(join(dbDir, 'files')) ? readdirSync(join(dbDir, 'files')) : [];
   const settingsFile = existsSync(join(dbDir, 'settings.json')) ? JSON.parse(readFileSync(join(dbDir, 'settings.json'), 'utf8')) : null;
   const zone = (() => { const st = new Store(process.env.WASTEBOOK_DB!); try { return st.timeZone(); } finally { st.close(); } })();
-  console.log('SMOKE ' + JSON.stringify({ ...seen, regions, looks, panels, answered, menus, cards, forms, habitViews, habitBars, raised, nudges: nudgeRows(process.env.WASTEBOOK_DB!), panelHabits, panelSections, habitFolds, foldDots, folds, slides, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
+  console.log('SMOKE ' + JSON.stringify({ ...seen, reads, regions, looks, panels, answered, menus, cards, forms, habitViews, habitBars, raised, nudges: nudgeRows(process.env.WASTEBOOK_DB!), panelHabits, panelSections, habitFolds, foldDots, folds, slides, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
   app.quit();
 }).catch((e: Error) => {
   console.error(`SMOKE-FAILED ${e.message}`);

@@ -11,7 +11,7 @@
 import { BLOCK_ID } from './content.ts';
 import { dayOk } from './time.ts';
 
-export const KINDS = ['text', 'heading', 'todo', 'quote', 'image', 'item', 'response', 'habit', 'habit_log'] as const;
+export const KINDS = ['text', 'heading', 'todo', 'quote', 'image', 'item', 'response', 'habit', 'habit_log', 'plan_slot'] as const;
 export type Kind = (typeof KINDS)[number];
 
 /**
@@ -35,7 +35,7 @@ export type Answer = (typeof ANSWERS)[number];
  * struck through. Deleting the block takes it back too (ADR 0004 decision
  * 7). Triggers hold this too (migrations 12 and 13).
  */
-export const FIXED_KINDS: readonly Kind[] = ['item', 'response', 'habit_log'];
+export const FIXED_KINDS: readonly Kind[] = ['item', 'response', 'habit_log', 'plan_slot'];
 
 /**
  * Micro-habits (step 39, ADR 0006). A habit is a block the user wrote ("倒完水，
@@ -56,8 +56,22 @@ export const HABIT_TIMES_MAX = 20;
 export const HABIT_SECONDS_MIN = 10;
 export const HABIT_SECONDS_MAX = 3600;
 export const HABIT_AMOUNT_MAX = 9999;
-export const HABIT_BY = ['reminder', 'self'] as const;
+// Step 44 (ADR 0007 decision 5): 'plan', ticked on the day's timeline, as the plan had it.
+export const HABIT_BY = ['reminder', 'self', 'plan'] as const;
 export type HabitBy = (typeof HABIT_BY)[number];
+/**
+ * A slot block (step 44, ADR 0007 decision 4): what the user pressed on the
+ * day's timeline to say something about one slot, or about the whole day.
+ * Its props: the day, the slot's code (the same in every version of that
+ * day's plan; left out for the whole day), the version the user was looking
+ * at, and a copy of the slot's time ("15:40–17:10"; "23:30–" when it ends
+ * "later"), only with a slot. Its words are a copy of the slot's title (or
+ * the day's name), so it still reads if the plans are deleted (ADR 0001 rule
+ * 4). Fixed once made, words included (FIXED_KINDS, and Store.update), and
+ * at the top level; what the user writes goes under it, ordinary blocks.
+ */
+export const PLAN_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+export const PLAN_SPAN = /^([01]\d|2[0-3]):[0-5]\d–(([01]\d|2[0-3]):[0-5]\d)?$/;
 const whole = (v: unknown, lo: number, hi: number): v is number => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
 
 /**
@@ -93,6 +107,12 @@ export type Props = {
   habit?: string;
   /** A habit log: who started it. */
   by?: HabitBy;
+  /** A slot block (step 44): the slot's code, the same in every version of its day's plan. Left out: the whole day. */
+  slot?: string;
+  /** A slot block: the version of the plan the user was looking at. */
+  plan?: string;
+  /** A slot block on a slot: a copy of its time, 15:40–17:10 (or 23:30– when it ends "later"). */
+  time?: string;
 };
 
 /**
@@ -186,6 +206,18 @@ export function checkKind(kind: unknown, props: unknown = {}): { kind: Kind; pro
       if (!(HABIT_BY as readonly unknown[]).includes(p.by)) throw new KindError(`a habit log says who started it: ${HABIT_BY.join(' or ')}`);
       if (p.amount !== undefined && !whole(p.amount, 1, HABIT_AMOUNT_MAX)) throw new KindError(`an amount is a whole number, 1 to ${HABIT_AMOUNT_MAX}`);
       return { kind: 'habit_log', props: { habit: p.habit, day: p.day, by: p.by as HabitBy, ...(p.amount !== undefined ? { amount: p.amount as number } : {}) } };
+    }
+    case 'plan_slot': {
+      only('day', 'slot', 'plan', 'time');
+      if (!dayOk(p.day)) throw new KindError('a slot block needs its day, YYYY-MM-DD');
+      if (typeof p.plan !== 'string' || !BLOCK_ID.test(p.plan)) throw new KindError('a slot block needs the id of the plan it was written against');
+      if (p.slot === undefined) {
+        if (p.time !== undefined) throw new KindError('a slot block for the whole day has no time');
+        return { kind: 'plan_slot', props: { day: p.day, plan: p.plan } };
+      }
+      if (typeof p.slot !== 'string' || !BLOCK_ID.test(p.slot)) throw new KindError('a slot block names its slot by its code');
+      if (typeof p.time !== 'string' || !PLAN_SPAN.test(p.time)) throw new KindError('a slot block copies its slot\'s time, HH:MM–HH:MM or HH:MM–');
+      return { kind: 'plan_slot', props: { day: p.day, slot: p.slot, plan: p.plan, time: p.time } };
     }
     default:
       only();

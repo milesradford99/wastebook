@@ -224,7 +224,7 @@ test('migration 14 upgrades a database the last version wrote: its blocks stay, 
   const id = s.add(text('0.18.8 写的一句')).id;
   s.close();
   const db = new DatabaseSync(path);
-  db.exec(`BEGIN; ${WITHOUT_STEP_39} PRAGMA user_version = ${SCHEMA_VERSION - 1}; COMMIT;`);
+  db.exec(`BEGIN; ${WITHOUT_STEP_39} PRAGMA user_version = 13; COMMIT;`);
   assert.throws(() => db.prepare(`SELECT count(*) FROM habit_nudges`).get(), /no such table/);
   db.close();
   const up = new Store(path);

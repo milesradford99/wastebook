@@ -15,6 +15,7 @@ import { applySave, parseBatch } from './save.ts';
 import { answerBar, doneHabit, habitBar, habitInfo, setHabit } from './habits.ts';
 import { NUDGE_TIMES, screenAway, startNudges, type NudgeTimes } from './nudges.ts';
 import type { Nudge } from './rows.ts';
+import { readDay, parseDay, sayOnDay, watchPlan } from './plan.ts';
 import { answerItem, withdrawItem, itemTitles, watchPanel, actOn, itemsOf, stories, followUps, itemCard } from './panel.ts';
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
@@ -298,6 +299,23 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
       e.returnValue = { ok: false, reason: 'gone', error: (err as Error).message };
     }
   });
+  // Steps 47 and 48: a day's plan. The timeline asks for a day when shown;
+  // it is told (`plan:changed`, nothing more) when a new version came in, the
+  // day turned or the notes changed, and asks again. 写一句 is synchronous,
+  // as an answer is, for the same reason; a habit done from a slot goes
+  // through the bar (habit:done, with the slot).
+  const plans = watchPlan(store, () => win?.webContents.send('plan:changed'), opts.panelEvery);
+  ipcMain.handle('plan:day', (_e, day: unknown) => readDay(store, parseDay(day)));
+  const onDay = (write: typeof sayOnDay) => (e: Electron.IpcMainEvent, req: unknown) => {
+    try {
+      const r = write(store, req);
+      const day = (req as { day?: unknown } | null)?.day;
+      e.returnValue = r.ok ? { ...r, panel: panel.read(), day: readDay(store, typeof day === 'string' ? day : undefined) } : r;
+    } catch (err) {
+      e.returnValue = { ok: false, reason: 'request', error: (err as Error).message };
+    }
+  };
+  ipcMain.on('plan:say', onDay(sayOnDay));
   // Step 24: both ends of an item, read when shown: the items blocks on the
   // page are on (their tags), what item blocks on the page open onto, and an
   // item's item blocks (what a tag lists).
@@ -402,7 +420,7 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => { if (!(opts.devUrl && e.url === opts.devUrl)) e.preventDefault(); });
   win.setAlwaysOnTop(local.pinned, 'floating');
-  win.on('closed', () => { win = null; panel.stop(); nudges?.stop(); });
+  win.on('closed', () => { win = null; panel.stop(); plans.stop(); nudges?.stop(); });
   const w = win;
   if (opts.devUrl) await w.loadURL(opts.devUrl); // reloads itself when the page's code changes
   else await w.loadFile(here('../build/index.html')); // built by Vite (`npm run build:renderer`)

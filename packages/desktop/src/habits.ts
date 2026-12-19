@@ -1,7 +1,7 @@
 // Habits as the page shows them (step 40, ADR 0006): for the habit blocks on
 // the page, and the habits its done-records name, each one's name and how many
 // times it was done today, in the notes' zone. Plain values only cross.
-import { answerNudge, ConflictError, dayKey, HabitError, habitDays, inSight, KindError, markHabit, NotFoundError, openNudge, plainText, systemZone, type Store } from '@wastebook/core';
+import { answerNudge, BLOCK_ID, ConflictError, dayKey, dayOk, HabitError, habitDays, inSight, KindError, markHabit, NotFoundError, openNudge, PlanActError, plainText, systemZone, tickOnPlan, type Store } from '@wastebook/core';
 import { kindOf, toRow } from './page.ts';
 import { BAR_DAYS, WORDS_MAX, type HabitBar, type HabitDoneResult, type HabitInfo, type HabitResult, type HabitType } from './rows.ts';
 
@@ -82,7 +82,9 @@ export function habitBar(store: Store, id: string, now = Date.now()): HabitBar |
   return { id, name: plainText(b.content).replaceAll('\n', ' '), type: { kind: 'habit', ...(b.props as Omit<HabitType, 'kind'>) }, done: days[BAR_DAYS - 1]!, today, days };
 }
 
-const DONE_KEYS = new Set(['habit', 'nudge', 'amount', 'words']);
+const DONE_KEYS = new Set(['habit', 'nudge', 'amount', 'words', 'plan']);
+const planOk = (p: unknown): boolean => typeof p === 'object' && p !== null && !Array.isArray(p) && Object.keys(p).length === 2
+  && typeof (p as { day?: unknown }).day === 'string' && dayOk((p as { day: string }).day) && typeof (p as { slot?: unknown }).slot === 'string' && BLOCK_ID.test((p as { slot: string }).slot);
 
 /**
  * Step 41: 做了 on the bar: one habit log at the bottom of the page, by
@@ -93,18 +95,24 @@ const DONE_KEYS = new Set(['habit', 'nudge', 'amount', 'words']);
  * answered with it in the same transaction (the nudge must be one shown for
  * this habit and not yet answered: core and the table's trigger check it).
  * A habit no longer in sight is `changed`; the row comes back for the page
- * to put at its bottom, as an answer's do.
+ * to put at its bottom, as an answer's do. Step 47 (at acceptance): opened
+ * from a slot on the timeline, the page names it (`plan: { day, slot }`,
+ * never with a nudge), and the log is the plan's (core's `tickOnPlan`: only
+ * today, only a habit the slot takes along; else `changed`).
  */
 export function doneHabit(store: Store, req: unknown, now = Date.now()): Omit<Extract<HabitDoneResult, { ok: true }>, 'panel'> | Extract<HabitDoneResult, { ok: false }> {
-  const r = req as { habit?: unknown; nudge?: unknown; amount?: unknown; words?: unknown } | null;
+  const r = req as { habit?: unknown; nudge?: unknown; amount?: unknown; words?: unknown; plan?: unknown } | null;
   if (typeof r !== 'object' || r === null || Array.isArray(r) || typeof r.habit !== 'string' || !Object.keys(r).every((k) => DONE_KEYS.has(k))
     || (r.nudge !== undefined && (typeof r.nudge !== 'string' || r.nudge.length > 64))
     || (r.amount !== undefined && !Number.isSafeInteger(r.amount))
-    || (r.words !== undefined && (typeof r.words !== 'string' || r.words.length > WORDS_MAX))) return { ok: false, reason: 'request' };
+    || (r.words !== undefined && (typeof r.words !== 'string' || r.words.length > WORDS_MAX))
+    || (r.plan !== undefined && (r.nudge !== undefined || !planOk(r.plan)))) return { ok: false, reason: 'request' };
   const nudgeId = r.nudge as string | undefined;
   if (nudgeId !== undefined && openNudge(store, nudgeId) !== r.habit) return { ok: false, reason: 'request' };
   try {
     const log = store.transaction(() => {
+      const plan = r.plan as { day: string; slot: string } | undefined;
+      if (plan) return tickOnPlan(store, { ...plan, habit: r.habit as string, ...(r.amount !== undefined ? { amount: r.amount as number } : {}), ...(r.words !== undefined ? { words: r.words as string } : {}) }, now);
       const made = markHabit(store, r.habit as string, { by: nudgeId === undefined ? 'self' : 'reminder', now, ...(r.amount !== undefined ? { amount: r.amount as number } : {}), ...(r.words !== undefined ? { words: r.words as string } : {}) });
       if (nudgeId !== undefined) answerNudge(store, nudgeId, 'done', { log: made.id, now });
       return made;
@@ -112,7 +120,7 @@ export function doneHabit(store: Store, req: unknown, now = Date.now()): Omit<Ex
     return { ok: true, parent: null, rows: [toRow({ block: log, depth: 0 })] };
   } catch (e) {
     if (e instanceof KindError) return { ok: false, reason: 'request' };
-    if (e instanceof NotFoundError || e instanceof HabitError) return { ok: false, reason: 'changed' };
+    if (e instanceof NotFoundError || e instanceof HabitError || e instanceof PlanActError) return { ok: false, reason: 'changed' };
     throw e;
   }
 }

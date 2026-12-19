@@ -4,7 +4,7 @@
 // shows the blocks the top row sits in at the top of the window, and floats
 // the format bar over selected words.
 import type { EditorView } from '@tiptap/pm/view';
-import type { ActRequest, ActResult, AgentId, AnswerRequest, AnswerResult, FollowUp, HabitBar, HabitDoneRequest, HabitDoneResult, HabitInfo, HabitRequest, HabitResult, HabitType, Nudge, NudgeAnswerRequest, PageRow, PanelHabit, ItemCard, ItemTag, Story, Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus, WithdrawRequest, WithdrawResult } from '../rows.ts';
+import type { ActRequest, ActResult, AgentId, DayPlan, PlanActResult, PlanSayRequest, AnswerRequest, AnswerResult, FollowUp, HabitBar, HabitDoneRequest, HabitDoneResult, HabitInfo, HabitRequest, HabitResult, HabitType, Nudge, NudgeAnswerRequest, PageRow, PanelHabit, ItemCard, ItemTag, Story, Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus, WithdrawRequest, WithdrawResult } from '../rows.ts';
 import { SAVED, startAutosave, Unsaved } from './autosave.ts';
 import { rowsToDoc } from './doc.ts';
 import { createEditor, redrawTimes } from './editor.ts';
@@ -20,6 +20,7 @@ import { forgetTargets, refs, startRefs } from './refs.ts';
 import { startSearch } from './search.ts';
 import { startRail } from './rail.ts';
 import { startPanel } from './panel.ts';
+import { startDay } from './timeline.ts';
 import { startTitles } from './titles.ts';
 import { setType, WITHDRAWN } from './kinds.ts';
 import { follow, Follow, startFollow } from './follow.ts';
@@ -76,6 +77,10 @@ declare global {
       // Step 42: reminders.
       onNudge(fn: (n: Nudge) => void): void;
       answerNudge(req: NudgeAnswerRequest): Promise<{ ok: boolean }>;
+      // Steps 47 and 48: a day's plan.
+      day(day?: string): Promise<DayPlan>;
+      onPlan(fn: () => void): void;
+      sayOnDay(req: PlanSayRequest): PlanActResult;
     };
   }
 }
@@ -102,6 +107,14 @@ const NOT_WITHDRAWN = '这条回应已不是最新的';
 const NOT_SET = '微习惯没改成';
 // Step 41: 做了 not written: the habit was deleted or made text meanwhile.
 const NOT_DONE = '这个微习惯已经不在了';
+// Step 48: a word or a tick on the timeline not written: the plan changed meanwhile (a new version without that slot or habit), the day went by.
+const NOT_ON_PLAN: Record<Extract<PlanActResult, { ok: false }>['reason'], string> = {
+  slot: '这一格已不在计划里',
+  day: '这一天已经过去',
+  words: '没有字',
+  habit: '这个微习惯已不在这一格',
+  request: '没写成',
+};
 
 async function start(): Promise<void> {
   try {
@@ -119,6 +132,18 @@ async function start(): Promise<void> {
     let settingHabit: ((id: string, t: HabitType | null) => boolean) | null = null;
     let openBar: ((id: string) => void) | null = null;
     let editorView: EditorView | null = null;
+    // Step 47: the day's timeline, the panel's other view, read before the panel places itself.
+    let sayingOnDay: ((req: PlanSayRequest) => PlanActResult | null) | null = null;
+    let planBar: ((habit: string, plan: { day: string; slot: string; amount?: number }) => void) | null = null;
+    const timeline = startDay(api, {
+      say: (req) => sayingOnDay?.(req) ?? null,
+      habitBar: (habit, plan) => planBar?.(habit, plan),
+      reveal: (item) => { panel.reveal(item); },
+      jump: (id) => { refs.jump?.(id); },
+      editorHasFocus: () => editorView?.hasFocus() ?? false,
+      refocus: () => editorView?.focus(),
+    });
+    await timeline.refresh();
     const panel = startPanel(api, await api.panel(), settings, (id) => refs.jump?.(id) ?? false, {
       answer: (req) => answering?.(req),
       withdraw: (req) => withdrawing?.(req),
@@ -144,7 +169,7 @@ async function start(): Promise<void> {
           return line ? line.getBoundingClientRect().bottom : v.coordsAtPos(v.state.selection.head).bottom;
         } catch { return null; }
       },
-    });
+    }, timeline);
     const chunk = await api.before(null);
     const editor = createEditor(page, rowsToDoc(chunk.rows, chunk.context), [Unsaved, Follow, Habits]);
     editorView = editor.view;
@@ -166,7 +191,7 @@ async function start(): Promise<void> {
     const search = startSearch(editor, api, (id) => refs.jump!(id)); // ⌘K
     // Step 18c: the top bar and the settings (⌘, from the menu), images in and out.
     const rail = startRail(editor, api, (id) => refs.jump!(id)); // the day rail on the right
-    const chrome = startChrome(api, settings, { onZone: () => { redrawTimes(editor); rail.refresh(); panel.redraw(); }, openSearch: () => search.open(), refocus: () => editor.commands.focus(), lead: panel.button });
+    const chrome = startChrome(api, settings, { onZone: () => { redrawTimes(editor); rail.refresh(); panel.redraw(); }, openSearch: () => search.open(), refocus: () => editor.commands.focus(), lead: [timeline.button, panel.button] });
     api.onSettings((s) => { chrome.update(s); panel.update(s); });
     api.onCommand((c) => { if (c === 'settings') chrome.open(); });
     images.put = (bytes) => api.putImage(bytes);
@@ -192,6 +217,20 @@ async function start(): Promise<void> {
     answering = writing((req: AnswerRequest) => api.answer(req));
     // Steps 24 and 25: 写一句, and a block's 算进… / 不属于这件 / 另起事项: written as an answer is.
     acting = writing((req: ActRequest) => api.act(req));
+    // Step 48: 写一句 on the timeline, and a habit ticked there: written as an
+    // answer is (what the page holds saved first, then main; the rows taken
+    // in; the panel shown). Not while an input method composes.
+    const onDay = <R>(send: (req: R) => PlanActResult) => (req: R): PlanActResult | null => {
+      if (editor.view.composing) { editor.view.dom.addEventListener('compositionend', () => setTimeout(() => { const r = onDay(send)(req); if (r?.ok) timeline.show(r.day); }), { once: true }); return null; }
+      autosave.flushNow();
+      const r = send(req);
+      if (!r.ok) { warn(NOT_ON_PLAN[r.reason]); void timeline.refresh(); return r; }
+      panel.show(r.panel);
+      win.takeIn(r.parent, r.rows);
+      habitMarks.check();
+      return r;
+    };
+    sayingOnDay = onDay((req: PlanSayRequest) => api.sayOnDay(req));
     follow.api = api;
     follow.act = (req) => acting?.(req);
     follow.jump = (id) => refs.jump?.(id) ?? false;
@@ -220,6 +259,7 @@ async function start(): Promise<void> {
         panel.show(r.panel);
         win.takeIn(r.parent, r.rows);
         habitMarks.check();
+        if (req.plan) void timeline.refresh(); // done from a slot: ticked there now
         return 'ok';
       },
       editorHasFocus: () => editor.view.hasFocus(),
@@ -237,6 +277,7 @@ async function start(): Promise<void> {
       answer: (nudge, what) => { void api.answerNudge({ nudge, what }); }, // step 42: nothing on the page changes
     });
     openBar = (id) => habitBar.open(id);
+    planBar = (habit, plan) => habitBar.open(habit, undefined, plan);
     api.onNudge((n) => habitBar.open(n.habit, n.nudge)); // step 42: a reminder
     habits.bar = openBar;
     // Step 23 (decided at its review): an answer taken back. Saved first, as

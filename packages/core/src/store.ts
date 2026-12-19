@@ -657,6 +657,108 @@ export const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
    BEGIN SELECT RAISE(ABORT, 'habit_nudges are append-only'); END;
    CREATE TRIGGER habit_nudges_no_delete BEFORE DELETE ON habit_nudges
    BEGIN SELECT RAISE(ABORT, 'habit_nudges are append-only'); END;`,
+  // 15 (step 44, ADR 0007): a day's plan. The AI's side, two tables written
+  // like the panel's versions: `plans`, one row per version of one day's
+  // plan (1, 2, 3... per day, each built on the one before; `seen` how far
+  // it read the notes, `from_time` the time it plans from, `note` its
+  // thinking and what it left out today and why, `slots` how many slot rows
+  // it writes), and `plan_slots`, every slot of that version (a day is ten
+  // or so rows, so each version holds them all). Append-only, rows only into
+  // that day's newest version and no more than it said, at most one main
+  // slot. Not blocks, not in the op log: deleted, they are planned again.
+  // What is checked here is each row's shape; how a version fits the one
+  // before (slots before `from` copied, no overlap, habits that are there)
+  // is checkPlan's (step 45).
+  // The user's side is one new kind of block, `plan_slot`: at the top level,
+  // its words, kind and props fixed once made (its words copy the slot's
+  // title). And a habit log may be `by: 'plan'`: ticked on the timeline.
+  `DROP TRIGGER blocks_kind_known; DROP TRIGGER blocks_kind_known_update;
+   CREATE TRIGGER blocks_kind_known BEFORE INSERT ON blocks
+   WHEN NEW.kind NOT IN ('text', 'heading', 'todo', 'quote', 'image', 'item', 'response', 'habit', 'habit_log', 'plan_slot')
+   BEGIN SELECT RAISE(ABORT, 'blocks: unknown kind'); END;
+   CREATE TRIGGER blocks_kind_known_update BEFORE UPDATE OF kind ON blocks
+   WHEN NEW.kind NOT IN ('text', 'heading', 'todo', 'quote', 'image', 'item', 'response', 'habit', 'habit_log', 'plan_slot')
+   BEGIN SELECT RAISE(ABORT, 'blocks: unknown kind'); END;
+   DROP TRIGGER blocks_habit_log_made;
+   CREATE TRIGGER blocks_habit_log_made BEFORE INSERT ON blocks
+   WHEN NEW.kind = 'habit_log' AND NOT (
+     NEW.parent_id IS NULL
+     AND json_type(NEW.props, '$.habit') = 'text'
+     AND EXISTS (SELECT 1 FROM blocks WHERE id = json_extract(NEW.props, '$.habit') AND space_id = NEW.space_id
+       AND kind = 'habit' AND deleted_at IS NULL)
+     AND json_type(NEW.props, '$.day') = 'text'
+     AND json_extract(NEW.props, '$.day') GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
+     AND json_extract(NEW.props, '$.by') IN ('reminder', 'self', 'plan')
+     AND (json_type(NEW.props, '$.amount') IS NULL
+       OR (json_type(NEW.props, '$.amount') = 'integer' AND json_extract(NEW.props, '$.amount') BETWEEN 1 AND 9999))
+     AND (SELECT count(*) FROM json_each(NEW.props)) = 3 + (json_type(NEW.props, '$.amount') IS NOT NULL))
+   BEGIN SELECT RAISE(ABORT, 'blocks: a habit log sits at the top level and names a habit there is, its day, and who started it'); END;
+   CREATE TRIGGER blocks_plan_slot_made BEFORE INSERT ON blocks
+   WHEN NEW.kind = 'plan_slot' AND NOT (
+     NEW.parent_id IS NULL
+     AND json_type(NEW.props, '$.day') = 'text'
+     AND json_extract(NEW.props, '$.day') GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
+     AND json_type(NEW.props, '$.plan') = 'text'
+     AND CASE WHEN json_type(NEW.props, '$.slot') IS NULL
+       THEN (SELECT count(*) FROM json_each(NEW.props)) = 2
+       ELSE json_type(NEW.props, '$.slot') = 'text' AND json_type(NEW.props, '$.time') = 'text'
+         AND (json_extract(NEW.props, '$.time') GLOB '[0-2][0-9]:[0-5][0-9]–[0-2][0-9]:[0-5][0-9]' OR json_extract(NEW.props, '$.time') GLOB '[0-2][0-9]:[0-5][0-9]–')
+         AND (SELECT count(*) FROM json_each(NEW.props)) = 4 END)
+   BEGIN SELECT RAISE(ABORT, 'blocks: a plan slot block sits at the top level and names its day, the plan, and its slot with its time or none'); END;
+   CREATE TRIGGER blocks_plan_slot_fixed BEFORE UPDATE OF kind, props, parent_id, content ON blocks
+   WHEN (OLD.kind = 'plan_slot' OR NEW.kind = 'plan_slot')
+     AND (NEW.kind IS NOT OLD.kind OR NEW.props IS NOT OLD.props OR NEW.parent_id IS NOT NULL OR NEW.content IS NOT OLD.content)
+   BEGIN SELECT RAISE(ABORT, 'blocks: a plan slot block stays as it was made, at the top level; delete it instead'); END;
+   CREATE INDEX blocks_plan_slots ON blocks (space_id, json_extract(props, '$.day')) WHERE kind = 'plan_slot';
+
+   CREATE TABLE plans (
+     id         TEXT PRIMARY KEY,                     -- UUIDv7
+     space_id   TEXT NOT NULL REFERENCES spaces(id),
+     day        TEXT NOT NULL CHECK (day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+     n          INTEGER NOT NULL CHECK (n >= 1),      -- 1, 2, 3...: which version of that day's plan
+     based_on   INTEGER,                              -- the version it changed: always the one before
+     seen       INTEGER NOT NULL CHECK (seen >= 0),   -- it read the notes up to this op
+     from_time  TEXT NOT NULL CHECK (from_time GLOB '[0-2][0-9]:[0-5][0-9]' AND from_time < '24:00'), -- slots before it are copied
+     agent      TEXT,                                 -- who planned (Claude Code, the app's own AI...)
+     note       TEXT NOT NULL DEFAULT '',             -- its thinking; what it left out today, and why
+     slots      INTEGER NOT NULL CHECK (slots >= 0),  -- how many rows it writes to plan_slots
+     made_at    INTEGER NOT NULL,
+     UNIQUE (space_id, day, n),
+     CHECK ((n = 1 AND based_on IS NULL) OR based_on = n - 1)
+   );
+   CREATE TRIGGER plans_next BEFORE INSERT ON plans
+   WHEN NEW.n IS NOT (SELECT coalesce(max(n), 0) + 1 FROM plans WHERE space_id = NEW.space_id AND day = NEW.day)
+   BEGIN SELECT RAISE(ABORT, 'plans: a new version comes right after that day''s newest'); END;
+   CREATE TRIGGER plans_no_update BEFORE UPDATE ON plans
+   BEGIN SELECT RAISE(ABORT, 'plans are never changed'); END;
+   CREATE TRIGGER plans_no_delete BEFORE DELETE ON plans
+   BEGIN SELECT RAISE(ABORT, 'plans are never changed'); END;
+
+   CREATE TABLE plan_slots (
+     plan       TEXT NOT NULL REFERENCES plans(id),   -- the version this row belongs to
+     slot       TEXT NOT NULL,                        -- its code (UUIDv7), the same in every version of the day
+     start_time TEXT NOT NULL CHECK (start_time GLOB '[0-2][0-9]:[0-5][0-9]' AND start_time < '24:00'),
+     end_time   TEXT CHECK (end_time IS NULL OR (end_time GLOB '[0-2][0-9]:[0-5][0-9]' AND end_time < '24:00')), -- null: "later"; before start: past midnight
+     title      TEXT NOT NULL CHECK (trim(title) <> '' AND instr(title, char(10)) = 0), -- one line: what to do
+     item       TEXT,                                 -- the panel item it is for; no foreign key, as item_blocks
+     main       INTEGER NOT NULL DEFAULT 0 CHECK (main IN (0, 1)), -- the most important: one a version at most
+     why        TEXT NOT NULL CHECK (trim(why) <> ''), -- why here: an item, the user's words, or a fact of today
+     habits     TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(habits) AND json_type(habits) = 'array'), -- [{habit, at?, amount?}]
+     PRIMARY KEY (plan, slot)
+   ) WITHOUT ROWID;
+   CREATE INDEX plan_slots_slot ON plan_slots(slot);
+   CREATE TRIGGER plan_slots_into_newest BEFORE INSERT ON plan_slots
+   WHEN NEW.plan IS NOT (SELECT p.id FROM plans p JOIN plans q ON q.space_id = p.space_id AND q.day = p.day
+       WHERE q.id = NEW.plan ORDER BY p.n DESC LIMIT 1)
+     OR (SELECT count(*) FROM plan_slots WHERE plan = NEW.plan) >= (SELECT slots FROM plans WHERE id = NEW.plan)
+   BEGIN SELECT RAISE(ABORT, 'plan_slots: written only with that day''s newest version, as many as it says'); END;
+   CREATE TRIGGER plan_slots_one_main BEFORE INSERT ON plan_slots
+   WHEN NEW.main = 1 AND EXISTS (SELECT 1 FROM plan_slots WHERE plan = NEW.plan AND main = 1)
+   BEGIN SELECT RAISE(ABORT, 'plan_slots: one main slot a version, at most'); END;
+   CREATE TRIGGER plan_slots_no_update BEFORE UPDATE ON plan_slots
+   BEGIN SELECT RAISE(ABORT, 'plan_slots: a version, once written, stays as it was'); END;
+   CREATE TRIGGER plan_slots_no_delete BEFORE DELETE ON plan_slots
+   BEGIN SELECT RAISE(ABORT, 'plan_slots: a version, once written, stays as it was'); END;`,
 ];
 
 /** The schema version a fully upgraded database has. */
@@ -774,6 +876,8 @@ export class Store {
         const h = this.get(props.habit!);
         if (!h || h.deletedAt !== null || h.kind !== 'habit') throw new NotFoundError(`habit ${props.habit}`);
       }
+      // Step 44: a slot block sits at the top level (a trigger checks it too).
+      if (kind === 'plan_slot' && parentId !== null) throw new KindError('a slot block sits at the top level');
       if (kind === 'item') {
         const start = this.get(props.start!);
         if (!start || start.deletedAt !== null) throw new NotFoundError(`block ${props.start} (where the item started)`);
@@ -819,7 +923,11 @@ export class Store {
       const was = this.get(id)!;
       if (patch.kind !== undefined && (FIXED_KINDS.includes(was.kind) || FIXED_KINDS.includes(patch.kind))
         && (patch.kind !== was.kind || JSON.stringify(patch.props) !== JSON.stringify(was.props))) {
-        throw new KindError('an item block, a response or a habit log stays as it was made; delete it instead');
+        throw new KindError('an item block, a response, a habit log or a slot block stays as it was made; delete it instead');
+      }
+      // Step 44: a slot block's words are a copy of its slot's title, kept so it reads without the plans.
+      if (was.kind === 'plan_slot' && patch.content !== undefined && JSON.stringify(patch.content) !== JSON.stringify(was.content)) {
+        throw new KindError('a slot block\'s words stay as they were made; write under it instead');
       }
       return patch;
     });
@@ -863,6 +971,8 @@ export class Store {
       if (b.kind === 'response' && parentId !== b.parentId) throw new KindError('a response stays under its item block; delete it instead');
       // Step 39: a habit log sits at the top level, so counting it never asks about the blocks above it.
       if (b.kind === 'habit_log' && parentId !== null) throw new KindError('a habit log sits at the top level');
+      // Step 44: so does a slot block (ADR 0007).
+      if (b.kind === 'plan_slot' && parentId !== null) throw new KindError('a slot block sits at the top level');
       return { parent_id: parentId, order_key: orderKey };
     });
   }

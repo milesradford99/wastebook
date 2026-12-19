@@ -7,7 +7,7 @@
  * level, a to-do and whether it is done, or a quote. The database keeps this
  * in its own columns (kind, props), never in the text.
  */
-export type BlockType = { kind: 'heading'; level: 1 | 2 | 3 } | { kind: 'todo'; done: boolean } | { kind: 'quote' } | ImageType | ItemType | ResponseType | HabitType | HabitLogType;
+export type BlockType = { kind: 'heading'; level: 1 | 2 | 3 } | { kind: 'todo'; done: boolean } | { kind: 'quote' } | ImageType | ItemType | ResponseType | HabitType | HabitLogType | PlanSlotType;
 
 /**
  * An item block (step 19, ADR 0004 decision 4): made when the user answers
@@ -38,7 +38,16 @@ export type HabitType = { kind: 'habit'; times: number; seconds?: number; amount
  * started it (after a reminder, or the user), how much. Made only by the bar
  * (step 41), always at the top level; its words may change, nothing else.
  */
-export type HabitLogType = { kind: 'habit_log'; habit: string; day: string; by: 'reminder' | 'self'; amount?: number };
+export type HabitLogType = { kind: 'habit_log'; habit: string; day: string; by: 'reminder' | 'self' | 'plan'; amount?: number }; // step 44: 'plan', ticked on the day's timeline
+
+/**
+ * A slot block (step 44, ADR 0007): what the user pressed on the day's
+ * timeline (step 48) to say something about one slot of the plan, or the
+ * whole day (no slot, no time). Its words copy the slot's title; fixed once
+ * made, words included, and at the top level. What the user says is the
+ * ordinary blocks under it.
+ */
+export type PlanSlotType = { kind: 'plan_slot'; day: string; slot?: string; plan: string; time?: string };
 
 /**
  * What a habit takes (core's HABIT_* in kind.ts; the page may not import core,
@@ -90,7 +99,11 @@ export const DEFAULT_THEME: ThemeId = 'notion';
  * the database and goes wherever the data goes. `systemZone` is this
  * computer's zone, for the settings to show; it is not a setting.
  */
-export type Settings = { appearance: Appearance; theme: ThemeId; pinned: boolean; panel: boolean; panelShare: number; panelFolded: PanelSection[]; timeZone: string; systemZone: string };
+export type Settings = { appearance: Appearance; theme: ThemeId; pinned: boolean; panel: boolean; panelShare: number; panelFolded: PanelSection[]; panelView: PanelView; dayShare: number; timeZone: string; systemZone: string };
+
+/** Step 47: what the panel shows: the items (事项) or the day's timeline (今天), each with its own height (`panelShare`, `dayShare`). */
+export const PANEL_VIEWS = ['items', 'day'] as const;
+export type PanelView = (typeof PANEL_VIEWS)[number];
 
 /**
  * How much of the window's height the panel takes when shown (step 22,
@@ -394,7 +407,8 @@ export const BAR_DAYS = 7;
 export type HabitBar = { id: string; name: string; type: HabitType; done: number; today: string; days: number[] };
 
 /** Step 41: 做了 on the bar: which habit, how many (optional, the habit's range), and the line's words (optional, at most WORDS_MAX). Step 42: on a reminder's bar, the nudge it answers. */
-export type HabitDoneRequest = { habit: string; nudge?: string; amount?: number; words?: string };
+/** Step 47 (at acceptance): `plan`, opened from a slot on the timeline: the log is the plan's. */
+export type HabitDoneRequest = { habit: string; nudge?: string; amount?: number; words?: string; plan?: { day: string; slot: string } };
 
 /** Step 42: a reminder: the nudge written when its bar came up, and its habit. */
 export type Nudge = { nudge: string; habit: string };
@@ -406,3 +420,39 @@ export type NudgeAnswerRequest = { nudge: string; what: 'later' | 'skipped' };
 export type HabitDoneResult =
   | { ok: true; parent: null; rows: PageRow[]; panel: Panel }
   | { ok: false; reason: 'changed' | 'request' };
+
+/**
+ * Step 47: one slot of a day's newest plan, as the timeline shows it: its
+ * time (`end` null: open-ended; earlier than `start`: past midnight), its
+ * title, the item it is for (and that item's title now), whether it is the
+ * day's main one, why it is there (shown when pressed), the habits it takes
+ * along (each ticked once the day has as many ticks of it on the timeline
+ * as slots up to this one take it along), and the blocks with words the
+ * user wrote under its slot blocks, oldest first (step 48).
+ */
+export type DaySaid = { id: string; words: string; at: number };
+export type DaySlot = {
+  slot: string; start: string; end: string | null; title: string;
+  item: { id: string; title: string } | null; main: boolean; why: string;
+  habits: { habit: string; name: string; at?: string; amount?: number; ticked: boolean }[];
+  said: DaySaid[];
+};
+
+/**
+ * Step 47: a day as the timeline shows it: the day, today (in the notes'
+ * zone), now (HH:MM), every day with a plan (‹ and ›), the newest version
+ * (`n`, when it was handed in, its note, the time it plans from) and its
+ * slots; `said`, the words on the whole day. `plan` null: no plan that day.
+ */
+export type DayPlan = {
+  day: string; today: string; now: string; days: string[];
+  plan: { n: number; madeAt: number; note: string; from: string } | null;
+  slots: DaySlot[]; said: DaySaid[];
+};
+
+/** Step 48: 写一句 on a slot (`slot` its code) or the whole day (`slot` null). */
+export type PlanSayRequest = { day: string; slot: string | null; words: string };
+/** What it did: the rows at the bottom of the page (as an answer's), the panel and the day now; or why not (core's PlanActError, or a request it could not read). */
+export type PlanActResult =
+  | { ok: true; parent: string | null; rows: PageRow[]; panel: Panel; day: DayPlan }
+  | { ok: false; reason: 'slot' | 'day' | 'words' | 'habit' | 'request' };

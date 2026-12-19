@@ -12,7 +12,7 @@ import { dayLabel, dayOf, offsetOf, relativeDay, timeOf, whenOf } from '../src/r
 import { THEMES, DEFAULT_THEME } from '../src/rows.ts';
 
 test('the default look is Notion\'s, following the system, not pinned, the panel shown at half the height, its habits open; six themes', () => {
-  assert.deepEqual(DEFAULTS, { appearance: 'system', theme: 'notion', pinned: false, panel: true, panelShare: 0.5, panelFolded: [] });
+  assert.deepEqual(DEFAULTS, { appearance: 'system', theme: 'notion', pinned: false, panel: true, panelShare: 0.5, panelFolded: [], panelView: 'items', dayShare: 0.5 });
   assert.equal(DEFAULT_THEME, 'notion');
   assert.deepEqual(THEMES.map((t) => t.id), ['notion', 'bear', 'craft', 'things', 'logseq', 'notes']);
 });
@@ -21,13 +21,13 @@ test('the settings file: read back as written; a setting not understood falls ba
   const dir = mkdtempSync(join(tmpdir(), 'wb-set-'));
   const path = join(dir, 'settings.json');
   assert.deepEqual(loadLocal(path), DEFAULTS, 'no file: the defaults');
-  saveLocal(path, { appearance: 'dark', theme: 'logseq', pinned: true, panel: false, panelShare: 0.3, panelFolded: ['habits', 'todos'] });
-  assert.deepEqual(loadLocal(path), { appearance: 'dark', theme: 'logseq', pinned: true, panel: false, panelShare: 0.3, panelFolded: ['habits', 'todos'] });
+  saveLocal(path, { appearance: 'dark', theme: 'logseq', pinned: true, panel: false, panelShare: 0.3, panelFolded: ['habits', 'todos'], panelView: 'day', dayShare: 0.4 });
+  assert.deepEqual(loadLocal(path), { appearance: 'dark', theme: 'logseq', pinned: true, panel: false, panelShare: 0.3, panelFolded: ['habits', 'todos'], panelView: 'day', dayShare: 0.4 });
   assert.ok(!existsSync(`${path}.tmp`), 'written whole, then renamed into place');
   writeFileSync(path, JSON.stringify({ appearance: 'sepia', theme: 'bear', pinned: 'yes', panelShare: 2, later: 1 }));
   assert.deepEqual(loadLocal(path), { ...DEFAULTS, theme: 'bear' });
   writeFileSync(path, JSON.stringify({ appearance: 'dark', theme: 'bear', pinned: true }));
-  assert.deepEqual(loadLocal(path), { appearance: 'dark', theme: 'bear', pinned: true, panel: true, panelShare: 0.5, panelFolded: [] }, 'a file from before step 22: the panel at its defaults');
+  assert.deepEqual(loadLocal(path), { appearance: 'dark', theme: 'bear', pinned: true, panel: true, panelShare: 0.5, panelFolded: [], panelView: 'items', dayShare: 0.5 }, 'a file from before step 22: the panel at its defaults');
   writeFileSync(path, JSON.stringify({ appearance: 'dark', theme: 'bear', pinned: true, panel: false, panelShare: 0.3 }));
   assert.deepEqual(loadLocal(path).panelFolded, [], 'a file from before step 40b: every section open');
   for (const bad of ['habits', ['habits', 'habits'], ['notes'], [1], null]) {
@@ -36,6 +36,8 @@ test('the settings file: read back as written; a setting not understood falls ba
   }
   writeFileSync(path, JSON.stringify({ ...DEFAULTS, panelFolded: ['todos', 'habits'] }));
   assert.deepEqual(loadLocal(path).panelFolded, ['habits', 'todos'], 'in the panel\'s order');
+  writeFileSync(path, JSON.stringify({ ...DEFAULTS, panelView: 'week', dayShare: 0.01 }));
+  assert.deepEqual([loadLocal(path).panelView, loadLocal(path).dayShare], ['items', 0.5], 'step 47: a view or a height it does not know: the defaults');
   writeFileSync(path, '{ not json');
   assert.deepEqual(loadLocal(path), DEFAULTS);
   assert.deepEqual(parseLocal(null), DEFAULTS);
