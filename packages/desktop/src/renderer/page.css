@@ -1778,17 +1778,18 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
 .tool.count.daybtn > .ghost { visibility: hidden; } /* the widest it says, unseen: its width never changes with the minutes */
 .pane .dayview { --tag-w: 34px; --tag-gap: 8px; position: relative; z-index: 0; display: flow-root; box-sizing: border-box; max-width: calc(680px + 2 * 24px); margin: 0 auto; padding: 0 24px 12px; font-size: 14px; line-height: 24px; color: var(--ink); }
 .pane .dayview[hidden], .pane .rows[hidden] { display: none; }
-.pane .dtop, .pane .dnav { display: flex; align-items: center; gap: 8px; min-width: 0; height: 24px; margin-left: calc(1.5 * var(--fs)); white-space: nowrap; }
+.pane .dtop, .pane .dnav { display: flex; align-items: center; gap: 8px; min-width: 0; height: 24px; margin-left: calc(1.5 * var(--fs) - var(--tag-w) - var(--tag-gap)); white-space: nowrap; } /* from where the times start (asked for at acceptance), one edge down the timeline */
 .pane .dtop { margin-top: 6px; }
 .pane .dcur { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-variant-numeric: tabular-nums; }
 .pane .dver { flex: none; margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; user-select: none; }
 .pane .dver:hover, .pane .dver.open { color: var(--ink); }
-.pane .dnote { max-width: calc(100% - 1.5 * var(--fs)); margin-top: 2px; }
+.pane .dnote { max-width: calc(100% - 1.5 * var(--fs)); margin-top: 2px; margin-left: calc(1.5 * var(--fs) - var(--tag-w) - var(--tag-gap)); }
 .pane .dnav { color: var(--muted); font-size: 12px; }
 .pane .dname { font-variant-numeric: tabular-nums; }
-.pane .dgo { width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--r-s); background: none; color: var(--muted); font: 14px/20px var(--font); cursor: pointer; }
+.pane .dgo { width: 20px; height: 20px; padding: 0; border: 0; text-align: center; border-radius: var(--r-s); background: none; color: var(--muted); font: 14px/20px var(--font); cursor: pointer; }
 .pane .dgo:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 .pane .dgo:disabled { opacity: 0.35; cursor: default; }
+.pane .dnav .dgo:first-child { margin-left: -6px; } /* its glyph, not its box, on the times' edge */
 .pane .dnav .act { margin-left: auto; margin-right: -7px; }
 .pane .dslots { margin-top: 4px; }
 .pane .dslot { position: relative; margin-top: 8px; }
@@ -1803,7 +1804,7 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
   bottom: 12px;
   background: var(--rule);
 }
-.pane .dhead .label { background: none; color: var(--muted); font-variant-numeric: tabular-nums; } /* a time, not a tag: only a mark */
+.pane .dhead .label, .pane .dnow .label { justify-self: start; width: auto; margin-left: -4px; padding: 0 4px 1.4px; background: none; color: var(--muted); font-variant-numeric: tabular-nums; } /* a time, not a tag: only a mark; its figures start on one edge with the lines above, its ground (now) reaching past them */
 .pane .dslot.under .dhead .label, .pane .dnow .label { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); font-weight: 500; } /* now: the page's slot tag's colour */
 .pane .dslot .title { font-weight: 500; }
 .pane .dslot.main .title { font-weight: 600; color: var(--accent); }
@@ -1821,5 +1822,23 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
 .pane .dhabit.ticked::before { content: '✓ '; }
 .pane .dhabit:not([role="button"]):not(.ticked) { background: color-mix(in srgb, var(--muted) 12%, transparent); color: var(--muted); }
 .pane .dwhy { max-width: calc(100% - 1.5 * var(--fs)); margin-top: 2px; }
+/* The slot under way (asked for at acceptance): a ground of the warn colour round it, from where the
+   tags hang to where the times end, 6px past each as the panel's rows' ground under the pointer; now a
+   line across it between two of its lines, a dot where its thread is. */
+.pane .dslot.under::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: -4px;
+  bottom: -4px;
+  left: calc(1.5 * var(--fs) - var(--tag-w) - var(--tag-gap) - 6px);
+  right: -6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--warn) 7%, transparent);
+}
+.pane .dslot.under { margin-bottom: 4px; }
+.pane .dslot.under + .dslot { margin-top: 12px; }
+.pane .dnowmark { position: relative; z-index: 2; height: 0; margin: -0.75px 0 -0.75px calc(1.5 * var(--fs) - var(--tag-w) - var(--tag-gap) + var(--tag-w) / 2); border-top: 1.5px solid var(--warn); pointer-events: none; } /* between two lines, taking no room */
+.pane .dnowmark::before { content: ''; position: absolute; left: -4px; top: -4.75px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 .pane .dnow { height: 24px; }
 .pane .dnowline { flex: 1; height: 0; align-self: center; border-top: 1.5px solid var(--warn); }

@@ -30,10 +30,16 @@
 // (by: self). Step 42: a reminder's bar names its nudge, has 15 分钟后 before
 // 这次不做, and every way it goes is that nudge's answer: 做了 with the log,
 // 15 分钟后, 这次不做 (Escape too, and another habit's bar opened over it).
+// Step 47 (at acceptance): opened from a slot on the timeline, the bar is the
+// same; how much is the slot's, if it says, and 做了 names the slot, so the
+// log is the plan's (by: plan).
 import { BAR_DAYS, HABIT_LIMITS, WORDS_MAX, type HabitBar, type HabitDoneRequest } from '../rows.ts';
 import { clock, timeOf } from './clock.ts';
 import { foot } from './foot.ts';
 import { barWeek, barWhen, timerGo, timerGone, timerHold, timerWords, WEEK_DAYS, type TimerRun } from './habit-words.ts';
+
+/** Step 47: a bar opened from a slot on the timeline: the day and the slot, and how much the slot says. */
+export type BarPlan = { day: string; slot: string; amount?: number };
 
 /** What the bar needs from the page (main.ts). `done` writes it: 'ok', or why not ('request': the count; 'changed': no longer a habit). */
 export type BarActs = {
@@ -65,11 +71,12 @@ export function readAmount(s: string): number | undefined | null {
   return n >= HABIT_LIMITS.amount[0] && n <= HABIT_LIMITS.amount[1] ? n : null;
 }
 
-/** The bar: `open(id, nudge?)` shows it for that habit, for a reminder when it names its nudge (another bar is replaced), `close()` lets it go, `id()` is the habit it shows. */
-export function startBar(acts: BarActs): { open(id: string, nudge?: string): void; close(): void; id(): string | null } {
+/** The bar: `open(id, nudge?, plan?)` shows it for that habit, for a reminder when it names its nudge, from a slot when it names one (another bar is replaced), `close()` lets it go, `id()` is the habit it shows. */
+export function startBar(acts: BarActs): { open(id: string, nudge?: string, plan?: BarPlan): void; close(): void; id(): string | null } {
   let bar: HTMLElement | null = null;
   let shown: string | null = null;
   let shownNudge: string | null = null;
+  let shownSlot: string | null = null;
   let asked = 0;
   let tick: ReturnType<typeof setInterval> | undefined;
   let offFocus = () => {};
@@ -91,11 +98,12 @@ export function startBar(acts: BarActs): { open(id: string, nudge?: string): voi
     bar = null;
     shown = null;
     shownNudge = null;
+    shownSlot = null;
     setFoot(0);
     if (refocus || inBar) { if (hadEditor) acts.refocus(); }
   };
 
-  const draw = (h: HabitBar, nudge: string | null) => {
+  const draw = (h: HabitBar, nudge: string | null, plan: BarPlan | null) => {
     clearInterval(tick);
     offFocus();
     const b = el('section', 'habit-bar');
@@ -169,13 +177,14 @@ export function startBar(acts: BarActs): { open(id: string, nudge?: string): voi
     // The third: the log's line, the count in it as the log says it.
     const line = el('span', 'line');
     let amount: HTMLInputElement | null = null;
-    if (h.type.amount !== undefined) {
+    const preset = plan?.amount ?? h.type.amount; // the slot's, if it says
+    if (preset !== undefined) {
       amount = el('input', 'amount');
       amount.name = 'amount';
       amount.inputMode = 'numeric';
       amount.autocomplete = 'off';
       amount.setAttribute('aria-label', '做了多少');
-      amount.value = String(h.type.amount);
+      amount.value = String(preset);
       line.append(el('span', 'did', '做了'), amount, el('span', 'sep', '·'));
     }
     const words = el('input', 'words');
@@ -208,7 +217,7 @@ export function startBar(acts: BarActs): { open(id: string, nudge?: string): voi
       if (amount) amount.setAttribute('aria-invalid', String(n === null));
       if (n === null) { amount!.focus(); return; }
       const said = words.value.trim();
-      const r = acts.done({ habit: h.id, ...(nudge !== null ? { nudge } : {}), ...(n !== undefined ? { amount: n } : {}), ...(said ? { words: said } : {}) });
+      const r = acts.done({ habit: h.id, ...(nudge !== null ? { nudge } : {}), ...(plan ? { plan: { day: plan.day, slot: plan.slot } } : {}), ...(n !== undefined ? { amount: n } : {}), ...(said ? { words: said } : {}) });
       if (r === 'request') { amount?.setAttribute('aria-invalid', 'true'); return; }
       close(true);
     };
@@ -232,6 +241,7 @@ export function startBar(acts: BarActs): { open(id: string, nudge?: string): voi
     bar = b;
     shown = h.id;
     shownNudge = nudge;
+    shownSlot = plan?.slot ?? null;
     if (was) was.replaceWith(b);
     else document.body.append(b);
     setFoot(b.offsetHeight);
@@ -242,15 +252,15 @@ export function startBar(acts: BarActs): { open(id: string, nudge?: string): voi
   };
 
   return {
-    open: (id, nudge) => {
-      if (shown === id && (nudge === undefined || nudge === shownNudge)) return; // already up (a reminder's stays one)
+    open: (id, nudge, plan) => {
+      if (shown === id && (nudge === undefined || nudge === shownNudge) && (plan?.slot ?? null) === shownSlot) return; // already up (a reminder's stays one)
       // A reminder's bar another bar replaces was passed over: 这次不做.
       if (shownNudge !== null && nudge !== shownNudge) { acts.answer(shownNudge, 'skipped'); shownNudge = null; }
       const n = ++asked;
       if (!bar) hadEditor = acts.editorHasFocus();
       void acts.read(id).then((h) => {
         if (n !== asked || !h || h.days.length !== BAR_DAYS) return; // another asked for since, or no longer a habit
-        draw(h, nudge ?? null);
+        draw(h, nudge ?? null, plan ?? null);
       });
     },
     close: () => close(true),

@@ -77,12 +77,10 @@ contextBridge.exposeInMainWorld('wastebook', {
   onPlan: (fn) => { ipcRenderer.on('plan:changed', () => fn()); },
   /** 写一句 on a slot or the whole day ({ day, slot, words }): rows.ts, PlanActResult. Synchronous. */
   sayOnDay: (req) => ipcRenderer.sendSync('plan:say', req),
-  /** A habit a slot takes along, ticked ({ day, slot, habit }): rows.ts, PlanActResult. Synchronous. */
-  tick: (req) => ipcRenderer.sendSync('plan:tick', req),
   // Step 41: the bar at the window's bottom.
   /** One habit as the bar shows it: { id, name, type, done, today, days } (rows.ts, HabitBar), or null when it is no longer a habit. */
   habitBar: (id) => ipcRenderer.invoke('page:habitBar', id),
-  /** 做了 ({ habit, nudge?, amount?, words? }; nudge: a reminder's, step 42): the log it put at the bottom of the page, and the panel now (rows.ts, HabitDoneResult). Synchronous. */
+  /** 做了 ({ habit, nudge?, amount?, words?, plan? }; nudge: a reminder's, step 42; plan: opened from a slot, { day, slot }, step 47): the log it put at the bottom of the page, and the panel now (rows.ts, HabitDoneResult). Synchronous. */
   doneHabit: (req) => ipcRenderer.sendSync('habit:done', req),
   // Step 42: reminders.
   /** Call `fn` with { nudge, habit } when a reminder comes up, and now with the one up, if any (a page loaded again while one is up). Only the value crosses. */

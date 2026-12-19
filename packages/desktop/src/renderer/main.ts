@@ -4,7 +4,7 @@
 // shows the blocks the top row sits in at the top of the window, and floats
 // the format bar over selected words.
 import type { EditorView } from '@tiptap/pm/view';
-import type { ActRequest, ActResult, AgentId, DayPlan, PlanActResult, PlanSayRequest, PlanTickRequest, AnswerRequest, AnswerResult, FollowUp, HabitBar, HabitDoneRequest, HabitDoneResult, HabitInfo, HabitRequest, HabitResult, HabitType, Nudge, NudgeAnswerRequest, PageRow, PanelHabit, ItemCard, ItemTag, Story, Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus, WithdrawRequest, WithdrawResult } from '../rows.ts';
+import type { ActRequest, ActResult, AgentId, DayPlan, PlanActResult, PlanSayRequest, AnswerRequest, AnswerResult, FollowUp, HabitBar, HabitDoneRequest, HabitDoneResult, HabitInfo, HabitRequest, HabitResult, HabitType, Nudge, NudgeAnswerRequest, PageRow, PanelHabit, ItemCard, ItemTag, Story, Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus, WithdrawRequest, WithdrawResult } from '../rows.ts';
 import { SAVED, startAutosave, Unsaved } from './autosave.ts';
 import { rowsToDoc } from './doc.ts';
 import { createEditor, redrawTimes } from './editor.ts';
@@ -81,7 +81,6 @@ declare global {
       day(day?: string): Promise<DayPlan>;
       onPlan(fn: () => void): void;
       sayOnDay(req: PlanSayRequest): PlanActResult;
-      tick(req: PlanTickRequest): PlanActResult;
     };
   }
 }
@@ -135,10 +134,10 @@ async function start(): Promise<void> {
     let editorView: EditorView | null = null;
     // Step 47: the day's timeline, the panel's other view, read before the panel places itself.
     let sayingOnDay: ((req: PlanSayRequest) => PlanActResult | null) | null = null;
-    let ticking: ((req: PlanTickRequest) => PlanActResult | null) | null = null;
+    let planBar: ((habit: string, plan: { day: string; slot: string; amount?: number }) => void) | null = null;
     const timeline = startDay(api, {
       say: (req) => sayingOnDay?.(req) ?? null,
-      tick: (req) => ticking?.(req) ?? null,
+      habitBar: (habit, plan) => planBar?.(habit, plan),
       reveal: (item) => { panel.reveal(item); },
       jump: (id) => { refs.jump?.(id); },
       editorHasFocus: () => editorView?.hasFocus() ?? false,
@@ -232,7 +231,6 @@ async function start(): Promise<void> {
       return r;
     };
     sayingOnDay = onDay((req: PlanSayRequest) => api.sayOnDay(req));
-    ticking = onDay((req: PlanTickRequest) => api.tick(req));
     follow.api = api;
     follow.act = (req) => acting?.(req);
     follow.jump = (id) => refs.jump?.(id) ?? false;
@@ -261,6 +259,7 @@ async function start(): Promise<void> {
         panel.show(r.panel);
         win.takeIn(r.parent, r.rows);
         habitMarks.check();
+        if (req.plan) void timeline.refresh(); // done from a slot: ticked there now
         return 'ok';
       },
       editorHasFocus: () => editor.view.hasFocus(),
@@ -278,6 +277,7 @@ async function start(): Promise<void> {
       answer: (nudge, what) => { void api.answerNudge({ nudge, what }); }, // step 42: nothing on the page changes
     });
     openBar = (id) => habitBar.open(id);
+    planBar = (habit, plan) => habitBar.open(habit, undefined, plan);
     api.onNudge((n) => habitBar.open(n.habit, n.nudge)); // step 42: a reminder
     habits.bar = openBar;
     // Step 23 (decided at its review): an answer taken back. Saved first, as

@@ -386,6 +386,11 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
   // scrolled to.
   const viewOf = (): PanelView => (s.panelView === 'day' && day?.has() ? 'day' : 'items');
   let view: PanelView = viewOf();
+  // As it was left, from the start: opened on the timeline, the timeline is what shows (found at
+  // acceptance: only the items were shown, the timeline left hidden, so the panel was empty and 今天
+  // hid it).
+  rows.hidden = view !== 'items';
+  if (day) day.el.hidden = view !== 'day';
   const scrolled: Record<PanelView, number> = { items: 0, day: 0 };
   const active = () => (view === 'day' && day ? day.el : rows);
   const showView = (laidOut: boolean) => {

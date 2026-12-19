@@ -74,8 +74,9 @@ test('a slot block stays at the top level: no indent puts it inside a block', ()
 });
 
 // Steps 47 and 48: what main gives the timeline, and what it takes from it.
-import { handInPlan, lastLseq, markHabit } from '@wastebook/core';
-import { readDay, sayOnDay, tickOnDay } from '../src/plan.ts';
+import { handInPlan, lastLseq, markHabit, plainText } from '@wastebook/core';
+import { readDay, sayOnDay } from '../src/plan.ts';
+import { doneHabit } from '../src/habits.ts';
 import { buttonDay, topWords, underWay } from '../src/renderer/timeline.ts';
 import { tagOf } from '../src/renderer/kinds.ts';
 
@@ -114,21 +115,30 @@ test('a day as the timeline shows it: the version, every slot, the habits ticked
   assert.ok(d.slots[0]!.said.every((w) => store.get(store.get(w.id)!.parentId!)?.kind === 'plan_slot'), 'each the block itself, under a slot block');
 });
 
-test('写一句 and a tick from the page: only these shapes reach core; refused with a reason the page words', () => {
+test('写一句 from the page, and a habit done on the bar opened from a slot: only these shapes reach core; refused with a reason', () => {
   const { store, h, slots } = planned();
   const said = sayOnDay(store, { day: '2026-12-19', slot: slots[0]!.slot, words: '做完了' }, T);
   assert.ok(said.ok && said.parent === null && said.rows.length === 2 && said.rows[0]!.type?.kind === 'plan_slot' && said.rows[1]!.depth === 1);
   const again = sayOnDay(store, { day: '2026-12-19', slot: slots[0]!.slot, words: '再一句' }, T);
   assert.ok(again.ok && again.parent === said.rows[0]!.id && again.rows.length === 1);
-  const ticked = tickOnDay(store, { day: '2026-12-19', slot: slots[0]!.slot, habit: h.id }, T);
-  assert.ok(ticked.ok && ticked.rows[0]!.type?.kind === 'habit_log');
+  // The bar opened from a slot (at acceptance: a press alone ticked it): 做了 names the slot, and the log is the plan's.
+  const plan = { day: '2026-12-19', slot: slots[0]!.slot };
+  const done = doneHabit(store, { habit: h.id, plan, words: '在电梯里' }, T);
+  assert.ok(done.ok && done.rows[0]!.type?.kind === 'habit_log');
+  const log = store.get(done.ok ? done.rows[0]!.id! : '')!;
+  assert.deepEqual([log.props.by, log.props.amount, plainText(log.content)], ['plan', 10, '在电梯里'], 'the plan\'s, the slot\'s amount, the words said on the bar');
+  const more = doneHabit(store, { habit: h.id, plan, amount: 15 }, T + 1);
+  assert.equal(more.ok && store.get(more.rows[0]!.id!)!.props.amount, 15, 'as much as said on the bar');
+  assert.deepEqual(doneHabit(store, { habit: h.id, plan: { ...plan, slot: slots[2]!.slot } }, T), { ok: false, reason: 'changed' }, 'a slot that does not take it along');
+  assert.deepEqual(doneHabit(store, { habit: h.id, plan: { day: '2026-12-20', slot: slots[0]!.slot } }, T), { ok: false, reason: 'changed' }, 'only today');
+  for (const bad of [{ habit: h.id, plan: { day: '2026-12-19' } }, { habit: h.id, plan: { ...plan, extra: 1 } }, { habit: h.id, plan: { day: '19 号', slot: plan.slot } }, { habit: h.id, plan: 'x' }, { habit: h.id, nudge: 'n', plan }]) {
+    assert.deepEqual(doneHabit(store, bad, T), { ok: false, reason: 'request' }, JSON.stringify(bad).slice(0, 80));
+  }
   for (const bad of [null, [], { day: '2026-12-19', slot: slots[0]!.slot }, { day: '19 号', slot: null, words: 'x' }, { day: '2026-12-19', slot: 'x', words: 'x' },
     { day: '2026-12-19', slot: null, words: 'x'.repeat(100_000) }, { day: '2026-12-19', slot: null, words: 'x', extra: 1 }]) {
     assert.deepEqual(sayOnDay(store, bad, T), { ok: false, reason: 'request' }, JSON.stringify(bad)?.slice(0, 60));
   }
   assert.deepEqual(sayOnDay(store, { day: '2026-12-19', slot: null, words: ' ' }, T), { ok: false, reason: 'words' });
-  assert.deepEqual(tickOnDay(store, { day: '2026-12-19', slot: slots[2]!.slot, habit: h.id }, T), { ok: false, reason: 'habit' });
-  assert.deepEqual(tickOnDay(store, { day: '2026-12-19', slot: slots[0]!.slot, habit: 'x' }, T), { ok: false, reason: 'request' });
 });
 
 test('the timeline\'s words: the slot under way and its minutes left, the next one, the button; a slot block\'s tag', () => {

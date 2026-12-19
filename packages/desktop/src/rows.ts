@@ -407,7 +407,8 @@ export const BAR_DAYS = 7;
 export type HabitBar = { id: string; name: string; type: HabitType; done: number; today: string; days: number[] };
 
 /** Step 41: 做了 on the bar: which habit, how many (optional, the habit's range), and the line's words (optional, at most WORDS_MAX). Step 42: on a reminder's bar, the nudge it answers. */
-export type HabitDoneRequest = { habit: string; nudge?: string; amount?: number; words?: string };
+/** Step 47 (at acceptance): `plan`, opened from a slot on the timeline: the log is the plan's. */
+export type HabitDoneRequest = { habit: string; nudge?: string; amount?: number; words?: string; plan?: { day: string; slot: string } };
 
 /** Step 42: a reminder: the nudge written when its bar came up, and its habit. */
 export type Nudge = { nudge: string; habit: string };
@@ -451,8 +452,6 @@ export type DayPlan = {
 
 /** Step 48: 写一句 on a slot (`slot` its code) or the whole day (`slot` null). */
 export type PlanSayRequest = { day: string; slot: string | null; words: string };
-/** Step 48: a habit a slot takes along, ticked. */
-export type PlanTickRequest = { day: string; slot: string; habit: string };
 /** What it did: the rows at the bottom of the page (as an answer's), the panel and the day now; or why not (core's PlanActError, or a request it could not read). */
 export type PlanActResult =
   | { ok: true; parent: string | null; rows: PageRow[]; panel: Panel; day: DayPlan }

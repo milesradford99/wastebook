@@ -2,7 +2,7 @@
 // timeline shows of a day, read from core's plan tables and the user's slot
 // blocks; 写一句 and a habit ticked, written through core; and the watch
 // that tells the page a new version came in (`plan:changed`).
-import { BLOCK_ID, dayKey, dayOk, nowHM, planDays, planOf, planTicks, plainText, PlanActError, said, sayOnPlan, systemZone, tickOnPlan, type Store } from '@wastebook/core';
+import { BLOCK_ID, dayKey, dayOk, nowHM, planDays, planOf, planTicks, plainText, PlanActError, said, sayOnPlan, systemZone, type Store } from '@wastebook/core';
 import { toRow } from './page.ts';
 import { itemTitles } from './panel.ts';
 import { WORDS_MAX, type DayPlan, type DaySaid, type DaySlot, type PlanActResult } from './rows.ts';
@@ -67,20 +67,6 @@ export function sayOnDay(store: Store, req: unknown, now = Date.now()): Omit<Ext
       : { ok: true, parent: w.slotBlock.id, rows: [toRow({ block: w.block, depth: 1 })] };
   } catch (e) {
     if (e instanceof PlanActError) return { ok: false, reason: e.reason };
-    throw e;
-  }
-}
-
-/** A habit ticked on the timeline (step 48): `{ day, slot, habit }`. The log it put at the bottom of the page. */
-export function tickOnDay(store: Store, req: unknown, now = Date.now()): Omit<Extract<PlanActResult, { ok: true }>, 'panel' | 'day'> | Extract<PlanActResult, { ok: false }> {
-  const r = req as Record<string, unknown> | null;
-  if (typeof r !== 'object' || r === null || Array.isArray(r) || !only(r, 'day', 'slot', 'habit') || typeof r.day !== 'string' || !dayOk(r.day)
-    || !id(r.slot) || !id(r.habit)) return { ok: false, reason: 'request' };
-  try {
-    return { ok: true, parent: null, rows: [toRow({ block: tickOnPlan(store, { day: r.day, slot: r.slot, habit: r.habit }, now), depth: 0 })] };
-  } catch (e) {
-    if (e instanceof PlanActError) return { ok: false, reason: e.reason };
-    if ((e as Error).name === 'NotFoundError' || (e as Error).name === 'HabitError') return { ok: false, reason: 'habit' };
     throw e;
   }
 }

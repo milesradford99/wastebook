@@ -83,7 +83,7 @@ test('the window shows the bottom of the page in an editor, nested, and the page
   assert.equal(seen.atBottom, true, 'opens at the bottom, where you left off');
   assert.equal(seen.focusedAtOpen, true, 'ready to type at once');
   assert.equal(seen.notice, '', 'nothing to warn about');
-  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'habits', 'setHabit', 'day', 'onPlan', 'sayOnDay', 'tick', 'habitBar', 'doneHabit', 'onNudge', 'answerNudge', 'onSettings', 'onCommand', 'onInsertImage'] });
+  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'habits', 'setHabit', 'day', 'onPlan', 'sayOnDay', 'habitBar', 'doneHabit', 'onNudge', 'answerNudge', 'onSettings', 'onCommand', 'onInsertImage'] });
 });
 
 test('typing goes into the line; Enter at the end starts a new block below', { skip }, async () => {
@@ -553,7 +553,7 @@ test('in development the window loads the page from Vite\'s server; when the pag
     assert.equal(seen.urlAtEnd, url, 'and went nowhere else, not even elsewhere on the dev server');
     assert.equal(seen.rows.at(-1)!.text, '第 4 句，刷新前刚打的', 'after the reload, it is on the page: it was saved as the page went');
     assert.equal(seen.db.at(-1), '第 4 句，刷新前刚打的');
-    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'habits', 'setHabit', 'day', 'onPlan', 'sayOnDay', 'tick', 'habitBar', 'doneHabit', 'onNudge', 'answerNudge', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
+    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'habits', 'setHabit', 'day', 'onPlan', 'sayOnDay', 'habitBar', 'doneHabit', 'onNudge', 'answerNudge', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
     assert.deepEqual(seen.logs.filter((l) => /Content.Security.Policy|Refused/i.test(l)), [], 'nothing the CSP had to refuse');
   } finally {
     await server.close();
@@ -2200,7 +2200,7 @@ test('step 42: reminders: the bar comes up by itself, for the habit with the mos
   assert.match(rows.at(-1)!.text, /提醒了才喝/);
 });
 
-test('steps 47 and 48: 今天 shows the day\'s timeline in the panel\'s place and back to 事项, each its own; slots as rows, as tall as what they hold, why shown and folded by its chevron; a habit pressed is ticked; 写一句 writes a slot block at the bottom with the words under it, shown under the slot', { skip }, async () => {
+test('steps 47 and 48: 今天 shows the day\'s timeline in the panel\'s place and back to 事项, each its own; slots as rows, as tall as what they hold, why shown and folded by its chevron; a habit pressed opens the habit bar, 做了 there ticks it; 写一句 writes a slot block at the bottom with the words under it, shown under the slot', { skip }, async () => {
   const { db, store } = scratch();
   // A zone where it is about noon now, so the slots stand round now whenever the test runs.
   const off = 12 - new Date().getUTCHours();
@@ -2226,10 +2226,13 @@ test('steps 47 and 48: 今天 shows the day\'s timeline in the panel\'s place an
     const slot = document.querySelector('.dslot'); const head = slot.querySelector('.dhead').getBoundingClientRect(); const title = slot.querySelector('.title').getBoundingClientRect();
     const habits = slot.querySelector('.dhabits').getBoundingClientRect(); const why = slot.querySelector('.dwhy').getBoundingClientRect(); const list = document.querySelector('.pane .list').getBoundingClientRect();
     const under = document.querySelector('.dslot.under');
-    return { textLeft: Math.round(t.left - l.left), titleLeft: Math.round(title.left - l.left), headHeight: Math.round(head.height), lineHeight: Math.round(l.height),
+    const ink = (e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().left; };
+    const time = ink(slot.querySelector('.dhead .label')); const underTime = ink(under.querySelector('.dhead .label'));
+    return { textLeft: Math.round(ink(document.querySelector('.dcur')) - time), timesEdge: [Math.round(underTime - time)], titleLeft: Math.round(title.left - l.left), headHeight: Math.round(head.height), lineHeight: Math.round(l.height),
       habitsBelow: habits.top >= head.bottom - 1, whyBelow: why.top >= habits.bottom - 1, why: [...document.querySelectorAll('.dwhy')].map((x) => x.textContent),
       starts: [...document.querySelectorAll('.dhead .label')].map((x) => x.textContent), under: under?.querySelector('.label').textContent ?? null,
-      underIn: !!under && under.getBoundingClientRect().top >= list.top && under.getBoundingClientRect().bottom <= list.bottom }; })()`;
+      underIn: !!under && under.getBoundingClientRect().top >= list.top && under.getBoundingClientRect().bottom <= list.bottom,
+      nowMark: !!under && !!under.querySelector(':scope > .dnowmark') && under.firstElementChild?.classList.contains('dhead') && getComputedStyle(under, '::after').content !== 'none' }; })()`;
   const whyShown = `!!document.querySelector('.dslot.under .dwhy')`;
   const seen = await open(db, [
     { read: width },
@@ -2237,7 +2240,10 @@ test('steps 47 and 48: 今天 shows the day\'s timeline in the panel\'s place an
     { tap: '.tool.count.itemsbtn' }, { read: state },
     { tap: '.tool.count.itemsbtn' }, { read: state },
     { tap: '.daybtn' }, { read: state },
+    // A habit pressed: the habit bar, as from the panel (at acceptance: a press alone ticked it); 做了 there.
     { tap: '.dslot .dhabit[role="button"]' },
+    { read: `[...document.querySelectorAll('.dhabit')].map((x) => x.className)` },
+    { habitBar: { press: '做了' } },
     { read: `[...document.querySelectorAll('.dhabit')].map((x) => x.className)` },
     // 写一句 at a slot's right end under the pointer, as an item's: the pointer on the slot first.
     { tap: '.dslot.under .dhead', dx: 300 }, { tap: '.dslot.under .act' }, { type: '压到一页了' }, { key: 'Enter' }, { wait: 300 },
@@ -2247,26 +2253,42 @@ test('steps 47 and 48: 今天 shows the day\'s timeline in the panel\'s place an
     { read: `document.querySelectorAll('.dslot.under .row.after').length` },
     { tap: '.dslot.under .chev' }, { read: whyShown },
   ]) as Seen & { reads: unknown[]; settingsFile: { panelView?: string } | null };
-  const [w0, inDay, geo, w1, inItems, hidden, back, ticked, said, foldedWhy, foldedWords, openWhy] = seen.reads as [number, Record<string, unknown>, Record<string, unknown>, number, Record<string, unknown>, Record<string, unknown>, Record<string, unknown>, string[], string[], boolean, number, boolean];
+  const [w0, inDay, geo, w1, inItems, hidden, back, notYet, ticked, said, foldedWhy, foldedWords, openWhy] = seen.reads as [number, Record<string, unknown>, Record<string, unknown>, number, Record<string, unknown>, Record<string, unknown>, Record<string, unknown>, string[], string[], string[], boolean, number, boolean];
   assert.equal(w0, w1, '今天 keeps its width whatever it says');
   assert.deepEqual([inDay.day, inDay.rows, inDay.dayPressed, inDay.itemsPressed], [true, false, 'true', 'false'], '今天: the timeline in the panel\'s place');
   assert.match(String(inDay.button), /^今天999分今天\d+分$/, 'in a slot: its minutes left (the widest it says is there, unseen)');
   assert.match(String(inDay.top), /^10:00–13:30 改简历 · 还剩 \d+ 分$/);
   assert.ok(Number(inDay.pane) > LINE, 'it shows');
-  assert.deepEqual([geo.textLeft, geo.titleLeft], [0, 0], 'its words and its slots\' titles start where the page\'s text starts');
+  assert.equal(geo.textLeft, 0, 'its top line starts where the times start (asked for at acceptance)');
+  assert.deepEqual(geo.timesEdge, [0], 'a time on its ground (now) starts where the others do');
+  assert.equal(geo.titleLeft, 0, 'its slots\' titles start where the page\'s text starts');
   assert.equal(geo.headHeight, geo.lineHeight, 'a slot\'s line is a page line, however long the slot');
   assert.deepEqual([geo.habitsBelow, geo.whyBelow], [true, true], 'the habits on a line of their own, why under them');
   assert.deepEqual(geo.why, ['周五前要交', '饭点', '每天半小时'], 'why shows without a press');
   assert.deepEqual(geo.starts, ['10:00', '13:30', '15:00'], 'each slot\'s start where a tag hangs');
   assert.equal(geo.under, '10:00', 'the slot under way');
   assert.ok(geo.underIn, 'in sight');
+  assert.equal(geo.nowMark, true, 'on its own ground, now a line in it, below its title\'s line');
   assert.deepEqual([inItems.day, inItems.rows, inItems.dayPressed, inItems.itemsPressed], [false, true, 'false', 'true'], '事项: the items, in the same place');
   assert.equal(hidden.pane, 0, '事项 again: hidden');
   assert.deepEqual([back.day, back.dayPressed], [true, 'true'], '今天 again: the timeline');
-  assert.deepEqual(ticked, ['dhabit ticked'], 'pressed: ticked');
+  assert.deepEqual(notYet, ['dhabit'], 'pressed: not done yet');
+  const bar = (seen as unknown as { habitBars: ({ amount: string | null } | null)[] }).habitBars[0];
+  assert.equal(bar?.amount, '10', 'the habit bar, with the slot\'s amount');
+  assert.deepEqual(ticked, ['dhabit ticked'], '做了 on the bar: ticked on the timeline, the plan\'s');
   assert.deepEqual(said, ['压到一页了', '再看一遍'], 'both words under 改简历, as blocks');
   assert.deepEqual([foldedWhy, foldedWords, openWhy], [false, 0, true], 'the chevron folds why and the words, and opens them');
   assert.deepEqual(seen.db.slice(-4), ['{did} ', '{slot 10:00–13:30} 改简历', '  压到一页了', '  再看一遍'], 'a log, then the slot block at the bottom with both words under it');
   assert.equal(seen.settingsFile?.panelView, 'day', 'kept on this computer');
   assert.deepEqual(seen.logs, []);
+  // Opened again, as it was left: the timeline shows (found at acceptance: the panel came up empty, the
+  // timeline still hidden, and a press on 今天 hid it); a press hides it, another shows it.
+  const again = await open(db, [{ read: state }, { tap: '.daybtn' }, { read: state }, { tap: '.daybtn' }, { read: state }]) as Seen & { reads: Record<string, unknown>[] };
+  const [left, pressed, back2] = again.reads;
+  assert.deepEqual([left!.day, left!.rows, left!.dayPressed], [true, false, 'true'], 'opened on the timeline, as left');
+  assert.ok(Number(left!.pane) > LINE, 'with the timeline in it');
+  assert.equal(pressed!.pane, 0, '今天 on the timeline: hidden');
+  assert.deepEqual([back2!.day, back2!.dayPressed], [true, 'true'], '今天 again: the timeline');
+  assert.ok(Number(back2!.pane) > LINE);
+  assert.deepEqual(again.logs, []);
 });

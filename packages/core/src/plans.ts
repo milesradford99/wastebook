@@ -358,12 +358,13 @@ export function sayOnPlan(store: Store, r: { day: string; slot: string | null; w
 }
 
 /**
- * A habit a slot takes along, ticked on the timeline (step 48, ADR 0007
- * decision 5): a log `by: 'plan'`, as much as the slot says, else the
- * habit's usual. Only today, and only a habit the slot (of today's newest
+ * A habit a slot takes along, done from the timeline (step 48, ADR 0007
+ * decision 5; at acceptance, through the habit bar as everywhere else): a
+ * log `by: 'plan'`, as much as said on the bar, else as the slot says, else
+ * the habit's usual, with the words said on the bar. Only today, and only a habit the slot (of today's newest
  * version) takes along.
  */
-export function tickOnPlan(store: Store, r: { day: string; slot: string; habit: string }, now: number = Date.now()): Block {
+export function tickOnPlan(store: Store, r: { day: string; slot: string; habit: string; amount?: number; words?: string }, now: number = Date.now()): Block {
   const zone = store.timeZone() ?? systemZone();
   if (r.day !== dayKey(now, zone)) throw new PlanActError('day', 'only today\'s plan is ticked');
   const slot = planOf(store, r.day)?.slots.find((s) => s.slot === r.slot);
@@ -371,8 +372,8 @@ export function tickOnPlan(store: Store, r: { day: string; slot: string; habit: 
   const take = slot.habits.find((x) => x.habit === r.habit);
   if (!take) throw new PlanActError('habit', 'not a habit this slot takes along');
   const h = store.get(r.habit);
-  const amount = take.amount ?? h?.props.amount;
-  return markHabit(store, r.habit, { by: 'plan', now, ...(amount !== undefined ? { amount } : {}) });
+  const amount = r.amount ?? take.amount ?? h?.props.amount; // as said on the bar, else the slot's, else the habit's
+  return markHabit(store, r.habit, { by: 'plan', now, ...(amount !== undefined ? { amount } : {}), ...(r.words !== undefined ? { words: r.words } : {}) });
 }
 
 /** Every day that has a plan, oldest first (the timeline's ‹ and ›). */

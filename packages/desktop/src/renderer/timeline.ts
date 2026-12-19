@@ -21,19 +21,22 @@
 // an item's quote; what the user wrote on it, each a block on a thread from
 // its start, as an item's blocks (a press goes to the block). Why and the
 // words show unless folded by the chevron after the title (until the app
-// closes). The slot under way has its start in the warn colour, the page's
-// slot tag's; slots that ended are grey; between slots, now is a line.
+// closes). The slot under way stands out on a ground of the warn colour, the
+// page's slot tag's, its start in it too, and now is a line across it,
+// between its lines, about as far down as the slot has gone by (asked for at acceptance); slots that
+// ended are grey; between slots, now is a line with its time.
 //
 // Step 48: 写一句 (a slot's, or the day's) grows, under the last of its words,
 // the block it will write, as an item's does on the panel: a dot, the field,
 // the time. Enter, or the focus leaving it with words in it, writes a slot
 // block at the bottom of the page and the words under it (main.ts takes the
-// rows in); Escape lets it go. A habit it takes along, pressed, is ticked
-// (a log `by: plan`): no bar. A slot's title, when it is for an item, goes
+// rows in); Escape lets it go. A habit it takes along, pressed, opens the
+// habit bar for it, as a habit's row on the panel does (asked for at
+// acceptance: a press alone ticked it); 做了 there is the plan's (`by: plan`). A slot's title, when it is for an item, goes
 // to that item on the 事项 panel.
 //
 // Everything is text, never HTML.
-import { WORDS_MAX, type DayPlan, type DaySaid, type DaySlot, type PlanActResult, type PlanSayRequest, type PlanTickRequest } from '../rows.ts';
+import { WORDS_MAX, type DayPlan, type DaySaid, type DaySlot, type PlanActResult, type PlanSayRequest } from '../rows.ts';
 import { dayName, dayOf, timeOf, whenOf } from './clock.ts';
 import { icon, PATHS } from './icons.ts';
 
@@ -41,7 +44,8 @@ export type DayApi = { day(day?: string): Promise<DayPlan>; onPlan(fn: () => voi
 export type DayActs = {
   /** Write it: what the page holds saved first, then main; the rows taken in, the panel shown. The result, or null while an input method composes (written once it is done). */
   say(req: PlanSayRequest): PlanActResult | null;
-  tick(req: PlanTickRequest): PlanActResult | null;
+  /** A habit a slot takes along, pressed: the habit bar for it, as from the panel's 习惯, 做了 there the plan's (at acceptance: a press alone wrote it). */
+  habitBar(habit: string, plan: { day: string; slot: string; amount?: number }): void;
   reveal(item: string): void;
   /** A press on words the user wrote: to that block on the page. */
   jump(id: string): void;
@@ -307,6 +311,16 @@ export function startDay(api: DayApi, acts: DayActs): {
         if (s.why) box.append(el('div', 'quote whole dwhy', s.why));
         box.append(...wordRows(s.said));
       }
+      if (u?.slot === s) {
+        // Now, inside the slot under way: between two of its lines, about as far down them as the slot
+        // has gone by, never under its title's line and never through words (put at the very spot, it
+        // struck a line through).
+        const kids = [...box.children];
+        const k = Math.min(kids.length, Math.max(1, Math.round(((m - x) / Math.max(1, y - x)) * kids.length)));
+        const line = el('div', 'dnowmark');
+        line.setAttribute('aria-label', `现在 ${now}`);
+        if (k < kids.length) box.insertBefore(line, kids[k]!); else box.append(line);
+      }
       list.append(box);
     });
     if (!nowShown) list.append(nowRow(now));
@@ -351,8 +365,9 @@ export function startDay(api: DayApi, acts: DayActs): {
     if (item) { acts.reveal(item.dataset.item!); return; }
     const h = t.closest<HTMLElement>('.dhabit[role="button"]');
     if (h && box) {
-      const r = acts.tick({ day: shown.day, slot: box.dataset.slot!, habit: h.dataset.habit! });
-      if (r?.ok) show(r.day);
+      const s = shown.slots.find((x) => x.slot === box.dataset.slot);
+      const take = s?.habits.find((x) => x.habit === h.dataset.habit);
+      acts.habitBar(h.dataset.habit!, { day: shown.day, slot: box.dataset.slot!, ...(take?.amount !== undefined ? { amount: take.amount } : {}) });
       return;
     }
     const w = t.closest<HTMLElement>('.row[data-id]');
