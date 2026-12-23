@@ -87,8 +87,7 @@ sequenceDiagram
 ## 运行测试
 
 ```bash
-npm run typecheck
-npm test
+npm run check
 ```
 
-窗口测试会拉起一个真实窗口模拟点击和输入。CI 在虚拟屏上跑它（`window` 那一项），以 CI 的结果为准；没有图形界面的 Linux 上直接跑 `npm test` 会跳过这部分。
+它看改了哪些文件，再决定跑什么。窗口测试会拉起一个真实窗口模拟点击和输入，不在其中：CI 在虚拟屏上跑它（`window` 那一项），以 CI 的结果为准；要在本机全跑，用 `npm run test:window`。

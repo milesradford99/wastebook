@@ -1,0 +1,3 @@
+#!/bin/sh
+# Turned on by npm install (package.json, prepare). No Node, or a crash: no commit.
+exec node scripts/secrets.ts

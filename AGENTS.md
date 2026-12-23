@@ -5,9 +5,10 @@ Wastebook: one endless page to write everything on. `packages/core` (SQLite stor
 ## Commands
 
 - `npm install` once. The Electron binary downloads on first use.
-- `npm test`: every package's tests (`node --test`). While working, run only the files the change touches (`node --test packages/desktop/test/save.test.ts`); the whole of it once before each commit. The three random-editing tests run 50 rounds; `WASTEBOOK_RANDOM=full` runs all 200 (CI on main, and before `npm run package`).
-- The window tests (`packages/desktop/test/window.test.ts`) open a real window. CI runs them on every push (job `window`, a virtual screen); that run counts. Run them yourself only for a change to the page or the main process you want to see before pushing, by name: `--test-name-pattern`. On Linux: `ELECTRON_DISABLE_SANDBOX=1 xvfb-run -a -s "-screen 0 1600x1200x24" node --test packages/desktop/test/window.test.ts`.
-- `npm run typecheck`: `tsc` for Node and for the page. Node runs `.ts` without checking types, so a test can pass with a type error. Run it before each commit.
+- `npm run check` before each commit: it looks at what changed and runs what that needs (documents: their links; code: the typecheck and the ordinary tests, about 40 s). Once it has passed, do not run it again until something changes.
+- While working, run only the tests the change touches: `node --test packages/desktop/test/save.test.ts`.
+- A change to the page or the main process goes through a pull request, merged once its CI passes: CI runs the window tests, which open a real window and take minutes, and its run counts. To see one yourself: `node --test --test-name-pattern="<its name>" packages/desktop/test/window.test.ts`.
+- `npm test` is the ordinary tests, `npm run typecheck` is `tsc` (Node runs `.ts` without checking types), `npm run test:window` is every window test. The random-editing tests run 50 rounds; `WASTEBOOK_RANDOM=full` runs all 200 (CI on main, and before `npm run package`).
 - `npm run dev`: the app with the page hot-reloading (main-process changes need a restart). `npm run desktop`: the same on the built page. `npm run package`: `packages/desktop/dist/Wastebook.app`.
 - `npm run -s wb -- <command>`: the dev CLI; `wb help` describes it (it is also what agents read, step 18d).
 - Data: `.local/dev.db` from the repo; `WASTEBOOK_DB` overrides; tests always use a temp file.
@@ -22,7 +23,7 @@ Wastebook: one endless page to write everything on. `packages/core` (SQLite stor
 - Never change the schema except by appending to `MIGRATIONS` (`packages/core/src/store.ts`). Try a new migration on a database made by the last packaged version.
 - Never write `blocks` except through `Store`: triggers refuse it. Never retry a `ConflictError` by re-reading the rev and overwriting.
 - Never let the page (`packages/desktop/src/renderer/`) import `@wastebook/core`, not even for types, or set `innerHTML` from data. Keep the preload surface narrow.
-- Never commit a key, token or password, in code, fixtures, logs, docs or commit messages: the repo is public. Code reads keys at runtime (environment variables, the macOS Keychain). Read `git diff --cached` for one before each commit; push protection is only a backstop. A key that was committed is leaked: revoke it first, then clean up.
+- Never commit a key, token or password, in code, fixtures, logs, docs or commit messages: the repo is public. Code reads keys at runtime (environment variables, the macOS Keychain). Read `git diff --cached` for one before each commit; a git hook stops a commit that looks like it has one (`scripts/secrets.ts`; never go round it with `--no-verify`). Both the hook and push protection are only backstops. A key that was committed is leaked: revoke it first, then clean up.
 
 If a check or rule can't be met honestly, stop and report what fails, with the numbers. Never loosen a test, a tolerance, a pinned hash or a trigger to get past it. A stop report is a finished run.
 
