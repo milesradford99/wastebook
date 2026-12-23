@@ -2,7 +2,20 @@
 
 按时间倒序排列。所有版本均兼容上一个版本的数据。
 
-## 0.18.10 · 2026-12-19（试用版，还没合进主干）
+## 0.19.0 · 2026-12-23
+
+第一个可以直接下载的版本（Apple 芯片的 Mac）。没有经过 Apple 公证，第一次打开要在“系统设置 → 隐私与安全性”里点“仍要打开”。
+
+- 英文界面：设置里多了“语言”，跟随系统、中文或 English。以前就在用的，升级后仍是中文。
+- 设置最下面多了“已删除”：删掉的块可以恢复，也可以永久删除。永久删除后，字从数据文件里清掉，不能撤销；升级前的自动备份里可能还有，要自己删。
+- 菜单栏 File → 导出…：整本导出成 Markdown，一天一个文件，图片也在里面。
+- 命令行多了 `wb erase` 和 `wb export`。装给 agent 的 `wb` 不能用 `wb erase`。
+- 从源码打包：刚克隆下来就能用，不用先跑别的命令。
+- 数据版本升到 16：第一次打开时先自动备份，再升级；升级后 0.18.10 打不开这份数据。
+
+**In English:** the first version you can download (Apple silicon). The app is now in English as well as Chinese; deleted blocks can be restored or erased for good; the whole notebook exports to Markdown. It isn't notarized by Apple: the first time, allow it in System Settings → Privacy & Security → Open Anyway. The data moves to version 16, after an automatic backup; 0.18.10 can't open it afterwards.
+
+## 0.18.10 · 2026-12-19
 
 - 一天的计划：让 agent（比如 Claude Code）帮你排一天，它用 `wb plan context` 读你的笔记、事项、微习惯和你对计划说过的话，排好用 `wb plan done` 交进来；临时有事可以从现在起重排一版。
 - 顶栏"事项"左边多一个"今天"：在一格里时写着这一格还剩几分。按它，面板换成今天的时间轴，再按"事项"换回来，两边各记各的高度。
