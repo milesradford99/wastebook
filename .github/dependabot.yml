@@ -1,0 +1,16 @@
+# Weekly pull requests for newer versions. Nothing merges by itself.
+version: 2
+updates:
+  # The actions are pinned to a commit: this is what keeps the pins from going stale.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      # Tiptap's packages only work at one and the same version.
+      tiptap:
+        patterns: ['@tiptap/*']
