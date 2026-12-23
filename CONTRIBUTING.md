@@ -28,14 +28,15 @@ npm run dev
 
 `npm run demo` 会加载一份示例笔记（`packages/desktop/demo-notes.ts`），README 中的截图就是用它生成的。
 
-提交前请运行类型检查和测试：
+提交前请运行：
 
 ```bash
-npm run typecheck
-npm test
+npm run check
 ```
 
-其中真窗口测试（`packages/desktop/test/window.test.ts`）在没有图形界面的 Linux 上会跳过；CI 会在虚拟屏上跑它，以 CI 的结果为准。
+它会看你改了什么，再决定跑什么：只改文档就查链接，改了代码就跑类型检查和普通测试（约 40 秒）。真窗口测试比较慢，开 PR 后由 CI 跑，以 CI 的结果为准。
+
+`npm install` 会顺便打开一个 git 钩子：提交里如果有像密钥的内容，会拦下来，并告诉你在哪个文件的哪一行。
 
 ### 动手前建议先读
 

@@ -10,7 +10,9 @@
     "node": ">=24.0.0"
   },
   "scripts": {
-    "test": "node --test --test-reporter=spec 'packages/*/test/**/*.test.ts'",
+    "check": "node scripts/check.ts",
+    "test": "node --test --test-reporter=spec 'packages/*/test/**/!(window).test.ts' 'scripts/*.test.ts'",
+    "test:window": "node --test --test-reporter=spec packages/desktop/test/window.test.ts",
     "typecheck": "tsc -p . && tsc -p packages/desktop/src/renderer",
     "wb": "node packages/cli/src/main.ts",
     "desktop": "npm run -s build:renderer && electron packages/desktop",
@@ -18,7 +20,8 @@
     "demo": "node packages/desktop/demo.ts",
     "perf": "node packages/desktop/perf.ts",
     "build:renderer": "vite build --config packages/desktop/vite.config.ts",
-    "package": "node packages/desktop/package.ts"
+    "package": "node packages/desktop/package.ts",
+    "prepare": "git config core.hooksPath .githooks || true"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",
