@@ -4,7 +4,7 @@
 
 # Wastebook
 
-**One endless page for everything. AI picks out what's still open, and every item points back to your own words.**
+**A journal for yourself. Thoughts, moments and half-finished questions all go on one page;<br>AI finds the things to do among them, in your own words.**
 
 [![CI](https://github.com/milesradford99/wastebook/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/milesradford99/wastebook/actions/workflows/ci.yml)
 ![macOS](https://img.shields.io/badge/macOS-only-lightgrey?style=flat)
@@ -13,9 +13,9 @@
 
 [Download](#install) · [简体中文](README.md)
 
-<img src="docs/assets/demo-en.gif" width="760" alt="Animation: three lines are written; “tidy up my notes” is typed in Claude Code; two items appear on the panel, each with the lines it came from; Done is pressed, with the words “told him: one more year”, which land in the notes.">
+<img src="docs/assets/demo-en.gif" width="760" alt="Animation: four lines are written, among them something worked out on a run, a basket of persimmons and ten minutes on the balcony. “Tidy up my notes” is typed in Claude Code; two items appear, each with the lines it came from. Then “plan the rest of my day”; a timeline appears, each slot saying why.">
 
-<sub>Write a few lines, ask your agent to tidy up, and every item keeps the words it came from. (Sample data. The terminal strip is an illustration; a real review takes longer, while the agent reads.)</sub>
+<sub>Write four lines, ask your agent to tidy up, then to plan your day. (Sample data. The terminal strip is an illustration; a real review takes longer, while the agent reads.)</sub>
 
 </div>
 
@@ -24,35 +24,80 @@
 
 ## Why
 
-Note-taking usually breaks down in two places: deciding which folder or tag to use stops you from writing in the first place, and never looking back makes writing pointless.
+Most of what crosses your mind isn't a task: something a person said in a meeting, an idea that came together on a run, a question you've carried for days, your mom saying the persimmons are ripe. A to-do app has no place for it. A notes app wants a folder and a tag first, and by then you'd rather not write. What you do write, you rarely read again.
 
-Historically, merchants kept a *waste book* — a chronological log of the day's transactions, unsorted, to be posted into proper ledgers later. Wastebook follows the same idea: you just write, and **AI handles the posting**.
+Historically, merchants kept a *waste book*: a chronological log of the day, unsorted, to be posted into proper ledgers later. Wastebook follows the same idea. You just write, and **AI handles the posting**.
 
-Three things set it apart from other AI note apps:
+## What's on the page
 
-- **Everything has a source.** Under each item are the lines you wrote. Click one to go back to it.
-- **You have the last word.** Once you mark something done, the AI can't reopen it unless you write about it again. It never edits your words.
-- **It uses the agent you already have.** Claude Code or Codex. No extra subscription, no API key to paste.
+The pictures below show one person's week (sample data).
+
+### Mostly thoughts and moments
 
 <div align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/wastebook-en-dark.png">
-  <img src="docs/assets/wastebook-en-light.png" width="720" alt="The Wastebook window: a panel of open items at the top, and today's notes below.">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/journal-en-dark.png">
+  <img src="docs/assets/journal-en-light.png" width="720" alt="The page. On December 19: “Why can I only write after eleven at night?” The days after hold something worked out on a run, a dream and a basket of persimmons. On the 22nd the question is quoted, with its answer: “It’s when I’m left alone”.">
 </picture>
 </div>
+
+No titles, no tags, no deciding what kind of note this is. Your words stay in the order you wrote them. Most of them just stay: they are not turned into tasks, and the AI never edits them.
+
+When something comes clear days later, type `((` to bring the old line back and carry on from it. Here, a question from the 19th gets its answer on the 22nd.
+
+### The things to do get picked out
+
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/panel-en-dark.png">
+  <img src="docs/assets/panel-en-light.png" width="720" alt="The panel: three small habits, then “Rewrite the proposal for Sam” and “Go home at the end of the month”, each with the line it started from and the latest one. Today’s notes are below.">
+</picture>
+</div>
+
+Ask your agent to tidy up. It reads what's new and puts what you have to do, or are waiting on, on the panel. The week above has more than twenty entries; three of them became items.
+
+- **Everything has a source.** Under each item are the lines you wrote. Click one to go back to it.
+- **You have the last word.** Press *Done*, *Later* or *Drop*, or *Not an item* if it got it wrong. The AI can't reopen what you closed unless you write about it again.
+- **Your answers are notes too.** What you press and write lands on the same page, in order.
+
+### A day planned from what you've said
+
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/day-en-dark.png">
+  <img src="docs/assets/day-en-light.png" width="720" alt="The timeline: forty minutes of writing, because “It got you 800 words yesterday”; the second draft, because “He gets it tomorrow, and you asked for free mornings”, with a line written on it; now, answering messages; tickets home later, because “The persimmons are waiting”.">
+</picture>
+</div>
+
+Ask for a plan, and the agent takes what you wrote today, what's still open and your small habits, and lays out a timeline. Every slot says why.
+
+**What you say about a plan shapes the next one.** The day before, a note on the writing slot said “Keep my mornings free from now on”, so this morning is all for the proposal. A note on the run said the knee is still tight, “resting it until next week”, so there's no run.
+
+When the day changes, ask it to plan again from now.
+
+### Small habits start as a line, too
+
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/habit-en-dark.png">
+  <img src="docs/assets/habit-en-light.png" width="720" alt="Three small habits on the panel with today’s counts; along the bottom of the window, a bar with this week’s days, a one-minute timer and a Done button.">
+</picture>
+</div>
+
+Right-click any line to make it a small habit: how many times a day, how long each time. It reminds you while the app is open. Add a few words when you're done, and they join the page.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-  A["1. Write<br/>capture anything"] --> B["2. Review<br/>Claude Code reads new notes"]
-  B --> C["3. Panel<br/>todos & things you're waiting on"]
-  C -->|"one click: done, later, drop"| A
+  A["Write<br/>anything"] --> B["“Tidy up”<br/>the agent reads what's new"]
+  B --> C["Panel<br/>what's still open"]
+  C --> D["“Plan my day”<br/>timeline"]
+  C -->|"done, later, add a note"| A
+  D -->|"add a note, tick a habit"| A
 ```
 
-1. **Write**: The page opens at the bottom, ready for the next line. No folders, no tags.
-2. **Review**: Ask Claude Code to review your notes. It reads what's new, pulls out action items and things you're waiting on, and puts them on the panel — each linked back to your original notes.
-3. **Respond**: Click *done*, *later*, or *drop* (or *not an item* if the AI misclassified it). Your response is recorded back into the page, and future reviews respect it.
+It works without an agent: writing, search, references, to-dos and small habits don't need AI. With one, it uses the Claude Code or Codex you already have: no extra subscription, no API key to paste.
 
 ## Highlights
 
@@ -62,7 +107,6 @@ flowchart LR
 - **Low token cost**: Reviews are incremental — they only read what changed since the last run. On a simulated year of notes (~770,000 characters total), reviewing every other day reads about 9,600 characters on average.
 - **Local-first**: Stored in a single SQLite file. No accounts, and the app itself makes no network requests.
 - **Leave with everything, or erase it**: Export to Markdown, one file a day. Erasing removes the words from the data file, not just from view.
-- **Small habits and day plans**: Count habits and get reminders; have an agent plan your day and see it on a timeline.
 
 ## Install
 
