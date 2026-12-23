@@ -10,7 +10,7 @@
     "@wastebook/core": "*"
   },
   "devDependencies": {
-    "electron": "45.6.1",
+    "electron": "45.8.2",
     "vite": "8.4.1"
   }
 }
