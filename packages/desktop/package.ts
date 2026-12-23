@@ -9,10 +9,16 @@
 // signed ad hoc, as macOS requires of a bundle whose files changed. wb
 // (step 18d) is bundled the same way, to wb.mjs beside src/.
 //
+// Beside it, Wastebook-<version>-mac-<arch>.zip and its SHA-256: what a
+// GitHub release holds. Not signed by Apple (no developer account), so macOS
+// asks whoever downloads it to allow it once (README).
+//
 // The app's version is packages/desktop/package.json's "version".
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 
@@ -25,13 +31,19 @@ const out = join(desktop, 'dist');
 const bundle = join(out, `${NAME}.app`);
 const appDir = join(bundle, 'Contents', 'Resources', 'app');
 
+// Electron's own app. Its package downloads it the first time it is asked
+// where it is, not on npm install (Electron 42 on): ask, so that packaging
+// right after a clone works. The path is …/Electron.app/Contents/MacOS/Electron.
+const electronApp = resolve(createRequire(import.meta.url)('electron') as unknown as string, '..', '..', '..');
+if (basename(electronApp) !== 'Electron.app' || !existsSync(electronApp)) throw new Error(`no Electron.app at ${electronApp}: delete node_modules/electron and run npm install again`);
+
 // The page.
 await build({ configFile: join(desktop, 'vite.config.ts'), logLevel: 'warn' });
 
 // The app's bundle: Electron's, renamed.
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
-execFileSync('ditto', [join(desktop, '..', '..', 'node_modules', 'electron', 'dist', 'Electron.app'), bundle]); // keeps the frameworks' symlinks
+execFileSync('ditto', [electronApp, bundle]); // keeps the frameworks' symlinks
 rmSync(join(bundle, 'Contents', 'Resources', 'default_app.asar'), { force: true });
 renameSync(join(bundle, 'Contents', 'MacOS', 'Electron'), join(bundle, 'Contents', 'MacOS', NAME));
 // The icon. icon.icns is made by hand from the two SVGs next to it: each
@@ -87,3 +99,10 @@ if (!existsSync(join(appDir, 'wb.mjs'))) throw new Error('wb was not built');
 execFileSync('codesign', ['--force', '--deep', '--sign', '-', bundle]);
 execFileSync('codesign', ['--verify', '--deep', '--strict', bundle]);
 console.log(`${bundle} (version ${version})`);
+
+// ditto, not zip: it keeps the frameworks' symlinks and the signature.
+const zip = join(out, `${NAME}-${version}-mac-${process.arch}.zip`);
+execFileSync('ditto', ['-c', '-k', '--keepParent', bundle, zip]);
+const sum = createHash('sha256').update(readFileSync(zip)).digest('hex');
+writeFileSync(`${zip}.sha256`, `${sum}  ${basename(zip)}\n`);
+console.log(zip);

@@ -50,3 +50,27 @@ jobs:
         env:
           # The runner is not root, and its Ubuntu forbids the namespaces Chromium's sandbox needs.
           ELECTRON_DISABLE_SANDBOX: '1'
+
+  # The README's own install steps, on a Mac with nothing kept from before
+  # (no npm or Electron cache): this is what someone new runs. Then the wb
+  # inside the app writes and reads a scratch database.
+  package:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm install
+      - run: npm run package
+      - name: The packaged wb runs
+        env:
+          WASTEBOOK_DB: ${{ runner.temp }}/try.db
+          ELECTRON_RUN_AS_NODE: '1'
+        run: |
+          app=packages/desktop/dist/Wastebook.app/Contents
+          "$app/MacOS/Wastebook" "$app/Resources/app/wb.mjs" add "packaged"
+          "$app/MacOS/Wastebook" "$app/Resources/app/wb.mjs" tail | grep packaged
