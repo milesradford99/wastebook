@@ -17,6 +17,7 @@ import { Plugin, TextSelection, type EditorState, type Transaction } from '@tipt
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import type { ImageType, PutImage } from '../rows.ts';
 import { IMAGE_FILE } from './doc.ts';
+import { W } from './lang.ts';
 
 /** How the page reaches the main process for images, and says what went wrong; set by main.ts. */
 export const images: { put: ((bytes: Uint8Array) => Promise<PutImage>) | null; warn: (msg: string) => void } = {
@@ -62,7 +63,7 @@ export function imageTr(state: EditorState, image: ImageType): Transaction | nul
 /** Put the image in at the caret (see imageTr). False if it could not go there. */
 export function insertImage(view: EditorView, image: ImageType): boolean {
   const tr = imageTr(view.state, image);
-  if (!tr) { images.warn('光标不在行内，无法插入图片'); return false; }
+  if (!tr) { images.warn(W.noCaretForImage); return false; }
   view.dispatch(tr);
   view.focus();
   return true;
@@ -74,7 +75,7 @@ async function bringIn(view: EditorView, files: File[]): Promise<void> {
   for (const f of files) {
     const r = await images.put(new Uint8Array(await f.arrayBuffer()));
     if (r.ok) insertImage(view, r.image);
-    else images.warn(`${f.name || '图片'}：${r.error}`);
+    else images.warn(W.imageError(f.name, r.error));
   }
 }
 
@@ -88,7 +89,7 @@ function showLarge(file: string): void {
   const box = document.createElement('div');
   box.className = 'lightbox';
   box.setAttribute('role', 'dialog');
-  box.setAttribute('aria-label', '图片');
+  box.setAttribute('aria-label', W.image);
   const img = document.createElement('img');
   img.src = url;
   img.alt = '';

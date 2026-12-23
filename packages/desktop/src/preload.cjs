@@ -29,7 +29,7 @@ contextBridge.exposeInMainWorld('wastebook', {
   /** The page around block `id`, to jump there: { ok, context, rows, atTop, atBottom }. Waits for the answer. */
   around: (id) => ipcRenderer.sendSync('page:around', id),
   // Step 18c: settings and images.
-  /** The settings: { appearance, theme, pinned, timeZone, systemZone }. */
+  /** The settings: { language, appearance, theme, pinned, timeZone, systemZone }. */
   settings: () => ipcRenderer.invoke('settings:get'),
   /** Change some settings ({ appearance?, theme?, pinned?, timeZone? }, each checked there): the settings as they are now. */
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
@@ -37,6 +37,15 @@ contextBridge.exposeInMainWorld('wastebook', {
   putImage: (bytes) => ipcRenderer.invoke('image:put', bytes),
   /** The first block of each day on the page, top to bottom: [{ day: 'YYYY-MM-DD', id }] (the day rail). */
   days: () => ipcRenderer.invoke('page:days'),
+  // ADR 0008: what was deleted, and the export.
+  /** The deleted blocks: { total, rows: [{ id, text, image, under, at }] } (rows.ts, Deleted). */
+  deleted: () => ipcRenderer.invoke('deleted:list'),
+  /** Put one back on the page: true if it is. */
+  restore: (id) => ipcRenderer.invoke('deleted:restore', id),
+  /** Erase one for good, or every deleted one (null). Asked first, in a box of the system's; then the page is loaded again. */
+  erase: (id) => ipcRenderer.invoke('deleted:erase', id),
+  /** Export to a folder chosen in a box of the system's: { error } if it could not, or something is missing; {} otherwise. */
+  exportNotes: () => ipcRenderer.invoke('notes:export'),
   // Step 18d: the skill for agents ('claude', 'codex', 'antigravity', 'workbuddy': rows.ts, AGENTS).
   /** Where that agent's link (~/.claude/skills/wastebook) points: { link, state: 'none' | 'this' | 'other' | 'taken', to?, db?, app?, version? }. */
   skill: (agent) => ipcRenderer.invoke('skill:get', agent),
@@ -92,8 +101,11 @@ contextBridge.exposeInMainWorld('wastebook', {
   answerNudge: (req) => ipcRenderer.invoke('habit:answer', req),
   /** Call `fn` with the settings whenever they change (from the menu, say). Only the value crosses, never the event. */
   onSettings: (fn) => { ipcRenderer.on('settings:changed', (_e, s) => fn(s)); },
-  /** Call `fn` when the menu asks the page to do something: 'settings' (open them). */
-  onCommand: (fn) => { ipcRenderer.on('ui:command', (_e, c) => fn(c)); },
+  /** Call `fn` when the menu asks the page to do something: 'settings' (open them), 'export'. And now with the one left for this page, if any (main loaded it again from the settings). */
+  onCommand: (fn) => {
+    ipcRenderer.on('ui:command', (_e, c) => fn(c));
+    void ipcRenderer.invoke('ui:pending').then((c) => { if (c) fn(c); });
+  },
   /** Call `fn` with each image chosen with the menu's Insert Image…, already kept. */
   onInsertImage: (fn) => { ipcRenderer.on('image:insert', (_e, image) => fn(image)); },
 });

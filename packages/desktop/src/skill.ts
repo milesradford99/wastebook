@@ -79,7 +79,7 @@ export function skillFiles(src: SkillSource): { 'SKILL.md': string; wb: string }
   const wb = [
     '#!/bin/sh',
     `# wb of Wastebook ${src.version}, on the notes in ${db}.`,
-    '# Written by the app (设置 → Agent 技能 → 安装); installing again rewrites it.',
+    '# Written by the app (Settings, Agent skill, Install); installing again rewrites it.',
     `# db: ${db}`,
     `# app: ${src.app}`,
     `# version: ${src.version}`,

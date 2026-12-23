@@ -7,6 +7,7 @@
 // migration 12 (store.ts); the triggers keep versions whole and unchanged,
 // and this file keeps them meaningful.
 import { BLOCK_ID, plainText, refsOf, text } from './content.ts';
+import { ERASED } from './erase.ts';
 import { uuidv7 } from './ids.ts';
 import { ANSWERS, type Answer } from './kind.ts';
 import { PANEL_BLOCKS_SQL, PANEL_ITEMS_SQL, type Block, type Store } from './store.ts';
@@ -147,6 +148,16 @@ export function shown(store: Store, n: number): { items: Map<string, ItemRow>; w
   for (const [id, bs] of t.added) for (const b of bs) if ((rows.blocks.get(key(id, b)) ?? null) === null) rows.blocks.set(key(id, b), 'mention');
   for (const [id, bs] of t.notPart) for (const b of bs) if (rows.blocks.has(key(id, b))) rows.blocks.set(key(id, b), null);
   const seenAt = new Map((store.db.prepare('SELECT n, seen_lseq FROM versions WHERE space_id = ?').all(store.spaceId) as { n: number; seen_lseq: number }[]).map((v) => [v.n, v.seen_lseq]));
+  // ADR 0008: an item whose start block was erased is off the panel (all it
+  // said went too); one that only lost its title has none until a review
+  // gives it one, as an item the user started.
+  for (const [k, role] of rows.blocks) {
+    if (role !== 'start') continue;
+    const [id, block] = k.split(' ') as [string, string];
+    const row = rows.items.get(id);
+    if (row && store.get(block)?.erasedAt != null) rows.items.set(id, { ...row, state: 'gone' });
+  }
+  for (const [id, row] of rows.items) if (row.title === ERASED) rows.items.set(id, { ...row, title: '' });
   const ruling = new Map<string, Answered>();
   const items = new Map<string, ItemRow>();
   const said = answers(store);
@@ -270,7 +281,7 @@ export function checkReview(store: Store, h: HandIn, naming: Naming = {}): Revie
   for (const id of touched) {
     const row = result.get(id)!;
     if (row.state === 'gone') continue;
-    if (row.title === '') problem(where(id), 'title: the user started this item (New item) and it has none yet; give it one line');
+    if (row.title === '') problem(where(id), 'title: the user started this item (New item), or its words were erased, and it has none yet; give it one line');
     let starts = 0;
     let results = 0;
     for (const [k, role] of resultBlocks) {

@@ -290,8 +290,8 @@ test('a database at version 11 (0.18.x) upgrades: its blocks as they were, the n
   raw.close();
   const s = new Store(path, { backups: join(path, '..', 'backups') });
   assert.equal((s.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version, SCHEMA_VERSION);
-  assert.equal(SCHEMA_VERSION, 15); // 12 (step 19), 13 (step 23), 14 (step 39) and 15 (step 44)
-  assert.deepEqual(s.db.prepare('SELECT * FROM blocks ORDER BY rid').all(), blocksBefore);
+  assert.equal(SCHEMA_VERSION, 16); // 12 (step 19), 13 (step 23), 14 (step 39), 15 (step 44) and 16 (erasing, ADR 0008)
+  assert.deepEqual(s.db.prepare('SELECT * FROM blocks ORDER BY rid').all().map((b) => ({ ...b })), blocksBefore.map((b) => ({ ...b, erased_at: null }))); // and migration 16's column, empty
   assert.deepEqual(s.db.prepare('SELECT * FROM ops ORDER BY lseq').all(), opsBefore);
   for (const t of ['versions', 'items', 'item_blocks', 'surfacings']) {
     assert.equal((s.db.prepare(`SELECT count(*) AS n FROM ${t}`).get() as { n: number }).n, 0, t);

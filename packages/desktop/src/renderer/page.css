@@ -1038,6 +1038,15 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .offset { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .link-button { display: block; margin: 0 0 8px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; }
 .link-button[hidden] { display: none; }
+/* ADR 0008: what was deleted, a line each: its words, when, and what to do with it. */
+.deleted[hidden] { display: none; }
+.deleted .gone-row { display: flex; align-items: baseline; gap: 12px; padding: 4px 0; }
+.deleted .words { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deleted .words.empty { color: var(--muted); }
+.deleted .offset { flex: none; }
+.deleted .link-button { flex: none; margin: 0; }
+.deleted > .link-button { margin-top: 10px; }
+.link-button.danger { color: var(--warn); }
 /* Step 18d: the skill for agents. Paths are long: they wrap anywhere. */
 .skill .segmented { margin-bottom: 10px; }
 /* One width for all, wide enough for the longest name in the chosen one's bold: choosing moves none of them. */
@@ -1842,3 +1851,12 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
 .pane .dnowmark::before { content: ''; position: absolute; left: -4px; top: -4.75px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 .pane .dnow { height: 24px; }
 .pane .dnowline { flex: 1; height: 0; align-self: center; border-top: 1.5px solid var(--warn); }
+
+/* The few words this file shows itself, in English (html lang, main.ts; the rest are in words.ts). */
+html:lang(en) .block.unsaved::after { content: 'Not saved'; }
+html:lang(en) .block > .image.missing::after { content: 'Image file missing'; }
+html:lang(en) .line.caption-empty::after { content: 'Caption'; }
+/* English words are longer than two characters: a wider tag, its words a size smaller, the gap less (the text still starts where the page's does; in the narrowest window the tag still fits the 24px beside it). */
+html:lang(en) :is(.pane .rows, .pane .dayview, .habit-bar .in) { --tag-w: 40px; --tag-gap: 6px; }
+html:lang(en) :is(.pane .rows .label, .habit-bar .tag) { font-size: 11px; padding-left: 0; padding-right: 0; }
+html:lang(en) .pane .shead { padding-left: 6px; }

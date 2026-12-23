@@ -1,7 +1,7 @@
 // Tests that make a database as an earlier step left it build a current one
 // and take later steps off again. Each takes one step off; run the later
 // ones first (WITHOUT_STEP_19 includes WITHOUT_STEP_39, which includes
-// WITHOUT_STEP_44, as later steps come). This takes step 19 (migration 12) off: run it before the SQL that
+// WITHOUT_STEP_44, which includes WITHOUT_ERASE, as later steps come). This takes step 19 (migration 12) off: run it before the SQL that
 // takes off earlier steps. A later migration adds its
 // own here, so every such test keeps working.
 export const WITHOUT_STEP_19 = `${WITHOUT_STEP_39_SQL()}
@@ -37,7 +37,7 @@ function WITHOUT_STEP_39_SQL(): string {
 // slot block and no habit log by plan in it.
 export const WITHOUT_STEP_44 = WITHOUT_STEP_44_SQL();
 function WITHOUT_STEP_44_SQL(): string {
-  return `
+  return `${WITHOUT_ERASE_SQL()}
   DROP TRIGGER plan_slots_no_delete; DROP TRIGGER plan_slots_no_update; DROP TRIGGER plan_slots_one_main; DROP TRIGGER plan_slots_into_newest;
   DROP TABLE plan_slots;
   DROP TRIGGER plans_no_delete; DROP TRIGGER plans_no_update; DROP TRIGGER plans_next; DROP TABLE plans;
@@ -63,4 +63,33 @@ function WITHOUT_STEP_44_SQL(): string {
       OR (json_type(NEW.props, '$.amount') = 'integer' AND json_extract(NEW.props, '$.amount') BETWEEN 1 AND 9999))
     AND (SELECT count(*) FROM json_each(NEW.props)) = 3 + (json_type(NEW.props, '$.amount') IS NOT NULL))
   BEGIN SELECT RAISE(ABORT, 'blocks: a habit log sits at the top level and names a habit there is, its day, and who started it'); END;`;
+}
+
+// Takes migration 16 (erasing for good, ADR 0008) off: history unchanged for
+// good again. Only on a database with nothing erased in it.
+export const WITHOUT_ERASE = WITHOUT_ERASE_SQL();
+function WITHOUT_ERASE_SQL(): string {
+  const never = (table: string, words: string) => `DROP TRIGGER ${table}_no_update;
+  CREATE TRIGGER ${table}_no_update BEFORE UPDATE ON ${table} BEGIN SELECT RAISE(ABORT, '${words}'); END;`;
+  return `
+  ${never('ops', 'ops are append-only')} ${never('versions', 'versions are never changed')}
+  ${never('items', 'items: a version, once written, stays as it was')} ${never('item_blocks', 'item_blocks: a version, once written, stays as it was')}
+  ${never('surfacings', 'surfacings are append-only')} ${never('plans', 'plans are never changed')}
+  ${never('plan_slots', 'plan_slots: a version, once written, stays as it was')}
+  DROP TRIGGER blocks_plan_slot_fixed;
+  CREATE TRIGGER blocks_plan_slot_fixed BEFORE UPDATE OF kind, props, parent_id, content ON blocks
+  WHEN (OLD.kind = 'plan_slot' OR NEW.kind = 'plan_slot')
+    AND (NEW.kind IS NOT OLD.kind OR NEW.props IS NOT OLD.props OR NEW.parent_id IS NOT NULL OR NEW.content IS NOT OLD.content)
+  BEGIN SELECT RAISE(ABORT, 'blocks: a plan slot block stays as it was made, at the top level; delete it instead'); END;
+  DROP TRIGGER blocks_erased_stays; DROP TRIGGER blocks_rev_steps;
+  CREATE TRIGGER blocks_rev_steps BEFORE UPDATE ON blocks
+  WHEN NEW.rev IS NOT (CASE
+    WHEN NEW.collapsed IS NOT OLD.collapsed
+      AND NEW.content IS OLD.content AND NEW.plain_text IS OLD.plain_text
+      AND NEW.kind IS OLD.kind AND NEW.props IS OLD.props
+      AND NEW.parent_id IS OLD.parent_id AND NEW.order_key IS OLD.order_key
+      AND NEW.created_at IS OLD.created_at AND NEW.deleted_at IS OLD.deleted_at
+    THEN OLD.rev ELSE OLD.rev + 1 END)
+  BEGIN SELECT RAISE(ABORT, 'blocks: rev must increase by exactly 1 (a fold alone keeps it)'); END;
+  DROP INDEX blocks_erased; ALTER TABLE blocks DROP COLUMN erased_at;`;
 }

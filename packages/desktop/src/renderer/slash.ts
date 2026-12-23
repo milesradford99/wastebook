@@ -20,6 +20,7 @@ import type { BlockType } from '../rows.ts';
 import { icon, PATHS } from './icons.ts';
 import { isFixed, setType, typeAt } from './kinds.ts';
 import { fromMenu } from './refs.ts';
+import { W } from './lang.ts';
 
 /**
  * The menu's items, in order. `type`: the kind it sets (null: plain text);
@@ -27,13 +28,13 @@ import { fromMenu } from './refs.ts';
  * `also`: other words that find it.
  */
 export const SLASH_ITEMS = [
-  { id: 'text', name: '正文', key: '', type: null, also: ['text', 'p'] },
-  { id: 'h1', name: '一级标题', key: '#', type: { kind: 'heading', level: 1 }, also: ['h1', 'heading', '标题'] },
-  { id: 'h2', name: '二级标题', key: '##', type: { kind: 'heading', level: 2 }, also: ['h2', 'heading', '标题'] },
-  { id: 'h3', name: '三级标题', key: '###', type: { kind: 'heading', level: 3 }, also: ['h3', 'heading', '标题'] },
-  { id: 'todo', name: '待办', key: '[]', type: { kind: 'todo', done: false }, also: ['todo', 'task', 'check'] },
-  { id: 'quote', name: '引述', key: '>', type: { kind: 'quote' }, also: ['quote'] },
-  { id: 'ref', name: '引用', key: '((', also: ['ref', 'link', 'block'] },
+  { id: 'text', name: W.text, key: '', type: null, also: ['text', 'p'] },
+  { id: 'h1', name: W.headings[0]!, key: '#', type: { kind: 'heading', level: 1 }, also: ['h1', 'heading', '标题'] },
+  { id: 'h2', name: W.headings[1]!, key: '##', type: { kind: 'heading', level: 2 }, also: ['h2', 'heading', '标题'] },
+  { id: 'h3', name: W.headings[2]!, key: '###', type: { kind: 'heading', level: 3 }, also: ['h3', 'heading', '标题'] },
+  { id: 'todo', name: W.todo, key: '[]', type: { kind: 'todo', done: false }, also: ['todo', 'task', 'check'] },
+  { id: 'quote', name: W.quote, key: '>', type: { kind: 'quote' }, also: ['quote'] },
+  { id: 'ref', name: W.reference, key: '((', also: ['ref', 'link', 'block'] },
 ] as const satisfies readonly { id: string; name: string; key: string; type?: BlockType | null; also: readonly string[] }[];
 
 export type SlashItem = (typeof SLASH_ITEMS)[number];

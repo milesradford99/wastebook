@@ -13,3 +13,6 @@ export { dayKey, dayOk, clockTime, zoneOk, systemZone } from './time.ts';
 export { between, appendKey, timeKey } from './order-key.ts';
 export { ties, NOT_PART, type Ties } from './ties.ts';
 export { inSight, ownWords, shownWords } from './words.ts';
+export { erase, compact, ERASED, type Erased } from './erase.ts';
+export { exportMarkdown, EXPORT_WORDS, type Export, type ExportWords } from './export.ts';
+export { writeExport, FolderNotEmptyError } from './export-files.ts';

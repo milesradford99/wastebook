@@ -39,6 +39,7 @@
 import { WORDS_MAX, type DayPlan, type DaySaid, type DaySlot, type PlanActResult, type PlanSayRequest } from '../rows.ts';
 import { dayName, dayOf, timeOf, whenOf } from './clock.ts';
 import { icon, PATHS } from './icons.ts';
+import { W } from './lang.ts';
 
 export type DayApi = { day(day?: string): Promise<DayPlan>; onPlan(fn: () => void): void };
 export type DayActs = {
@@ -83,16 +84,16 @@ export const slotTime = (s: Pick<DaySlot, 'start' | 'end'>): string => `${s.star
 /** The button's words: 今天 23 分 in a slot with minutes left, else 今天. */
 export function buttonDay(today: DayPlan | null, now: string): string {
   const u = today?.plan ? underWay(today.slots, now) : null;
-  return u && u.left !== null ? `今天 ${u.left} 分` : '今天';
+  return u && u.left !== null ? `${W.leftOnButton[0]} ${u.left} ${W.leftOnButton[1]}` : W.today;
 }
 
 /** The top line's words: the slot under way and its minutes left, or the next one; '' when neither. */
 export function topWords(d: DayPlan, now: string): string {
   if (!d.plan || d.day !== d.today) return '';
   const u = underWay(d.slots, now);
-  if (u) return `${slotTime(u.slot)} ${u.slot.title}${u.left !== null ? ` · 还剩 ${u.left} 分` : ''}`;
+  if (u) return `${slotTime(u.slot)} ${u.slot.title}${u.left !== null ? ` · ${W.minutesLeft(u.left)}` : ''}`;
   const next = d.slots.find((s) => minutesOf(s.start) > minutesOf(now));
-  return next ? `接下来 ${slotTime(next)} ${next.title}` : '';
+  return next ? W.next(`${slotTime(next)} ${next.title}`) : '';
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, words?: string): HTMLElementTagNameMap[K] => {
@@ -113,7 +114,7 @@ const button = (cls: string, words: string, title?: string): HTMLButtonElement =
 export function versionWords(d: DayPlan): string {
   if (!d.plan) return '';
   const made = dayOf(d.plan.madeAt);
-  return `第 ${d.plan.n} 版 · ${made === d.day ? '' : `${made.slice(5)} `}${timeOf(d.plan.madeAt)} 排`;
+  return W.version(d.plan.n, `${made === d.day ? '' : `${made.slice(5)} `}${timeOf(d.plan.madeAt)}`);
 }
 
 export function startDay(api: DayApi, acts: DayActs): {
@@ -122,12 +123,12 @@ export function startDay(api: DayApi, acts: DayActs): {
   const root = el('div', 'dayview');
   root.hidden = true;
   const btn = button('tool count daybtn', '');
-  btn.title = '今天';
-  btn.setAttribute('aria-label', '今天');
+  btn.title = W.today;
+  btn.setAttribute('aria-label', W.today);
   // Its words over a twin of the widest it says, unseen: the button keeps that width whatever it says.
   const words = el('span', 'part');
   const ghost = el('span', 'part ghost');
-  ghost.append(el('span', 'word', '今天'), el('span', 'n', '999'), el('span', 'word', '分'));
+  ghost.append(el('span', 'word', W.leftOnButton[0]), el('span', 'n', '999'), el('span', 'word', W.leftOnButton[1]));
   ghost.setAttribute('aria-hidden', 'true');
   btn.append(ghost, words);
 
@@ -218,7 +219,7 @@ export function startDay(api: DayApi, acts: DayActs): {
   });
   const nowRow = (now: string) => {
     const r = row('dnow', el('span', 'label', now), [el('span', 'dnowline')], '');
-    r.setAttribute('aria-label', `现在 ${now}`);
+    r.setAttribute('aria-label', W.now(now));
     return r;
   };
 
@@ -236,7 +237,7 @@ export function startDay(api: DayApi, acts: DayActs): {
     if (d.plan) {
       const v = el('span', `dver${noteOpen ? ' open' : ''}`, versionWords(d));
       v.setAttribute('role', 'button');
-      v.title = noteOpen ? '收起' : '展开';
+      v.title = noteOpen ? W.close : W.open;
       v.dataset.act = 'note';
       top.append(v);
     }
@@ -247,15 +248,15 @@ export function startDay(api: DayApi, acts: DayActs): {
     const i = d.days.indexOf(d.day);
     const before = i === -1 ? [...d.days].reverse().find((x) => x < d.day) : d.days[i - 1];
     const after = i === -1 ? d.days.find((x) => x > d.day) : d.days[i + 1];
-    const prev = button('dgo', '‹', '前一天');
+    const prev = button('dgo', '‹', W.dayBefore);
     prev.disabled = !before;
     if (before) prev.dataset.day = before;
-    const nextB = button('dgo', '›', '后一天');
+    const nextB = button('dgo', '›', W.dayAfterThis);
     nextB.disabled = !after;
     if (after) nextB.dataset.day = after;
-    const name = dayName(d.day) + (isToday ? ' · 今天' : d.day === next(d.today) ? ' · 明天' : '');
+    const name = dayName(d.day) + (isToday ? ` · ${W.today}` : d.day === next(d.today) ? ` · ${W.tomorrow}` : '');
     nav.append(prev, el('span', 'dname', name), nextB);
-    if (d.plan && editable) { const b = button('act', '写一句'); b.dataset.act = 'say'; nav.append(b); }
+    if (d.plan && editable) { const b = button('act', W.say); b.dataset.act = 'say'; nav.append(b); }
     root.append(nav);
     if (!d.plan) return;
     const dayWords = el('div', 'dwords');
@@ -281,7 +282,7 @@ export function startDay(api: DayApi, acts: DayActs): {
       if (s.why || s.said.length) {
         const c = el('span', 'chev');
         c.setAttribute('role', 'button');
-        c.title = open ? '收起' : '展开';
+        c.title = open ? W.close : W.open;
         c.setAttribute('aria-label', c.title);
         c.setAttribute('aria-expanded', String(open));
         c.append(icon([...(open ? PATHS.fold : PATHS.unfold)]));
@@ -291,7 +292,7 @@ export function startDay(api: DayApi, acts: DayActs): {
       const head = row('dhead', el('span', 'label', s.start), main, s.end === null ? '' : `–${s.end}`);
       if (editable) {
         const a = el('span', 'acts');
-        const w = button('act', '写一句');
+        const w = button('act', W.say);
         w.dataset.act = 'say';
         a.append(w);
         head.append(a);
@@ -318,7 +319,7 @@ export function startDay(api: DayApi, acts: DayActs): {
         const kids = [...box.children];
         const k = Math.min(kids.length, Math.max(1, Math.round(((m - x) / Math.max(1, y - x)) * kids.length)));
         const line = el('div', 'dnowmark');
-        line.setAttribute('aria-label', `现在 ${now}`);
+        line.setAttribute('aria-label', W.now(now));
         if (k < kids.length) box.insertBefore(line, kids[k]!); else box.append(line);
       }
       list.append(box);

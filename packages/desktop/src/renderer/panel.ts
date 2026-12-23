@@ -63,16 +63,17 @@ import { panelSide, sectionWords } from './habit-words.ts';
 import { foot } from './foot.ts';
 import { icon, PATHS } from './icons.ts';
 import { ANSWER_TAGS } from './kinds.ts';
+import { W } from './lang.ts';
 
 export type PanelApi = { panel(): Promise<Panel>; onPanel(fn: (p: Panel) => void): void; setSettings(patch: SettingsPatch): Promise<Settings> };
 
 /** How long ago `at` was, in the largest whole unit: 刚刚, n 分钟前, n 小时前, n 天前. */
 export function agoOf(at: number, now = Date.now()): string {
   const min = Math.floor((now - at) / 60_000);
-  if (min < 1) return '刚刚';
-  if (min < 60) return `${min} 分钟前`;
-  if (min < 24 * 60) return `${Math.floor(min / 60)} 小时前`;
-  return `${Math.floor(min / (24 * 60))} 天前`;
+  if (min < 1) return W.justNow;
+  if (min < 60) return W.minutesAgo(min);
+  if (min < 24 * 60) return W.hoursAgo(Math.floor(min / 60));
+  return W.daysAgo(Math.floor(min / (24 * 60)));
 }
 
 /**
@@ -84,20 +85,20 @@ export function reviewWords(r: Panel['review'], now = Date.now()): string | null
   if (!r) return null;
   const when = whenOf(r.at, now);
   const at = when.includes(':') ? when : `${when} ${timeOf(r.at)}`; // whenOf gives the time only for today and yesterday
-  return `上次整理 ${at} · ${agoOf(r.at, now)} · ${r.changed ? `之后改了 ${r.changed} 块` : '之后没有改动'}`;
+  return W.reviewed(at, agoOf(r.at, now), r.changed);
 }
 
 /** What the button says: ['事项 10', '待办 2']; ['晚点 1'] when only those; ['习惯 3'] when only habits; [] when there is nothing. */
 export function buttonWords(p: Panel): string[] {
-  const parts = [p.open.length ? `事项 ${p.open.length}` : '', p.todos.length ? `待办 ${p.todos.length}` : ''].filter(Boolean);
-  if (parts.length === 0 && p.later.length) parts.push(`晚点 ${p.later.length}`);
+  const parts = [p.open.length ? `${W.items} ${p.open.length}` : '', p.todos.length ? `${W.todos} ${p.todos.length}` : ''].filter(Boolean);
+  if (parts.length === 0 && p.later.length) parts.push(`${W.later} ${p.later.length}`);
   if (parts.length === 0) { // only what was just closed: say how many each way
     for (const [state, word] of Object.entries(CLOSED_TAGS)) {
       const k = p.closed.filter((i) => i.closed?.state === state).length;
       if (k) parts.push(`${word} ${k}`);
     }
   }
-  if (parts.length === 0 && p.habits.length) parts.push(`习惯 ${p.habits.length}`); // step 40b: only habits: how many, so the panel can still be opened
+  if (parts.length === 0 && p.habits.length) parts.push(`${W.habits} ${p.habits.length}`); // step 40b: only habits: how many, so the panel can still be opened
   return parts;
 }
 
@@ -109,8 +110,8 @@ export function buttonWords(p: Panel): string[] {
  */
 export function headWords(section: PanelSection, p: Panel): string {
   if (section === 'habits') return sectionWords(p.habits);
-  if (section === 'todos') return `待办 · ${p.todos.length}`;
-  return ['事项', p.open.length ? String(p.open.length) : '', p.later.length ? `晚点 ${p.later.length}` : ''].filter(Boolean).join(' · ');
+  if (section === 'todos') return `${W.todos} · ${p.todos.length}`;
+  return [W.items, p.open.length ? String(p.open.length) : '', p.later.length ? `${W.later} ${p.later.length}` : ''].filter(Boolean).join(' · ');
 }
 
 /** The fewest pixels of the window the page keeps under the panel, and the panel itself, when it shows. */
@@ -131,11 +132,11 @@ export function paneHeight(share: number, height: number, bar: number, content =
 
 /** What an answer's button says: the page's tags (three characters each); and 撤回, which takes the user's newest back. */
 export const ANSWER_WORDS: Record<Answer, string> = ANSWER_TAGS;
-export const WITHDRAW_WORDS = '撤回';
+export const WITHDRAW_WORDS = W.withdraw;
 /** Step 24: the button that writes the user's own words on an item. */
-export const SAY_WORDS = '写一句';
+export const SAY_WORDS = W.say;
 /** A closed item's tag (two characters, as every tag on the panel): how it was closed. */
-export const CLOSED_TAGS: Record<'done' | 'dropped' | 'gone', string> = { done: '办完', dropped: '不办', gone: '不算' };
+export const CLOSED_TAGS: Record<'done' | 'dropped' | 'gone', string> = W.closed;
 
 /** The day `k` days after `day` (YYYY-MM-DD). Calendar arithmetic, no zone. */
 export function addDays(day: string, k: number): string {
@@ -145,14 +146,14 @@ export function addDays(day: string, k: number): string {
 
 /** The days 晚点 offers after `today`: tomorrow, the day after, and next Monday when it is neither. */
 export function laterDays(today: string): { word: string; day: string }[] {
-  const out = [{ word: '明天', day: addDays(today, 1) }, { word: '后天', day: addDays(today, 2) }];
+  const out = [{ word: W.tomorrow, day: addDays(today, 1) }, { word: W.dayAfter, day: addDays(today, 2) }];
   const toMonday = 7 - weekdayOf(today); // Monday is 0
-  if (toMonday > 2) out.push({ word: '下周一', day: addDays(today, toMonday) });
+  if (toMonday > 2) out.push({ word: W.nextMonday, day: addDays(today, toMonday) });
   return out;
 }
 
 /** A day as the page's tags say it: 12月11日. */
-const monthDay = (day: string) => { const [, m, d] = day.split('-').map(Number); return `${m}月${d}日`; };
+const monthDay = (day: string) => { const [, m, d] = day.split('-').map(Number); return W.monthDay(m!, d!); };
 
 /** A day as the panel says it: 12-11, with the year when it is not this year's. */
 const shortDay = (day: string, now = Date.now()): string => (day.slice(0, 4) === dayOf(now).slice(0, 4) ? day.slice(5) : day);
@@ -179,7 +180,7 @@ function row(cls: string, mark: Mark, main: HTMLElement[], side: string, id: str
   if ('tag' in mark) m = el('span', 'label', mark.tag);
   else {
     m = el('span', `dot ${mark.dot}`);
-    m.setAttribute('aria-label', mark.dot === 'start' ? '开头' : '后来'); // read out, not shown: the dot says it
+    m.setAttribute('aria-label', mark.dot === 'start' ? W.start : W.since); // read out, not shown: the dot says it
   }
   r.append(m, text);
   if (side) r.append(el('span', 'side', side));
@@ -188,7 +189,7 @@ function row(cls: string, mark: Mark, main: HTMLElement[], side: string, id: str
 
 function blockRow(mark: Mark, cls: string, f: Found & { gone?: true }): HTMLElement {
   const words = flat(f.text);
-  return row(`${cls}${f.gone ? ' gone' : ''}`, mark, [el('span', words === '' ? 'words empty' : 'words', words === '' ? '空白的块' : words)],
+  return row(`${cls}${f.gone ? ' gone' : ''}`, mark, [el('span', words === '' ? 'words empty' : 'words', words === '' ? W.emptyBlock : words)],
     whenOf(f.createdAt), f.gone ? null : f.id);
 }
 
@@ -209,7 +210,7 @@ function foldMark(item: string, opened: boolean, n: number): HTMLElement {
 }
 /** The chevrons as opened (up: close them) or not (down: how many it opens). */
 function foldAs(f: HTMLElement, opened: boolean): void {
-  const words = opened ? '收起' : `展开 ${f.dataset.n} 块`;
+  const words = opened ? W.close : W.openBlocks(f.dataset.n!);
   f.classList.toggle('opened', opened);
   f.title = words; // the action: what a press does
   f.setAttribute('aria-label', words);
@@ -220,16 +221,16 @@ function foldAs(f: HTMLElement, opened: boolean): void {
 // the tag (page.css): where it started a hollow dot, what came later solid.
 // Its answers at its row's right end, shown under the pointer.
 function itemRows(item: PanelItem, opened: ReadonlySet<string>, whole: ReadonlySet<string>): HTMLElement[] {
-  const now = [item.due ? `${shortDay(item.due)} 要` : '', item.back ? `${shortDay(item.back)} 回来` : ''].filter(Boolean).join(' · ');
+  const now = [item.due ? W.due(shortDay(item.due)) : '', item.back ? W.back(shortDay(item.back)) : ''].filter(Boolean).join(' · ');
   // Closed (by a review, or the user's own answer): grey, its tag how; a press goes to the block that says so.
-  const [cls, tag] = item.closed ? ['item closed', CLOSED_TAGS[item.closed.state]] : item.back ? ['item later', '晚点'] : ['item', '事项'];
+  const [cls, tag] = item.closed ? ['item closed', CLOSED_TAGS[item.closed.state]] : item.back ? ['item later', W.later] : ['item', W.item];
   const to = item.closed ? item.closed.at ?? item.after[0]?.id ?? null : item.start && !item.start.gone ? item.start.id : null;
   // Step 25: not titled yet (the user started it): the words it started from, in the title's place; not again below.
   const untitled = item.title === '' && item.start !== null;
   const title = untitled ? el('span', 'title untitled', flat(item.start!.text)) : el('span', 'title', item.title);
   const head = row(cls, { tag },
     [title, ...(now ? [el('span', 'now', now)] : [])],
-    item.quiet > 0 ? `${item.quiet} 天没动静` : '', to);
+    item.quiet > 0 ? W.quiet(item.quiet) : '', to);
   head.dataset.item = item.id;
   if (item.can.length || item.mine || item.say) {
     const acts = el('span', 'acts');
@@ -304,14 +305,14 @@ function section(name: PanelSection, words: string, body: HTMLElement[], folded:
 }
 /** A section's line as folded or not: its chevron, and what a press does. */
 function foldHead(head: HTMLElement, folded: boolean): void {
-  const words = folded ? '展开' : '收起';
+  const words = folded ? W.open : W.close;
   head.title = words;
   head.setAttribute('aria-expanded', String(!folded));
   head.querySelector('.chev')!.replaceChildren(icon([...(folded ? PATHS.unfold : PATHS.fold)]));
 }
 function habitRow(h: PanelHabit): HTMLElement {
   const side = panelSide(h.type, h.done);
-  const r = row(`habit${h.type.paused ? ' paused' : ''}`, { tag: '习惯' }, [el('span', h.name === '' ? 'words empty' : 'words', h.name === '' ? '空白的块' : h.name)], '', h.id);
+  const r = row(`habit${h.type.paused ? ' paused' : ''}`, { tag: W.habit }, [el('span', h.name === '' ? 'words empty' : 'words', h.name === '' ? W.emptyBlock : h.name)], '', h.id);
   r.dataset.habit = h.id;
   const end = el('span', 'side');
   if (side.dots) {
@@ -366,12 +367,12 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
 
   const button = el('button', 'tool count itemsbtn'); // step 47: 今天's (timeline.ts) is the other
   button.type = 'button';
-  button.title = '面板';
-  button.setAttribute('aria-label', '面板');
+  button.title = W.panel;
+  button.setAttribute('aria-label', W.panel);
   button.addEventListener('mousedown', (e) => e.preventDefault()); // never takes the caret from the editor
 
   const pane = el('section', 'pane');
-  pane.setAttribute('aria-label', '面板');
+  pane.setAttribute('aria-label', W.panel);
   const list = el('div', 'list');
   const rows = el('div', 'rows');
   list.append(rows, ...(day ? [day.el] : []));
@@ -686,7 +687,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     why.value = words;
     if (answer !== 'comment') {
       tag.textContent = ANSWER_WORDS[answer];
-      why.placeholder = '理由'; // what goes there, asked for at step 23's fourth round (an empty field otherwise reads as nothing to fill)
+      why.placeholder = W.why; // what goes there, asked for at step 23's fourth round (an empty field otherwise reads as nothing to fill)
       text.append(tag);
     } // step 24: 写一句 writes a block of the user's own words: no tag, and its field empty as the page's are
     if (answer === 'later') text.append(...dayChips(r, tag));
@@ -746,7 +747,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     input.min = addDays(today, 1);
     input.addEventListener('change', () => { if (input.value && input.value > today) take(input.value); });
     input.addEventListener('blur', () => { if (quiet) { quiet = false; draft?.why?.focus({ preventScroll: true }); } });
-    other.append(el('span', 'word', '选一天'), input);
+    other.append(el('span', 'word', W.pickDay), input);
     other.addEventListener('mousedown', (e) => { if (e.target !== input) e.preventDefault(); });
     other.addEventListener('click', (e) => { if (e.target !== input) { e.preventDefault(); quiet = true; try { input.showPicker(); } catch { input.focus(); } } });
     return [...chips, other];
@@ -768,7 +769,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     rows.replaceChildren(
       ...(shown.habits.length ? [section('habits', headWords('habits', shown), shown.habits.map(habitRow), folded('habits'), null)] : []),
       ...(items.length || said ? [section('items', headWords('items', shown), items, folded('items'), said ? el('span', 'review', said) : null)] : []),
-      ...(shown.todos.length ? [section('todos', headWords('todos', shown), shown.todos.map((f) => blockRow({ tag: '待办' }, 'todo', f)), folded('todos'), null)] : []),
+      ...(shown.todos.length ? [section('todos', headWords('todos', shown), shown.todos.map((f) => blockRow({ tag: W.todo }, 'todo', f)), folded('todos'), null)] : []),
     );
     markCut();
     list.scrollTop = y;

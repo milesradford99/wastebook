@@ -6,14 +6,14 @@
 // them. `wb help` is the one description of wb; the skill only says to run it.
 // The database file is WASTEBOOK_DB; without it, .local/dev.db in this repo,
 // or, run from the packaged app, where the app keeps it.
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { longRefs, MIN_REF } from './refs.ts';
 import { readHandIn } from './hand-in.ts';
 import { readPlan } from './plan-hand-in.ts';
-import { Store, ConflictError, CycleError, NotFoundError, NewerDatabaseError, MigrationError, text, plainText, dayKey, dayOk, clockTime, systemZone, zoneOk, type Block, type Content, type Kind, type Place, type Props, type Answer, type HabitBy, KindError, checkReview, handIn, habitsOn, habitDays, habitRates, dayStart, HABIT_TIMES_MAX, goBack, shown, answers, versions, itemIds, lastLseq, sinceSeen, ReviewError, type Review, type ItemRow, type Problem, checkPlan, handInPlan, planOf, planVersions, slotCodes, said, span, minutes, PlanError, type PlanSlot, planNumbers, daysBefore, answeredSlots } from '@wastebook/core';
+import { Store, ConflictError, CycleError, NotFoundError, NewerDatabaseError, MigrationError, text, plainText, dayKey, dayOk, clockTime, systemZone, zoneOk, type Block, type Content, type Kind, type Place, type Props, type Answer, type HabitBy, KindError, checkReview, handIn, habitsOn, habitDays, habitRates, dayStart, HABIT_TIMES_MAX, goBack, shown, answers, versions, itemIds, lastLseq, sinceSeen, ReviewError, type Review, type ItemRow, type Problem, checkPlan, handInPlan, planOf, planVersions, slotCodes, said, span, minutes, PlanError, type PlanSlot, planNumbers, daysBefore, answeredSlots, erase, writeExport, EXPORT_WORDS, FolderNotEmptyError } from '@wastebook/core';
 
 // `npm run package` builds this file into the app and defines this as true
 // (package.ts). Run from there, wb finds the data where the app keeps it
@@ -25,7 +25,7 @@ const dbPath = process.env.WASTEBOOK_DB ?? (packaged
   : fileURLToPath(new URL('../../../.local/dev.db', import.meta.url)));
 const [cmd, ...args] = process.argv.slice(2);
 const readOnly = process.env.WASTEBOOK_READONLY === '1';
-const WRITES = new Set(['add', 'edit', 'kind', 'move', 'rm', 'restore', 'fold', 'unfold']);
+const WRITES = new Set(['add', 'edit', 'kind', 'move', 'rm', 'restore', 'fold', 'unfold', 'erase']);
 if (readOnly && cmd !== undefined && (WRITES.has(cmd) || (cmd === 'tz' && args.length > 0))) {
   fail(`wb ${cmd}: refused, wb only reads here (WASTEBOOK_READONLY). The notes are the user's own words; nothing was written.`);
 }
@@ -85,6 +85,8 @@ READ
   wb log [after]         up to 50 changes after change #after (default 0), oldest
                          first; run again from the last # for more
   wb tz                  the time zone the times are in
+  wb export <folder>     the notes as Markdown, a file a day (YYYY-MM-DD.md),
+                         pictures in files/, into a new or empty folder
 
   Each block prints as one line (a block's own line breaks continue under it):
     2026-12-08 09:14  a5af66  r3      [ ] call the bank
@@ -256,6 +258,11 @@ WRITE (your own terminal; refused when WASTEBOOK_READONLY=1, as the skill runs w
   wb kind <ref> text|h1|h2|h3|todo|done|quote
   wb kind <ref> habit <times>             (a micro-habit, 1 to 20 times a day)
   wb move <ref> --after <ref2> | --under <ref2> | --top
+  wb erase <ref...> | --trash             (erase deleted blocks for good, each with
+                         everything in it, or everything in the trash: the words
+                         go from the block, its history, search, the copies in
+                         references and what the AI wrote of them. No way back.
+                         Copies in backups/ are not touched)
   wb rm <ref>, wb restore <ref>, wb fold <ref>, wb unfold <ref>
   wb tz <zone>                            (an IANA name, e.g. Asia/Shanghai)`;
 
@@ -318,7 +325,7 @@ const KIND_NAMES: Record<string, { kind: Kind; props: Props }> = {
 };
 
 function line(b: Block, depth = 0): string {
-  const head = `${stamp(b.createdAt)}  ${ref(b.id)}  r${b.rev}  ${INDENT.repeat(depth)}${b.collapsed ? '▸ ' : ''}${marker(b.kind, b.props)}`;
+  const head = `${stamp(b.createdAt)}  ${ref(b.id)}  r${b.rev}  ${INDENT.repeat(depth)}${b.collapsed ? '▸ ' : ''}${b.erasedAt !== null ? '(erased)' : marker(b.kind, b.props)}`;
   // A block's own line breaks (Shift+Enter, step 16a): its later lines start
   // under its text, so the columns on the left stay readable.
   return head + markdown(b.content).replaceAll('\n', '\n' + ' '.repeat(head.length)) + itemTag(b);
@@ -393,7 +400,7 @@ function blockGlance(store: Store, id: string): string {
   const b = store.get(id);
   if (!b) return `${ref(id)}  (not in these notes)`;
   const w = plainText(b.content).replaceAll('\n', ' ');
-  return `${ref(id)}  ${[...w].length > GLANCE ? [...w].slice(0, GLANCE).join('') + '…' : w}${b.deletedAt !== null ? '  (deleted)' : ''}`;
+  return `${ref(id)}  ${[...w].length > GLANCE ? [...w].slice(0, GLANCE).join('') + '…' : w}${b.erasedAt !== null ? '(erased)' : b.deletedAt !== null ? '  (deleted)' : ''}`;
 }
 
 // One item of the panel as wb items prints it (step 20): its line, then
@@ -818,6 +825,39 @@ if (cmd === 'add') {
     console.log(`changed  ${line(store.update(id, store.get(id)!.rev, to))}`);
   } catch (e) {
     if (e instanceof NotFoundError || e instanceof KindError) fail(`wb kind: ${e.message}. Nothing was written.`);
+    throw e;
+  } finally {
+    store.close();
+  }
+} else if (cmd === 'erase') {
+  // ADR 0008. The pictures only these blocks had go too, from files/ next to the database.
+  if (args.length === 0 || (args.includes('--trash') && args.length > 1)) fail('wb erase: usage: wb erase <ref...> | --trash (wb trash lists what is deleted)');
+  const ids = args[0] === '--trash' ? null : args.map((code) => resolve('wb erase', code));
+  const store = open();
+  try {
+    const all = ids ?? store.trash(Number.MAX_SAFE_INTEGER).map((b) => b.id);
+    if (all.length === 0) fail('wb erase: the trash is empty');
+    const r = erase(store, all);
+    for (const f of r.files) rmSync(join(dirname(dbPath), 'files', f), { force: true });
+    console.log(`erased  ${r.blocks} block${r.blocks === 1 ? '' : 's'}`);
+    if (!r.compacted) console.error('wb erase: the database file could not be rewritten just now (in use): old pages in it may still hold the words until the next erase.');
+    const old = (() => { try { return readdirSync(join(dirname(dbPath), 'backups')).filter((f) => f.endsWith('.db')).length; } catch { return 0; } })();
+    if (old > 0) console.error(`wb erase: ${old} cop${old === 1 ? 'y' : 'ies'} made before an upgrade may still hold them: ${join(dirname(dbPath), 'backups')}`);
+  } catch (e) {
+    if (e instanceof NotFoundError) fail(`wb erase: ${e.message}. Only a deleted block (wb rm) can be erased; nothing was erased.`);
+    throw e;
+  } finally {
+    store.close();
+  }
+} else if (cmd === 'export') {
+  if (args.length !== 1) fail('wb export: usage: wb export <folder>');
+  const store = open();
+  try {
+    const r = writeExport(store, args[0]!, join(dirname(dbPath), 'files'), EXPORT_WORDS.en);
+    console.log(`exported  ${r.days} day${r.days === 1 ? '' : 's'}, ${r.images} picture${r.images === 1 ? '' : 's'}  ${args[0]}`);
+    for (const f of r.missing) console.error(`wb export: no file for picture ${f}`);
+  } catch (e) {
+    if (e instanceof FolderNotEmptyError) fail(`wb export: ${e.message}; nothing was written`);
     throw e;
   } finally {
     store.close();

@@ -3,11 +3,13 @@
 // npm run package: Wastebook.app (package.ts), the version you keep your
 // data in (step 18b).
 import { app, dialog } from 'electron';
+import { MigrationError, NewerDatabaseError } from '@wastebook/core';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openWindow } from './app.ts';
 import { parseDevUrl } from './dev-url.ts';
 import { nudgeTimesFrom } from './nudges.ts';
+import { w } from './lang.ts';
 
 // Where the data is. The packaged app keeps it where macOS apps keep theirs,
 // ~/Library/Application Support/Wastebook/wastebook.db, and every later
@@ -40,7 +42,11 @@ else {
       // No window would open: say why (a database from a newer version, an
       // upgrade that failed and was rolled back), where the data is, and stop.
       console.error(e.message);
-      if (app.isPackaged) dialog.showErrorBox('Wastebook 打不开数据', `${e.message}\n\n数据在：${dbPath}`);
+      if (app.isPackaged) {
+        const why = e instanceof NewerDatabaseError ? w().newerData(e.found, e.known)
+          : e instanceof MigrationError ? w().upgradeFailed(e.failed, e.from, (e.cause as Error | undefined)?.message ?? '') : e.message;
+        dialog.showErrorBox(w().cannotOpen, `${why}\n\n${w().dataAt(dbPath)}`);
+      };
       app.exit(1);
     });
 }

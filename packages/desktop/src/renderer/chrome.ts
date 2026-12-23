@@ -8,11 +8,15 @@
 // time zone days are counted in: in the database). The main process keeps
 // both and tells the page whenever either changes, from here or from the
 // menu; the page only shows them (applySettings).
-import { AGENTS, THEMES, type AgentId, type Appearance, type Settings, type SettingsPatch, type SkillStatus, type ThemeId } from '../rows.ts';
-import { clock, offsetOf, timeOf } from './clock.ts';
+import { type Deleted, type Language, AGENTS, THEMES, type AgentId, type Appearance, type Settings, type SettingsPatch, type SkillStatus, type ThemeId } from '../rows.ts';
+import { clock, offsetOf, timeOf, whenOf } from './clock.ts';
 import { icon, PATHS } from './icons.ts';
+import { W } from './lang.ts';
 
 export type ChromeApi = {
+  deleted(): Promise<Deleted>;
+  restore(id: string): Promise<boolean>;
+  erase(id: string | null): Promise<void>;
   settings(): Promise<Settings>;
   setSettings(patch: SettingsPatch): Promise<Settings>;
   skill(agent: AgentId): Promise<SkillStatus>;
@@ -59,19 +63,19 @@ export function applySettings(s: Settings): void {
  * Start the top bar and the settings box. `onZone` runs when the time zone
  * changed (the page draws its days and times again); `openSearch` is ⌘K's box.
  */
-export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () => void; openSearch: () => void; refocus: () => void; lead?: HTMLElement[] }): { open(): void; update(s: Settings): void } {
+export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () => void; openSearch: () => void; refocus: () => void; lead?: HTMLElement[]; saved: (or: string) => boolean; warn: (words: string) => void; show: (id: string) => void }): { open(): void; update(s: Settings): void } {
   let s = first;
   const bar = document.querySelector<HTMLElement>('.topbar')!;
   const tools = document.createElement('div');
   tools.className = 'tools';
-  const pin = button('pin', '窗口置顶（⌘⇧P）', ICONS.pin(), () => void set({ pinned: !s.pinned }));
+  const pin = button('pin', W.pinKey, ICONS.pin(), () => void set({ pinned: !s.pinned }));
   const mode = button('mode', '', ICONS.sun(), () => void set({ appearance: isDark(s.appearance) ? 'light' : 'dark' }));
   tools.append(
     ...(opts.lead ?? []), // the panel's buttons (step 22; step 47: 今天 before 事项), right before the rest
-    button('find', '搜索（⌘K）', ICONS.search(), () => opts.openSearch()),
+    button('find', W.searchKey, ICONS.search(), () => opts.openSearch()),
     pin,
     mode,
-    button('gear', '设置（⌘,）', ICONS.gear(), () => open()),
+    button('gear', W.settingsKey, ICONS.gear(), () => open()),
   );
   bar.querySelector('.bar')!.append(tools); // the bar's row; the panel grows under it (step 22)
   // Room for the window's buttons only where the system draws them in the bar (macOS).
@@ -93,19 +97,19 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
   const panel = document.createElement('div');
   panel.className = 'panel';
   panel.setAttribute('role', 'dialog');
-  panel.setAttribute('aria-label', '设置');
+  panel.setAttribute('aria-label', W.settings);
   box.append(panel);
   document.body.append(box);
 
   const head = document.createElement('div');
   head.className = 'head';
   const title = document.createElement('h3');
-  title.textContent = '设置';
+  title.textContent = W.settings;
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'close';
   close.textContent = 'esc';
-  close.setAttribute('aria-label', '关闭');
+  close.setAttribute('aria-label', W.shut);
   close.addEventListener('click', () => hide());
   head.append(title, close);
 
@@ -120,7 +124,7 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
   panel.append(head);
 
   // Appearance: three choices side by side.
-  const look = section('外观');
+  const look = section(W.look);
   const segmented = <T extends string>(choices: readonly (readonly [T, string])[], onPress: (value: T) => void): { el: HTMLElement; buttons: HTMLButtonElement[] } => {
     const el = document.createElement('div');
     el.className = 'segmented';
@@ -140,12 +144,16 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
   const check = (buttons: HTMLButtonElement[], value: string): void => {
     for (const b of buttons) b.setAttribute('aria-checked', String(b.dataset.value === value));
   };
-  const { el: seg, buttons: segButtons } = segmented<Appearance>([['system', '跟随系统'], ['light', '浅色'], ['dark', '深色']], (a) => void set({ appearance: a }));
+  const { el: seg, buttons: segButtons } = segmented<Appearance>([['system', W.looks.system], ['light', W.looks.light], ['dark', W.looks.dark]], (a) => void set({ appearance: a }));
   look.append(seg);
+
+  // The language of the app's own words; the page is loaded again in it.
+  const { el: langSeg, buttons: langButtons } = segmented<Language>([['system', W.systemLanguage], ['zh', '中文'], ['en', 'English']], (l) => { if (l !== s.language) void set({ language: l }); });
+  section(W.language).append(langSeg);
 
   // Theme: a small picture of each, drawn in its own colours (page.css reads
   // data-theme on the card as it does on the page).
-  const themes = section('主题');
+  const themes = section(W.theme);
   const grid = document.createElement('div');
   grid.className = 'themes';
   grid.setAttribute('role', 'radiogroup');
@@ -159,7 +167,7 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
     sample.className = 'sample';
     const h = document.createElement('span');
     h.className = 's-head';
-    h.textContent = 'Aa 标题';
+    h.textContent = W.sample;
     sample.append(h);
     for (const w of ['s-line', 's-line short']) {
       const row = document.createElement('span');
@@ -173,7 +181,7 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
     }
     const name = document.createElement('span');
     name.className = 'name';
-    name.textContent = t.name;
+    name.textContent = t.id === 'notes' ? W.notesTheme : t.name;
     b.append(sample, name);
     b.addEventListener('click', () => void set({ theme: t.id as ThemeId }));
     grid.append(b);
@@ -184,7 +192,7 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
   // Pinning the window on top is not here: the bar's pin and the menu (⌘⇧P) do it (step 18c's review).
 
   // The time zone days are counted in.
-  const tz = section('时区');
+  const tz = section(W.zone);
   const now = document.createElement('div');
   now.className = 'zone-now';
   const useSystem = document.createElement('button');
@@ -194,8 +202,8 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
   const filter = document.createElement('input');
   filter.type = 'search';
   filter.className = 'zone-filter';
-  filter.placeholder = '搜索时区';
-  filter.setAttribute('aria-label', '搜索时区');
+  filter.placeholder = W.searchZone;
+  filter.setAttribute('aria-label', W.searchZone);
   const list = document.createElement('div');
   list.className = 'zones';
   list.setAttribute('role', 'listbox');
@@ -229,7 +237,7 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
   // button to point it at this app and this database (src/skill.ts). Read
   // each time the box opens or another agent is chosen: another app may have
   // taken the link over since.
-  const skillBox = section('Agent 技能');
+  const skillBox = section(W.skill);
   skillBox.classList.add('skill');
   let agent: AgentId = AGENTS[0].id;
   const { el: agentSeg, buttons: agentButtons } = segmented<AgentId>(AGENTS.map((a) => [a.id, a.name] as const), (a) => {
@@ -244,20 +252,14 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
   const install = document.createElement('button');
   install.type = 'button';
   install.className = 'link-button';
-  install.textContent = '安装';
+  install.textContent = W.install;
   skillBox.append(agentSeg, state, details, install);
-  const STATE_TEXT: Record<SkillStatus['state'], string> = {
-    none: '未安装',
-    this: '已安装：这个 App，这份数据',
-    other: '已安装：另一个 App 或另一份数据',
-    taken: '已有同名文件夹，不是 Wastebook 装的',
-  };
   const drawSkill = (k: SkillStatus): void => {
-    state.textContent = k.error ? `安装失败：${k.error}` : STATE_TEXT[k.state];
+    state.textContent = k.error ? W.installFailed(k.error) : W.skillState[k.state];
     state.classList.toggle('error', k.error !== undefined);
-    const rows: [string, string][] = [['位置', k.link], ...(k.db
-      ? [['数据', k.db], ['App', `${k.app ?? ''}${k.version ? ` ${k.version}` : ''}`]] as [string, string][]
-      : k.state === 'other' && k.to ? [['指向', k.to]] as [string, string][] : [])];
+    const rows: [string, string][] = [[W.place, k.link], ...(k.db
+      ? [[W.data, k.db], ['App', `${k.app ?? ''}${k.version ? ` ${k.version}` : ''}`]] as [string, string][]
+      : k.state === 'other' && k.to ? [[W.pointsTo, k.to]] as [string, string][] : [])];
     details.replaceChildren(...rows.map(([name, value]) => {
       const row = document.createElement('div');
       const n = document.createElement('span');
@@ -275,8 +277,43 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
   const readSkill = (): void => { check(agentButtons, agent); showSkill(agent, api.skill(agent)); };
   install.addEventListener('click', () => showSkill(agent, api.installSkill(agent)));
 
+  // What was deleted (ADR 0008): back on the page, or erased for good. Last,
+  // and only when there is something. Read each time the box opens.
+  const gone = section(W.deleted);
+  gone.classList.add('deleted');
+  const readGone = (): void => { void api.deleted().then((d) => {
+    gone.hidden = d.total === 0;
+    const act = (cls: string, words: string, run: () => void): HTMLButtonElement => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = cls;
+      b.textContent = words;
+      b.addEventListener('click', run);
+      return b;
+    };
+    const span = (cls: string, words: string): HTMLElement => { const e = document.createElement('span'); e.className = cls; e.textContent = words; return e; };
+    const eraseIt = (id: string | null): void => { if (opts.saved(W.unsavedNoErase)) void api.erase(id); };
+    const rows = d.rows.map((r) => {
+      const row = document.createElement('div');
+      row.className = 'gone-row';
+      const blank = r.text === '';
+      row.append(
+        span(blank ? 'words empty' : 'words', blank ? (r.image ? W.image : W.emptyBlock) : r.text),
+        span('offset', [r.under ? W.withUnder(r.under) : '', W.deletedAt(whenOf(r.at))].filter(Boolean).join(' · ')),
+        act('link-button', W.restore, () => {
+          if (!opts.saved(W.unsavedNoJump)) return;
+          void api.restore(r.id).then((ok) => { if (!ok) { opts.warn(W.notRestored); readGone(); return; } hide(); opts.show(r.id); });
+        }),
+        act('link-button danger', W.erase, () => eraseIt(r.id)),
+      );
+      return row;
+    });
+    gone.replaceChildren(gone.firstChild!, ...rows, act('link-button danger', `${W.eraseAll} · ${d.total}`, () => eraseIt(null)));
+  }); };
+
   const draw = (): void => {
     check(segButtons, s.appearance);
+    check(langButtons, s.language);
     for (const c of cards) c.setAttribute('aria-checked', String(c.dataset.theme === s.theme));
     now.replaceChildren();
     const z = document.createElement('strong');
@@ -286,12 +323,12 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
     o.textContent = `${offsetOf(s.timeZone)} · ${timeOf(Date.now(), s.timeZone)}`;
     now.append(z, o);
     useSystem.hidden = s.systemZone === s.timeZone;
-    useSystem.textContent = `使用系统时区（${s.systemZone.replaceAll('_', ' ')}，${offsetOf(s.systemZone)}）`;
+    useSystem.textContent = W.useSystemZone(s.systemZone.replaceAll('_', ' '), offsetOf(s.systemZone));
     drawZones();
     pin.setAttribute('aria-pressed', String(s.pinned));
     const dark = isDark(s.appearance);
     mode.replaceChildren(dark ? ICONS.moon() : ICONS.sun());
-    mode.title = dark ? '切换到浅色' : '切换到深色';
+    mode.title = dark ? W.toLight : W.toDark;
     mode.setAttribute('aria-label', mode.title);
   };
 
@@ -308,6 +345,7 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
     box.hidden = false;
     draw();
     readSkill();
+    readGone();
     filter.value = '';
     drawZones();
     (segButtons.find((b) => b.dataset.value === s.appearance) ?? segButtons[0]!).focus();

@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { WITHOUT_STEP_44 } from '../../core/test/older.ts';
+import { WITHOUT_ERASE } from '../../core/test/older.ts';
 
 const main = new URL('../src/main.ts', import.meta.url).pathname;
 
@@ -242,9 +242,9 @@ test('wb opens the data as the app does: a copy before an upgrade, and a newer d
   const db = join(dir, 'wastebook.db');
   const run = on(db);
   run('add', '旧版本写的');
-  // As the last version (0.18.9) left it: one migration short (step 44's, as core's tests take it off).
+  // As the last version (0.18.10) left it: one migration short (the erasing's, as core's tests take it off).
   const raw = new DatabaseSync(db);
-  raw.exec(`BEGIN; ${WITHOUT_STEP_44}
+  raw.exec(`BEGIN; ${WITHOUT_ERASE}
     PRAGMA user_version = ${(raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version - 1}; COMMIT;`);
   raw.close();
   assert.equal(parse(run('tail').trim()).text, '旧版本写的');
@@ -253,7 +253,7 @@ test('wb opens the data as the app does: a copy before an upgrade, and a newer d
   newer.exec('PRAGMA user_version = 999');
   newer.close();
   const before = readFileSync(db);
-  assert.throws(() => run('tail'), refused(/更新版本.*数据没有动/));
+  assert.throws(() => run('tail'), refused(/newer Wastebook.*Nothing was changed/));
   assert.deepEqual(readFileSync(db), before, 'untouched');
 });
 
@@ -699,4 +699,41 @@ test('step 46: wb plan context gives the how first, word for word, then the user
   assert.match(a, /of 0 slots that ended, the user answered 0: too few to go by$/m);
   assert.throws(() => ro('plan', 'context', 'today'), refused(/wb plan context: usage/));
   assert.match(ro('help'), /wb plan context \[date\]/);
+});
+
+test('erase: only what is deleted, one block or the whole trash; the words leave the file, the picture its folder', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wb-'));
+  const env = { ...process.env, WASTEBOOK_DB: join(dir, 'cli.db') };
+  const run = (...args: string[]) => spawnSync(process.execPath, [main, ...args], { env, encoding: 'utf8' });
+  run('add', '离婚协议下周三签'); run('add', '今天跑步'); run('add', '另一句要删的话');
+  const [a, , c] = run('tail').stdout.trim().split('\n').map(parse);
+  const no = run('erase', a!.ref);
+  assert.equal(no.status, 2);
+  assert.match(no.stderr, /Only a deleted block .* nothing was erased/);
+  run('rm', a!.ref); run('rm', c!.ref);
+  assert.equal(run('erase', a!.ref).stdout, 'erased  1 block\n');
+  const file = readFileSync(join(dir, 'cli.db'));
+  assert.ok(!file.includes(Buffer.from('离婚协议')) && file.includes(Buffer.from('另一句要删的话')));
+  assert.equal(run('erase', '--trash').stdout, 'erased  1 block\n');
+  assert.match(run('erase', '--trash').stderr, /the trash is empty/);
+  assert.equal(run('trash').stdout, '');
+  assert.match(run('log').stdout, /  erase  /);
+  const refused = spawnSync(process.execPath, [main, 'erase', '--trash'], { env: { ...env, WASTEBOOK_READONLY: '1' }, encoding: 'utf8' });
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /only reads here/);
+});
+
+test('export writes the days into a new folder, and never into one with something in it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wb-'));
+  const env = { ...process.env, WASTEBOOK_DB: join(dir, 'cli.db') };
+  const run = (...args: string[]) => spawnSync(process.execPath, [main, ...args], { env, encoding: 'utf8' });
+  run('add', '今天跑步');
+  const to = join(dir, 'out');
+  assert.match(run('export', to).stdout, /^exported  1 day, 0 pictures/);
+  const [day] = readdirSync(to);
+  assert.match(day!, /^\d{4}-\d{2}-\d{2}\.md$/);
+  assert.equal(readFileSync(join(to, day!), 'utf8'), '- 今天跑步\n');
+  const again = run('export', to);
+  assert.equal(again.status, 2);
+  assert.match(again.stderr, /not empty; nothing was written/);
 });

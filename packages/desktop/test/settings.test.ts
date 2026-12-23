@@ -7,12 +7,12 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dayKey, clockTime } from '@wastebook/core';
-import { DEFAULTS, loadLocal, parseLocal, parsePatch, saveLocal } from '../src/settings.ts';
+import { DEFAULTS, loadLocal, parseLocal, parsePatch, saveLocal, settleLanguage } from '../src/settings.ts';
 import { dayLabel, dayOf, offsetOf, relativeDay, timeOf, whenOf } from '../src/renderer/clock.ts';
 import { THEMES, DEFAULT_THEME } from '../src/rows.ts';
 
 test('the default look is Notion\'s, following the system, not pinned, the panel shown at half the height, its habits open; six themes', () => {
-  assert.deepEqual(DEFAULTS, { appearance: 'system', theme: 'notion', pinned: false, panel: true, panelShare: 0.5, panelFolded: [], panelView: 'items', dayShare: 0.5 });
+  assert.deepEqual(DEFAULTS, { language: 'system', appearance: 'system', theme: 'notion', pinned: false, panel: true, panelShare: 0.5, panelFolded: [], panelView: 'items', dayShare: 0.5 });
   assert.equal(DEFAULT_THEME, 'notion');
   assert.deepEqual(THEMES.map((t) => t.id), ['notion', 'bear', 'craft', 'things', 'logseq', 'notes']);
 });
@@ -21,13 +21,13 @@ test('the settings file: read back as written; a setting not understood falls ba
   const dir = mkdtempSync(join(tmpdir(), 'wb-set-'));
   const path = join(dir, 'settings.json');
   assert.deepEqual(loadLocal(path), DEFAULTS, 'no file: the defaults');
-  saveLocal(path, { appearance: 'dark', theme: 'logseq', pinned: true, panel: false, panelShare: 0.3, panelFolded: ['habits', 'todos'], panelView: 'day', dayShare: 0.4 });
-  assert.deepEqual(loadLocal(path), { appearance: 'dark', theme: 'logseq', pinned: true, panel: false, panelShare: 0.3, panelFolded: ['habits', 'todos'], panelView: 'day', dayShare: 0.4 });
+  saveLocal(path, { language: 'en', appearance: 'dark', theme: 'logseq', pinned: true, panel: false, panelShare: 0.3, panelFolded: ['habits', 'todos'], panelView: 'day', dayShare: 0.4 });
+  assert.deepEqual(loadLocal(path), { language: 'en', appearance: 'dark', theme: 'logseq', pinned: true, panel: false, panelShare: 0.3, panelFolded: ['habits', 'todos'], panelView: 'day', dayShare: 0.4 });
   assert.ok(!existsSync(`${path}.tmp`), 'written whole, then renamed into place');
   writeFileSync(path, JSON.stringify({ appearance: 'sepia', theme: 'bear', pinned: 'yes', panelShare: 2, later: 1 }));
   assert.deepEqual(loadLocal(path), { ...DEFAULTS, theme: 'bear' });
   writeFileSync(path, JSON.stringify({ appearance: 'dark', theme: 'bear', pinned: true }));
-  assert.deepEqual(loadLocal(path), { appearance: 'dark', theme: 'bear', pinned: true, panel: true, panelShare: 0.5, panelFolded: [], panelView: 'items', dayShare: 0.5 }, 'a file from before step 22: the panel at its defaults');
+  assert.deepEqual(loadLocal(path), { language: 'system', appearance: 'dark', theme: 'bear', pinned: true, panel: true, panelShare: 0.5, panelFolded: [], panelView: 'items', dayShare: 0.5 }, 'a file from before step 22: the panel at its defaults');
   writeFileSync(path, JSON.stringify({ appearance: 'dark', theme: 'bear', pinned: true, panel: false, panelShare: 0.3 }));
   assert.deepEqual(loadLocal(path).panelFolded, [], 'a file from before step 40b: every section open');
   for (const bad of ['habits', ['habits', 'habits'], ['notes'], [1], null]) {
@@ -89,4 +89,18 @@ test('a zone\'s offset as the settings show it', () => {
   assert.equal(offsetOf('America/New_York', jan), 'UTC−5');
   assert.equal(offsetOf('Asia/Kolkata', jan), 'UTC+5:30');
   assert.equal(offsetOf('UTC', jan), 'UTC');
+});
+
+test('the language: notes from before there was one stay Chinese, new ones follow the computer; settled once, then only as set', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'wb-set-')), 'settings.json');
+  writeFileSync(path, JSON.stringify({ appearance: 'dark', theme: 'bear' }));
+  assert.equal(settleLanguage(path, loadLocal(path), true).language, 'zh');
+  assert.deepEqual([loadLocal(path).language, loadLocal(path).theme], ['zh', 'bear'], 'written down, the rest kept');
+  const fresh = join(mkdtempSync(join(tmpdir(), 'wb-set-')), 'settings.json');
+  assert.equal(settleLanguage(fresh, loadLocal(fresh), false).language, 'system');
+  assert.equal(settleLanguage(fresh, loadLocal(fresh), true).language, 'system', 'the next time, though the notes are there');
+  saveLocal(fresh, { ...loadLocal(fresh), language: 'en' });
+  assert.equal(settleLanguage(fresh, loadLocal(fresh), true).language, 'en');
+  assert.deepEqual(parsePatch({ language: 'en' }), { language: 'en' });
+  assert.throws(() => parsePatch({ language: 'fr' }), /language/);
 });

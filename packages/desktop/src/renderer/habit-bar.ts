@@ -37,6 +37,7 @@ import { BAR_DAYS, HABIT_LIMITS, WORDS_MAX, type HabitBar, type HabitDoneRequest
 import { clock, timeOf } from './clock.ts';
 import { foot } from './foot.ts';
 import { barWeek, barWhen, timerGo, timerGone, timerHold, timerWords, WEEK_DAYS, type TimerRun } from './habit-words.ts';
+import { W } from './lang.ts';
 
 /** Step 47: a bar opened from a slot on the timeline: the day and the slot, and how much the slot says. */
 export type BarPlan = { day: string; slot: string; amount?: number };
@@ -107,14 +108,14 @@ export function startBar(acts: BarActs): { open(id: string, nudge?: string, plan
     clearInterval(tick);
     offFocus();
     const b = el('section', 'habit-bar');
-    b.setAttribute('aria-label', '微习惯');
+    b.setAttribute('aria-label', W.microHabit);
     b.dataset.habit = h.id;
     if (nudge !== null) b.dataset.nudge = nudge;
     const box = el('div', 'in');
 
     // The first line: the tag, the name; the week's day names, its days on the second line under them.
-    const tag = el('span', `tag habit-tag${h.type.paused ? ' paused' : ''}`, '习惯');
-    const name = el('span', h.name === '' ? 'name empty' : 'name', h.name === '' ? '空白的块' : h.name);
+    const tag = el('span', `tag habit-tag${h.type.paused ? ' paused' : ''}`, W.habit);
+    const name = el('span', h.name === '' ? 'name empty' : 'name', h.name === '' ? W.emptyBlock : h.name);
     const week = el('span', 'week');
     week.setAttribute('aria-hidden', 'true');
     const fills = barWeek(h.days, h.today, h.type.times);
@@ -134,7 +135,7 @@ export function startBar(acts: BarActs): { open(id: string, nudge?: string, plan
     if (h.type.seconds !== undefined) {
       const total = h.type.seconds;
       const timer = el('span', 'timer');
-      const go = el('button', 'go', '开始');
+      const go = el('button', 'go', W.startTimer);
       go.type = 'button';
       const track = el('span', 'track');
       const run = el('span', 'run');
@@ -183,20 +184,20 @@ export function startBar(acts: BarActs): { open(id: string, nudge?: string, plan
       amount.name = 'amount';
       amount.inputMode = 'numeric';
       amount.autocomplete = 'off';
-      amount.setAttribute('aria-label', '做了多少');
+      amount.setAttribute('aria-label', W.howMany);
       amount.value = String(preset);
-      line.append(el('span', 'did', '做了'), amount, el('span', 'sep', '·'));
+      line.append(el('span', 'did', W.did), amount, el('span', 'sep', '·'));
     }
     const words = el('input', 'words');
     words.name = 'words';
     words.autocomplete = 'off';
     words.maxLength = WORDS_MAX;
-    words.setAttribute('aria-label', '这一次的话');
-    const later = nudge === null ? null : el('button', 'later', '15 分钟后');
+    words.setAttribute('aria-label', W.wordsOnIt);
+    const later = nudge === null ? null : el('button', 'later', W.in15);
     if (later) later.type = 'button';
-    const skip = el('button', 'skip', '这次不做');
+    const skip = el('button', 'skip', W.skip);
     skip.type = 'button';
-    const done = el('button', 'done', '做了');
+    const done = el('button', 'done', W.didIt);
     done.type = 'button';
     line.append(words);
     const acts3 = el('span', 'acts');

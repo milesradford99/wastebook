@@ -23,6 +23,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { LOADING, type FoldRun } from './load.ts';
 import { indent, outdent, selectedBlocks } from './outline.ts';
+import { W } from './lang.ts';
 
 /** Set once the window is up (main.ts). Until then, and in Node tests, nothing folds. */
 export const folding: { run: FoldRun | null } = { run: null };
@@ -116,7 +117,7 @@ export const FoldToggles = Extension.create({
               t.className = 'toggle';
               t.contentEditable = 'false';
               t.dataset.state = folded ? 'closed' : 'open'; // page.css draws the triangle, pointing right or down
-              t.title = folded ? '展开（⌘↓）' : '折叠（⌘↑）';
+              t.title = folded ? W.unfoldKey : W.foldKey;
               // mousedown, not click: the editor keeps the focus and the caret.
               t.addEventListener('mousedown', (e) => {
                 e.preventDefault();

@@ -1,14 +1,17 @@
 // The desktop shell: the main process owns the database; the window only asks
 // for data, and sends its changes, through what preload.cjs exposes (ADR 0003).
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, powerMonitor, protocol, shell, type MenuItemConstructorOptions } from 'electron';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Store, systemZone } from '@wastebook/core';
+import { dayKey, EXPORT_WORDS, Store, systemZone, writeExport } from '@wastebook/core';
+import { backupsIn, eraseDeleted, readDeleted, restoreDeleted } from './deleted.ts';
+import { lang, speak, w } from './lang.ts';
+import { langOf } from './words.ts';
 import { imageFile, ImageError, parseBytes, putImage } from './images.ts';
 import { APPEARANCES, THEMES, type AgentId, type Command, type ImageType, type PutImage, type SaveResult, type Settings } from './rows.ts';
-import { loadLocal, parsePatch, saveLocal, type LocalSettings } from './settings.ts';
+import { loadLocal, parsePatch, saveLocal, settleLanguage, type LocalSettings } from './settings.ts';
 import { appOf, installSkill, parseAgent, skillFolders, skillStatus, type SkillSource } from './skill.ts';
 import { CHUNK_ROWS, dayStarts, foldRequest, openLink, pageAfter, pageAround, pageBefore, parseAnchor, parseFold, parseId, parseIds, refCounts, referrersOf, refTargets, searchBlocks } from './page.ts';
 import { applySave, parseBatch } from './save.ts';
@@ -34,6 +37,10 @@ export type OpenOptions = {
   files?: string;
   /** Where each agent looks for skills (step 18d). Default: `skillFolders()`, the real ones; the window tests give temp folders. */
   skills?: Record<AgentId, string>;
+  /** Where agents and boxes: ask before erasing `n` blocks (the system's box by default; the window tests answer it themselves). */
+  confirmErase?: (n: number) => Promise<boolean>;
+  /** The folder to export into (the system's box by default); null: none chosen. */
+  exportTo?: () => Promise<string | null>;
   /** How often, in ms, to look whether the panel changed (step 22). Default 2000; the window tests give less. */
   panelEvery?: number;
   /** Answer each routine save this many ms after writing it (the window tests: a save still out when the window closes or folds). Default 0. */
@@ -57,8 +64,6 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'wb-file', privileges: { standar
 /** What the menu does that is not a role: change a setting, insert an image, open the settings. */
 type MenuActions = { set: (p: Partial<LocalSettings>) => void; insertImage: () => void; command: (c: Command) => void };
 
-const APPEARANCE_NAMES: Record<(typeof APPEARANCES)[number], string> = { system: '跟随系统', light: '浅色', dark: '深色' };
-
 // Electron's default menu, except that "Paste and Match Style" is ⌘⇧V (as
 // in Notion and Logseq) instead of ⌥⇧⌘V: it pastes several lines as one
 // block (renderer/editor.ts). Clipboard shortcuts in Electron are carried
@@ -68,7 +73,7 @@ const APPEARANCE_NAMES: Record<(typeof APPEARANCES)[number], string> = { system:
 // as it is now. Built again whenever a setting changes.
 const menu = (s: LocalSettings, act: MenuActions): Menu => {
   const mac = process.platform === 'darwin';
-  const settingsItem: MenuItemConstructorOptions = { label: '设置…', accelerator: 'CommandOrControl+,', click: () => act.command('settings') };
+  const settingsItem: MenuItemConstructorOptions = { label: w().menuSettings, accelerator: 'CommandOrControl+,', click: () => act.command('settings') };
   return Menu.buildFromTemplate([
     ...(mac ? [{
       label: app.name,
@@ -78,16 +83,17 @@ const menu = (s: LocalSettings, act: MenuActions): Menu => {
       ] as MenuItemConstructorOptions[],
     }] : []),
     {
-      label: 'File',
+      label: w().menuFile,
       submenu: [
-        { label: '插入图片…', accelerator: 'CommandOrControl+Shift+I', click: () => act.insertImage() },
+        { label: w().insertImage, accelerator: 'CommandOrControl+Shift+I', click: () => act.insertImage() },
+        { label: w().exportNotes, click: () => act.command('export') },
         { type: 'separator' },
         ...(mac ? [] : [settingsItem, { type: 'separator' as const }]),
         mac ? { role: 'close' } : { role: 'quit' },
       ],
     },
     {
-      label: 'Edit',
+      label: w().menuEdit,
       submenu: [
         { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
         { role: 'cut' }, { role: 'copy' }, { role: 'paste' },
@@ -96,12 +102,12 @@ const menu = (s: LocalSettings, act: MenuActions): Menu => {
       ],
     },
     {
-      label: 'View',
+      label: w().menuView,
       submenu: [
-        { label: '外观', submenu: APPEARANCES.map((a) => ({ label: APPEARANCE_NAMES[a], type: 'radio' as const, checked: s.appearance === a, click: () => act.set({ appearance: a }) })) },
-        { label: '主题', submenu: THEMES.map((t) => ({ label: t.name, type: 'radio' as const, checked: s.theme === t.id, click: () => act.set({ theme: t.id }) })) },
-        { label: '窗口置顶', type: 'checkbox', accelerator: 'CommandOrControl+Shift+P', checked: s.pinned, click: () => act.set({ pinned: !s.pinned }) },
-        { label: '面板', type: 'checkbox', checked: s.panel, click: () => act.set({ panel: !s.panel }) }, // step 22
+        { label: w().look, submenu: APPEARANCES.map((a) => ({ label: w().looks[a], type: 'radio' as const, checked: s.appearance === a, click: () => act.set({ appearance: a }) })) },
+        { label: w().theme, submenu: THEMES.map((t) => ({ label: t.id === 'notes' ? w().notesTheme : t.name, type: 'radio' as const, checked: s.theme === t.id, click: () => act.set({ theme: t.id }) })) },
+        { label: w().pin, type: 'checkbox', accelerator: 'CommandOrControl+Shift+P', checked: s.pinned, click: () => act.set({ pinned: !s.pinned }) },
+        { label: w().panel, type: 'checkbox', checked: s.panel, click: () => act.set({ panel: !s.panel }) }, // step 22
         { type: 'separator' },
         { role: 'reload' }, { role: 'forceReload' }, { role: 'toggleDevTools' }, { type: 'separator' },
         { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' },
@@ -115,6 +121,10 @@ const menu = (s: LocalSettings, act: MenuActions): Menu => {
 /** Open the database and one window onto it. Call after `app.whenReady()`. */
 export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promise<BrowserWindow> {
   mkdirSync(dirname(dbPath), { recursive: true });
+  const settingsPath = opts.settings ?? join(dirname(dbPath), 'settings.json');
+  let local = settleLanguage(settingsPath, loadLocal(settingsPath), existsSync(dbPath));
+  const listen = (): void => speak(local.language === 'system' ? langOf(app.getPreferredSystemLanguages()) : local.language);
+  listen(); // before the database: a refusal is said in it
   const store = new Store(dbPath, opts.backups === undefined ? {} : { backups: opts.backups });
   app.on('will-quit', () => store.close());
 
@@ -122,9 +132,7 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
   // first time a space is opened, and stays as set from then on: it does not
   // follow the computer to another zone.
   if (store.timeZone() === null) store.setTimeZone(systemZone());
-  const settingsPath = opts.settings ?? join(dirname(dbPath), 'settings.json');
   const filesDir = opts.files ?? join(dirname(dbPath), 'files');
-  let local = loadLocal(settingsPath);
   let win: BrowserWindow | null = null;
   const current = (): Settings => ({ ...local, timeZone: store.timeZone()!, systemZone: systemZone() });
   const apply = (): void => {
@@ -132,11 +140,26 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
     win?.setAlwaysOnTop(local.pinned, 'floating');
     Menu.setApplicationMenu(menu(local, actions));
   };
+  // The page, in the language now. Loaded again when that changes, and after
+  // erasing (nothing it holds, its undo least of all, may bring the words
+  // back); it saves first, as on a close. `then`: what the new page is told
+  // once it listens (`ui:pending`).
+  let pending: Command | null = null;
+  let pageUrl = '';
+  const load = async (then: Command | null = null): Promise<void> => {
+    pending = then;
+    if (opts.devUrl) await win?.loadURL(pageUrl = `${opts.devUrl}?lang=${lang()}`); // reloads itself when the page's code changes
+    else await win?.loadFile(here('../build/index.html'), { query: { lang: lang() } }); // built by Vite (`npm run build:renderer`)
+  };
+  ipcMain.handle('ui:pending', () => { const c = pending; pending = null; return c; });
   const change = (v: unknown): Settings => {
     const { timeZone, ...rest } = parsePatch(v);
     if (timeZone !== undefined) store.setTimeZone(timeZone); // checked there: a zone the system does not know is refused
     if (Object.keys(rest).length > 0) { local = { ...local, ...rest }; saveLocal(settingsPath, local); }
+    const spoken = lang();
+    listen();
     apply();
+    if (lang() !== spoken) void load('settings');
     const now = current();
     win?.webContents.send('settings:changed', now);
     return now;
@@ -146,13 +169,13 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
     command: (c) => win?.webContents.send('ui:command', c),
     insertImage: () => {
       if (!win) return;
-      void dialog.showOpenDialog(win, { title: '插入图片', properties: ['openFile', 'multiSelections'], filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'heif'] }] }).then(({ canceled, filePaths }) => {
+      void dialog.showOpenDialog(win, { title: w().insertImageTitle, properties: ['openFile', 'multiSelections'], filters: [{ name: w().image, extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'heif'] }] }).then(({ canceled, filePaths }) => {
         if (canceled) return;
         for (const p of filePaths) {
           try {
             win?.webContents.send('image:insert', putImage(filesDir, new Uint8Array(readFileSync(p))));
           } catch (e) {
-            void dialog.showMessageBox(win!, { type: 'warning', message: '无法插入图片', detail: `${p}\n${(e as Error).message}` });
+            void dialog.showMessageBox(win!, { type: 'warning', message: w().cannotInsertImage, detail: `${p}\n${(e as Error).message}` });
           }
         }
       });
@@ -181,13 +204,47 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
     }
   });
   ipcMain.handle('settings:set', (_e, v: unknown) => change(v));
+  // ADR 0008: what was deleted. The page saved what it had before asking.
+  ipcMain.handle('deleted:list', () => readDeleted(store));
+  ipcMain.handle('deleted:restore', (_e, id: unknown) => restoreDeleted(store, parseId(id)));
+  ipcMain.handle('deleted:erase', async (_e, v: unknown) => {
+    const id = v === null ? null : parseId(v);
+    const n = id === null ? readDeleted(store).total : 1 + (readDeleted(store).rows.find((r) => r.id === id)?.under ?? 0);
+    const copies = opts.backups === undefined ? 0 : backupsIn(opts.backups);
+    const ask = opts.confirmErase ?? (async (count: number) => (await dialog.showMessageBox(win!, {
+      type: 'warning', message: w().eraseAsk(count), detail: [w().eraseNote, ...(copies ? [w().eraseBackups(copies, opts.backups!)] : [])].join('\n'),
+      buttons: [w().erase, w().cancel], defaultId: 1, cancelId: 1,
+    })).response === 0);
+    if (n === 0 || !(await ask(n))) return;
+    eraseDeleted(store, id, filesDir);
+    void load('settings');
+  });
+  // The export: a new folder, named by the day, in the one chosen.
+  ipcMain.handle('notes:export', async (): Promise<{ error?: string }> => {
+    const pick = opts.exportTo ?? (async () => {
+      const { canceled, filePaths } = await dialog.showOpenDialog(win!, { properties: ['openDirectory', 'createDirectory'], buttonLabel: w().exportButton });
+      return canceled ? null : filePaths[0] ?? null;
+    });
+    const into = await pick();
+    if (into === null) return {};
+    try {
+      const name = w().exportFolder(dayKey(Date.now(), store.timeZone()!));
+      let dir = join(into, name);
+      for (let i = 2; existsSync(dir); i++) dir = join(into, `${name} ${i}`);
+      const r = writeExport(store, dir, filesDir, EXPORT_WORDS[lang()]);
+      if (!opts.exportTo) shell.showItemInFolder(dir);
+      return r.missing.length ? { error: w().imagesMissing(r.missing.length) } : {};
+    } catch (e) {
+      return { error: w().notExported((e as Error).message) };
+    }
+  });
   // The page hands over an image's bytes (pasted or dropped); it is checked
   // and kept here, and the page gets its name and size back.
   ipcMain.handle('image:put', (_e, v: unknown): PutImage => {
     try {
       return { ok: true, image: putImage(filesDir, parseBytes(v)) };
     } catch (e) {
-      return { ok: false, error: e instanceof ImageError ? e.message : `无法插入：${(e as Error).message}` };
+      return { ok: false, error: e instanceof ImageError ? e.message : w().cannotInsert((e as Error).message) };
     }
   });
   if (!protocol.isProtocolHandled('wb-file')) {
@@ -418,11 +475,10 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
   // exception, in development: the dev server reloading the page (a reload
   // is a navigation to the same URL).
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('will-navigate', (e) => { if (!(opts.devUrl && e.url === opts.devUrl)) e.preventDefault(); });
+  win.webContents.on('will-navigate', (e) => { if (!(opts.devUrl && e.url === pageUrl)) e.preventDefault(); });
   win.setAlwaysOnTop(local.pinned, 'floating');
   win.on('closed', () => { win = null; panel.stop(); plans.stop(); nudges?.stop(); });
-  const w = win;
-  if (opts.devUrl) await w.loadURL(opts.devUrl); // reloads itself when the page's code changes
-  else await w.loadFile(here('../build/index.html')); // built by Vite (`npm run build:renderer`)
-  return w;
+  const opened = win;
+  await load();
+  return opened;
 }

@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { IMAGE_FILE } from '@wastebook/core';
 import type { ImageType } from './rows.ts';
+import { w } from './lang.ts';
 
 /** The largest image kept, in bytes, as it comes in. */
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
@@ -102,7 +103,7 @@ function exifTurned(t: Uint8Array): boolean {
 
 /** HEIC to JPEG, with macOS's own `sips` (no library). Elsewhere: refused. */
 export function heicToJpeg(b: Uint8Array): Uint8Array {
-  if (process.platform !== 'darwin') throw new ImageError('无法转换 HEIC，请用 JPG 或 PNG');
+  if (process.platform !== 'darwin') throw new ImageError(w().heicElsewhere);
   const dir = mkdtempSync(join(tmpdir(), 'wb-heic-'));
   try {
     writeFileSync(join(dir, 'in.heic'), b);
@@ -110,7 +111,7 @@ export function heicToJpeg(b: Uint8Array): Uint8Array {
     return new Uint8Array(readFileSync(join(dir, 'out.jpg')));
   } catch (e) {
     if (e instanceof ImageError) throw e;
-    throw new ImageError('HEIC 转换失败');
+    throw new ImageError(w().heicFailed);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -120,7 +121,7 @@ export function heicToJpeg(b: Uint8Array): Uint8Array {
 export function parseBytes(v: unknown): Uint8Array {
   if (v instanceof Uint8Array) return v;
   if (v instanceof ArrayBuffer) return new Uint8Array(v);
-  throw new ImageError('不是图片');
+  throw new ImageError(w().notImage);
 }
 
 /**
@@ -130,13 +131,13 @@ export function parseBytes(v: unknown): Uint8Array {
  * renamed, so a file under its final name is always whole.
  */
 export function putImage(dir: string, bytes: Uint8Array, convert: (b: Uint8Array) => Uint8Array = heicToJpeg): ImageType {
-  if (bytes.length > MAX_IMAGE_BYTES) throw new ImageError(`图片太大（${(bytes.length / 1048576).toFixed(1)} MB），最大 ${MAX_IMAGE_BYTES / 1048576} MB`);
+  if (bytes.length > MAX_IMAGE_BYTES) throw new ImageError(w().imageTooBig((bytes.length / 1048576).toFixed(1), MAX_IMAGE_BYTES / 1048576));
   let b = bytes;
   let f = sniff(b);
   if (f === 'heic') { b = convert(b); f = sniff(b); }
-  if (f === null || f === 'heic') throw new ImageError('不支持的格式（支持 PNG、JPG、GIF、WebP、HEIC）');
+  if (f === null || f === 'heic') throw new ImageError(w().imageFormat);
   const size = sizeOf(b, f);
-  if (!size || size.w < 1 || size.h < 1 || size.w > 100_000 || size.h > 100_000) throw new ImageError('无法读取图片尺寸');
+  if (!size || size.w < 1 || size.h < 1 || size.w > 100_000 || size.h > 100_000) throw new ImageError(w().imageSize);
   const file = `${createHash('sha256').update(b).digest('hex')}.${f}`;
   const path = join(dir, file);
   if (!existsSync(path)) {

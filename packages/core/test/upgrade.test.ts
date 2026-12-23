@@ -70,7 +70,7 @@ test('an upgrade that fails is rolled back: the database stays at its version, w
   db.exec('CREATE TABLE block_refs (x)'); // step 17's migration will fail on this
   db.close();
   const backups = join(dir, 'backups');
-  assert.throws(() => new Store(path, { backups }), (e: unknown) => e instanceof MigrationError && e.from === 9 && e.failed === 10 && /撤回/.test(e.message));
+  assert.throws(() => new Store(path, { backups }), (e: unknown) => e instanceof MigrationError && e.from === 9 && e.failed === 10 && /rolled back/.test(e.message));
   assert.equal(version(path), 9);
   const raw = new DatabaseSync(path);
   assert.deepEqual(raw.prepare('SELECT id FROM blocks').all().map((r) => (r as { id: string }).id), [id]);
@@ -89,7 +89,7 @@ test('a database from a newer version is refused, untouched', () => {
   db.close();
   const size = statSync(path).size;
   const backups = join(dir, 'backups');
-  assert.throws(() => new Store(path, { backups }), (e: unknown) => e instanceof NewerDatabaseError && e.found === SCHEMA_VERSION + 1 && e.known === SCHEMA_VERSION && /新版本/.test(e.message));
+  assert.throws(() => new Store(path, { backups }), (e: unknown) => e instanceof NewerDatabaseError && e.found === SCHEMA_VERSION + 1 && e.known === SCHEMA_VERSION && /newer Wastebook/.test(e.message));
   assert.equal(version(path), SCHEMA_VERSION + 1);
   assert.equal(statSync(path).size, size);
   assert.ok(!readdirSync(dir).includes('backups'), 'no copy either');

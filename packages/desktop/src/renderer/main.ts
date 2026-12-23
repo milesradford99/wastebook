@@ -4,7 +4,7 @@
 // shows the blocks the top row sits in at the top of the window, and floats
 // the format bar over selected words.
 import type { EditorView } from '@tiptap/pm/view';
-import type { ActRequest, ActResult, AgentId, DayPlan, PlanActResult, PlanSayRequest, AnswerRequest, AnswerResult, FollowUp, HabitBar, HabitDoneRequest, HabitDoneResult, HabitInfo, HabitRequest, HabitResult, HabitType, Nudge, NudgeAnswerRequest, PageRow, PanelHabit, ItemCard, ItemTag, Story, Around, Command, DayStart, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus, WithdrawRequest, WithdrawResult } from '../rows.ts';
+import type { ActRequest, ActResult, AgentId, DayPlan, PlanActResult, PlanSayRequest, AnswerRequest, AnswerResult, FollowUp, HabitBar, HabitDoneRequest, HabitDoneResult, HabitInfo, HabitRequest, HabitResult, HabitType, Nudge, NudgeAnswerRequest, PageRow, PanelHabit, ItemCard, ItemTag, Story, Around, Command, DayStart, Deleted, FoldRequest, FoldResult, Found, ImageType, PageBelow, PageChunk, Panel, PutImage, RefTarget, SaveBatch, SaveResult, Settings, SettingsPatch, SkillStatus, WithdrawRequest, WithdrawResult } from '../rows.ts';
 import { SAVED, startAutosave, Unsaved } from './autosave.ts';
 import { rowsToDoc } from './doc.ts';
 import { createEditor, redrawTimes } from './editor.ts';
@@ -26,6 +26,7 @@ import { setType, WITHDRAWN } from './kinds.ts';
 import { follow, Follow, startFollow } from './follow.ts';
 import { habits, Habits, showForm, startHabits } from './habits.ts';
 import { startBar } from './habit-bar.ts';
+import { LANG, W } from './lang.ts';
 
 declare global {
   interface Window {
@@ -48,6 +49,11 @@ declare global {
       settings(): Promise<Settings>;
       setSettings(patch: SettingsPatch): Promise<Settings>;
       putImage(bytes: Uint8Array): Promise<PutImage>;
+      // ADR 0008: what was deleted, and the export.
+      deleted(): Promise<Deleted>;
+      restore(id: string): Promise<boolean>;
+      erase(id: string | null): Promise<void>;
+      exportNotes(): Promise<{ error?: string }>;
       onSettings(fn: (s: Settings) => void): void;
       onCommand(fn: (c: Command) => void): void;
       onInsertImage(fn: (image: ImageType) => void): void;
@@ -85,36 +91,26 @@ declare global {
   }
 }
 
+document.documentElement.lang = LANG === 'en' ? 'en' : 'zh-CN'; // page.css's own words follow it
 const page = document.getElementById('page')!;
+page.setAttribute('aria-label', W.page);
+document.querySelector('.path')!.setAttribute('aria-label', W.above);
+document.querySelector('.format-bar')!.setAttribute('aria-label', W.format);
 const notice = document.querySelector<HTMLElement>('.notice')!;
 // A line in the notice, gone after six seconds unless something else replaced it.
 const warn = (msg: string) => { notice.textContent = msg; setTimeout(() => { if (notice.textContent === msg) notice.textContent = ''; }, 6000); };
 // Step 23: an answer not written, and why (core's RespondError). The panel
 // offers only answers an item can take, so these come from a change made
 // meanwhile elsewhere (a review handed in, the block deleted).
-const NOT_ANSWERED: Record<Extract<AnswerResult, { ok: false }>['reason'], string> = {
-  gone: '这件事项已不在面板上',
-  changed: '这件事项已经变了',
-  day: '日子要在今天之后',
-  start: '这件事项开头那块已删掉',
-  answer: '没写成',
-  words: '没有字', // step 24: 写一句 with nothing in it (the panel never sends one)
-  block: '这一块不能这样算', // step 25: deleted meanwhile, or not on the item any more
-};
+const NOT_ANSWERED: Record<Extract<AnswerResult, { ok: false }>['reason'], string> = W.notAnswered;
 // An answer not taken back: it is no longer the item's newest (a newer one, or a review, meanwhile).
-const NOT_WITHDRAWN = '这条回应已不是最新的';
+const NOT_WITHDRAWN = W.notWithdrawn;
 // Step 40b: a habit's settings from the panel not written (it was deleted or made text meanwhile).
-const NOT_SET = '微习惯没改成';
+const NOT_SET = W.habitNotSet;
 // Step 41: 做了 not written: the habit was deleted or made text meanwhile.
-const NOT_DONE = '这个微习惯已经不在了';
+const NOT_DONE = W.habitGone;
 // Step 48: a word or a tick on the timeline not written: the plan changed meanwhile (a new version without that slot or habit), the day went by.
-const NOT_ON_PLAN: Record<Extract<PlanActResult, { ok: false }>['reason'], string> = {
-  slot: '这一格已不在计划里',
-  day: '这一天已经过去',
-  words: '没有字',
-  habit: '这个微习惯已不在这一格',
-  request: '没写成',
-};
+const NOT_ON_PLAN: Record<Extract<PlanActResult, { ok: false }>['reason'], string> = W.notOnPlan;
 
 async function start(): Promise<void> {
   try {
@@ -191,9 +187,14 @@ async function start(): Promise<void> {
     const search = startSearch(editor, api, (id) => refs.jump!(id)); // ⌘K
     // Step 18c: the top bar and the settings (⌘, from the menu), images in and out.
     const rail = startRail(editor, api, (id) => refs.jump!(id)); // the day rail on the right
-    const chrome = startChrome(api, settings, { onZone: () => { redrawTimes(editor); rail.refresh(); panel.redraw(); }, openSearch: () => search.open(), refocus: () => editor.commands.focus(), lead: [timeline.button, panel.button] });
+    // What the page holds is in the database, or it says why not.
+    const saved = (or: string): boolean => { autosave.flushNow(); if (autosave.clean()) return true; warn(or); return false; };
+    const chrome = startChrome(api, settings, { onZone: () => { redrawTimes(editor); rail.refresh(); panel.redraw(); }, openSearch: () => search.open(), refocus: () => editor.commands.focus(), lead: [timeline.button, panel.button], saved, warn, show: (id) => { refs.jump!(id); } });
     api.onSettings((s) => { chrome.update(s); panel.update(s); });
-    api.onCommand((c) => { if (c === 'settings') chrome.open(); });
+    api.onCommand((c) => { 
+      if (c === 'settings') chrome.open();
+      else if (saved(W.unsavedNoExport)) void api.exportNotes().then((r) => { if (r.error) warn(r.error); });
+    });
     images.put = (bytes) => api.putImage(bytes);
     images.warn = warn;
     api.onInsertImage((image) => { insertImage(editor.view, image); });
@@ -327,7 +328,7 @@ async function start(): Promise<void> {
   } catch (e) {
     const p = document.createElement('p');
     p.className = 'note';
-    p.textContent = `读不到数据：${(e as Error).message}`; // as text, never HTML
+    p.textContent = W.readFailed((e as Error).message); // as text, never HTML
     page.append(p);
   }
   document.body.dataset.ready = '1';

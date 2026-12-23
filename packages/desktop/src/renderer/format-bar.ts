@@ -22,13 +22,14 @@ import { TextSelection, type EditorState } from '@tiptap/pm/state';
 import { dragging } from './drag.ts';
 import { icon, PATHS } from './icons.ts';
 import { linkOk } from './links.ts';
+import { W } from './lang.ts';
 
 /** The format buttons, in order: the editor's mark name (also its icon, icons.ts), what it is called, and its key after ⌘. */
 export const BUTTONS = [
-  { mark: 'bold', name: '粗体', key: 'B' },
-  { mark: 'italic', name: '斜体', key: 'I' },
-  { mark: 'strike', name: '删除线', key: '⇧S' },
-  { mark: 'code', name: '代码', key: 'E' },
+  { mark: 'bold', name: W.bold, key: 'B' },
+  { mark: 'italic', name: W.italic, key: 'I' },
+  { mark: 'strike', name: W.strike, key: '⇧S' },
+  { mark: 'code', name: W.code, key: 'E' },
 ] as const;
 
 export type BarMark = (typeof BUTTONS)[number]['mark'];
@@ -83,14 +84,14 @@ export function startFormatBar(editor: Editor, bar: HTMLElement, covers: () => n
     el.dataset.mark = b.mark;
     return el;
   });
-  const link = make('link', '链接', '');
+  const link = make('link', W.link, '');
   const buttons = [...marks, link];
 
   // The link's address, in place of the buttons while it is typed.
   const field = document.createElement('input');
   field.type = 'text';
   field.spellcheck = false;
-  field.setAttribute('aria-label', '链接地址');
+  field.setAttribute('aria-label', W.linkAddress);
   const linkRow = document.createElement('div');
   linkRow.className = 'link-row';
   linkRow.append(icon([...PATHS.link]), field);

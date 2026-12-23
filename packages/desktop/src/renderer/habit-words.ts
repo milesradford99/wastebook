@@ -3,21 +3,20 @@
 // section says. Pure, and imports nothing that draws, so the panel (which
 // knows nothing of the editor) and Node's tests use the same words.
 import type { HabitType, PanelHabit } from '../rows.ts';
+import { W } from './lang.ts';
 
 /** A length of time in words: `20 秒`, `1 分钟`, `1 分 30 秒`. */
 export function durationWords(seconds: number): string {
-  if (seconds < 60) return `${seconds} 秒`;
-  const m = Math.floor(seconds / 60), r = seconds % 60;
-  return r ? `${m} 分 ${r} 秒` : `${m} 分钟`;
+  return W.duration(Math.floor(seconds / 60), seconds % 60);
 }
 
 /** A habit's settings in words, as its line and the form's top show them: `每天 4 次 · 每次 20 秒 · 每次做 30`, `已暂停` first when paused. */
 export function settingsWords(t: HabitType): string {
   return [
-    t.paused ? '已暂停' : null,
-    `每天 ${t.times} 次`,
-    t.seconds !== undefined ? `每次 ${durationWords(t.seconds)}` : null,
-    t.amount !== undefined ? `每次做 ${t.amount}` : null,
+    t.paused ? W.paused : null,
+    W.timesADay(t.times),
+    t.seconds !== undefined ? W.eachFor(durationWords(t.seconds)) : null,
+    t.amount !== undefined ? W.eachAmount(t.amount) : null,
   ].filter(Boolean).join(' · ');
 }
 
@@ -32,13 +31,13 @@ export function habitWords(t: HabitType, done: number): { dots: { done: number; 
   if (t.paused) return { dots: null, words: settingsWords(t) };
   return {
     dots: t.times <= MAX_DOTS ? { done: Math.min(done, t.times), of: t.times } : null,
-    words: `今天 ${done}/${t.times} · ${settingsWords(t)}`,
+    words: `${W.todayCount(done, t.times)} · ${settingsWords(t)}`,
   };
 }
 
 /** What a log's line starts with, before its own words: its habit's name and how many were done. Its time is on the right, as any block's. */
 export function logWords(name: string | undefined, amount: number | undefined, hasWords: boolean): string {
-  const head = [name, amount !== undefined ? `做了 ${amount}` : null].filter(Boolean).join(' · ');
+  const head = [name, amount !== undefined ? W.didAmount(amount) : null].filter(Boolean).join(' · ');
   return head + (head && hasWords ? ' · ' : '');
 }
 
@@ -52,24 +51,24 @@ export function habitTotals(hs: readonly Pick<PanelHabit, 'type' | 'done'>[]): {
 /** The 习惯 section's line on the panel (step 40b), all it shows folded: `习惯 · 今天 3/7`; `习惯` alone when every habit is paused. */
 export function sectionWords(hs: readonly Pick<PanelHabit, 'type' | 'done'>[]): string {
   const t = habitTotals(hs);
-  return t.of ? `习惯 · 今天 ${t.done}/${t.of}` : '习惯';
+  return t.of ? `${W.habits} · ${W.todayCount(t.done, t.of)}` : W.habits;
 }
 
 /** A habit's right end on the panel: today's count as dots and `2/4`; `已暂停` when paused (no dots). */
 export function panelSide(t: HabitType, done: number): { dots: { done: number; of: number } | null; words: string } {
-  if (t.paused) return { dots: null, words: '已暂停' };
+  if (t.paused) return { dots: null, words: W.paused };
   const w = habitWords(t, done);
   return { dots: w.dots, words: `${done}/${t.times}` };
 }
 
 /** Step 41: the bar's line under the name: when it came up, and which time today this would be (`11:02 · 今天第 3 次`). */
-export const barWhen = (time: string, done: number): string => `${time} · 今天第 ${done + 1} 次`;
+export const barWhen = (time: string, done: number): string => `${time} · ${W.nthToday(done + 1)}`;
 
 /** A day of the bar's week: done as many times as asked, some, none; or still to come. */
 export type DayFill = 'full' | 'some' | 'none' | 'later';
 
 /** The bar's days, Monday first, as its labels say them. */
-export const WEEK_DAYS = ['一', '二', '三', '四', '五', '六', '日'] as const;
+export const WEEK_DAYS: readonly string[] = W.weekdayLetters;
 
 /**
  * Step 42 (2026-12-15, at acceptance: the four weeks of squares were hard to

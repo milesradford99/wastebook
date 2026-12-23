@@ -23,6 +23,7 @@ import type { BlockType, PageBelow, PageChunk, SaveBatch, SaveResult } from '../
 import { readRows } from './doc.ts';
 import { LOADING } from './load.ts';
 import { afterSave, forget, planSave, savedFrom, withBelow, withChanged, withChunk, type AfterSave, type DocRow, type Plan, type Saved } from './save-plan.ts';
+import { W } from './lang.ts';
 
 export const SAVE_DELAY_MS = 500;
 export const unsavedKey = new PluginKey<DecorationSet>('unsaved');
@@ -151,9 +152,9 @@ export function startAutosave(editor: Editor, loaded: PageChunk, api: SaveApi, n
     view.dispatch(landTr(tr, o.rows, o.lost || o.at !== tr.doc ? null : o.map, after));
     const refused = after.failedRows.length + after.problems;
     notice.textContent = after.error !== null
-      ? `保存出错：${after.error}。下次改动时重试。`
+      ? W.saveFailed(after.error)
       : refused > 0
-        ? `${refused} 块未保存：已在别处修改或删除。重新打开窗口可看到库里的版本。`
+        ? W.saveRefused(refused)
         : '';
     finish(o.round);
   };

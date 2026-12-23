@@ -2,6 +2,7 @@
 // (step 18c), not the computer's. The same rule as core's time.ts (the page
 // must not import core); test/clock.test.ts keeps the two in step. Pure: no
 // DOM, so it is tested in Node.
+import { W } from './lang.ts';
 
 /** The zone days are counted in. The computer's until the settings arrive (main.ts sets it before the editor is made). */
 export const clock = { zone: Intl.DateTimeFormat().resolvedOptions().timeZone };
@@ -41,8 +42,6 @@ export const dayOf = (ms: number, zone = clock.zone): string => { const p = part
 /** The time of day `ms` is, as HH:MM. */
 export const timeOf = (ms: number, zone = clock.zone): string => { const p = parts(ms, zone); return `${p.hour}:${p.minute}`; };
 
-const WEEKDAYS: Record<string, string> = { Mon: '周一', Tue: '周二', Wed: '周三', Thu: '周四', Fri: '周五', Sat: '周六', Sun: '周日' };
-
 /** The day before the day `day` (YYYY-MM-DD), as YYYY-MM-DD. Calendar arithmetic, no zone. */
 function dayBefore(day: string): string {
   const [y, m, d] = day.split('-').map(Number) as [number, number, number];
@@ -51,9 +50,9 @@ function dayBefore(day: string): string {
 }
 
 /** 今天, 昨天, or null: how day `day` is said from the moment `now`. */
-export function relativeDay(day: string, now: number, zone = clock.zone): '今天' | '昨天' | null {
+export function relativeDay(day: string, now: number, zone = clock.zone): string | null {
   const today = dayOf(now, zone);
-  return day === today ? '今天' : day === dayBefore(today) ? '昨天' : null;
+  return day === today ? W.today : day === dayBefore(today) ? W.yesterday : null;
 }
 
 /**
@@ -63,8 +62,9 @@ export function relativeDay(day: string, now: number, zone = clock.zone): '今�
 export function dayLabel(ms: number, now = Date.now(), zone = clock.zone): { date: string; near: string | null } {
   const p = parts(ms, zone);
   const thisYear = parts(now, zone).year;
-  const date = `${p.year === thisYear ? '' : `${p.year}年`}${Number(p.month)}月${Number(p.day)}日 ${WEEKDAYS[p.weekday!] ?? ''}`.trim();
-  return { date, near: relativeDay(`${p.year}-${p.month}-${p.day}`, now, zone) };
+  const day = `${p.year}-${p.month}-${p.day}`;
+  const date = W.withWeekday(p.year === thisYear ? W.monthDay(Number(p.month), Number(p.day)) : W.yearMonthDay(p.year!, Number(p.month), Number(p.day)), W.weekdays[weekdayOf(day)]!);
+  return { date, near: relativeDay(day, now, zone) };
 }
 
 /** When a block was written, the way you would say it: 今天 09:40, 昨天 18:02, 12月5日, 2025年3月1日. */
@@ -72,8 +72,8 @@ export function whenOf(ms: number, now = Date.now(), zone = clock.zone): string 
   const p = parts(ms, zone);
   const near = relativeDay(`${p.year}-${p.month}-${p.day}`, now, zone);
   if (near) return `${near} ${p.hour}:${p.minute}`;
-  if (p.year === parts(now, zone).year) return `${Number(p.month)}月${Number(p.day)}日`;
-  return `${p.year}年${Number(p.month)}月${Number(p.day)}日`;
+  if (p.year === parts(now, zone).year) return W.monthDay(Number(p.month), Number(p.day));
+  return W.yearMonthDay(p.year!, Number(p.month), Number(p.day));
 }
 
 /** Monday 0 … Sunday 6 for the calendar day `day` (YYYY-MM-DD). Calendar arithmetic, no zone. */
@@ -91,7 +91,7 @@ export function daysInMonth(month: string): number {
 /** 12月7日 周一 for the calendar day `day` (YYYY-MM-DD). */
 export function dayName(day: string): string {
   const [, m, d] = day.split('-').map(Number) as [number, number, number];
-  return `${m}月${d}日 周${'一二三四五六日'[weekdayOf(day)]}`;
+  return W.withWeekday(W.monthDay(m, d), W.weekdays[weekdayOf(day)]!);
 }
 
 /** A zone's offset from UTC now, as the settings show it: UTC+8, UTC−5, UTC+5:30, UTC. */

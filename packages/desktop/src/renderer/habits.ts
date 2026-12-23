@@ -28,6 +28,7 @@ import { HABIT_LIMITS, type BlockType, type HabitInfo, type HabitType } from '..
 import { durationWords, habitWords, logWords, settingsWords } from './habit-words.ts';
 import { setType } from './kinds.ts';
 import { LOADING } from './load.ts';
+import { W } from './lang.ts';
 
 export { durationWords, habitWords, logWords, MAX_DOTS, settingsWords } from './habit-words.ts';
 
@@ -335,7 +336,7 @@ export function showForm(t: HabitTarget, x: number, y: number): void {
       opts.append(b);
       return b;
     });
-    const other = el('button', 'opt other', '其他…');
+    const other = el('button', 'opt other', W.other);
     other.type = 'button';
     other.setAttribute('role', 'radio');
     opts.append(other);
@@ -361,24 +362,24 @@ export function showForm(t: HabitTarget, x: number, y: number): void {
     input.addEventListener('input', () => { value = input.value; apply(); });
     return { input, value: () => value };
   };
-  const times = ask('times', '每天提醒几次', TIMES_CHOICES, (n) => String(n), '次', start.times);
-  const seconds = ask('seconds', '每次做多久', SECONDS_CHOICES, (n) => (n === undefined ? '不计时' : durationWords(n)), '秒', start.seconds);
+  const times = ask('times', W.askTimes, TIMES_CHOICES, (n) => String(n), W.timesUnit, start.times);
+  const seconds = ask('seconds', W.askSeconds, SECONDS_CHOICES, (n) => (n === undefined ? W.noTimer : durationWords(n)), W.secondsUnit, start.seconds);
 
   const askAmount = el('div', 'ask');
-  askAmount.append(el('div', 'q', '每次做多少'));
+  askAmount.append(el('div', 'q', W.askAmount));
   const amountRow = el('label', 'amount');
   const amount = el('input', '');
   amount.name = 'amount';
   amount.inputMode = 'numeric';
   amount.autocomplete = 'off';
   amount.value = start.amount === undefined ? '' : String(start.amount);
-  const none = el('span', 'unit', '不记'); // what an empty box means (the user chose to show it, 2026-12-14)
+  const none = el('span', 'unit', W.noAmount); // what an empty box means (the user chose to show it, 2026-12-14)
   amountRow.append(amount, none);
   askAmount.append(amountRow);
   f.append(askAmount);
 
   const pauseRow = el('div', 'ask pause');
-  const pauseWords = el('span', 'q', '暂停提醒');
+  const pauseWords = el('span', 'q', W.pauseIt);
   pauseWords.id = 'habit-form-pause';
   const paused = el('button', 'switch');
   paused.type = 'button';
@@ -390,7 +391,7 @@ export function showForm(t: HabitTarget, x: number, y: number): void {
   pauseRow.append(pauseWords, paused);
   f.append(pauseRow);
 
-  const off = el('button', 'off', '不再是微习惯');
+  const off = el('button', 'off', W.notHabit);
   off.type = 'button';
   f.append(off);
 
@@ -437,7 +438,7 @@ export function showForm(t: HabitTarget, x: number, y: number): void {
  * 微习惯… on a habit. Both open the form; the first makes it a habit first.
  */
 export function habitEntries(id: string, kind: string | undefined, x: number, y: number): { words: string; run(): void }[] {
-  if (kind === 'habit') return [{ words: '微习惯…', run: () => openHabitForm(id, x, y) }];
+  if (kind === 'habit') return [{ words: W.habitMenu, run: () => openHabitForm(id, x, y) }];
   if (kind === 'image' || kind === 'item' || kind === 'response' || kind === 'habit_log') return [];
-  return [{ words: '设成微习惯…', run: () => { if (retype(id, NEW_HABIT)) openHabitForm(id, x, y); } }];
+  return [{ words: W.makeHabit, run: () => { if (retype(id, NEW_HABIT)) openHabitForm(id, x, y); } }];
 }

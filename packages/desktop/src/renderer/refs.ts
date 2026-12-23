@@ -37,6 +37,7 @@ import type { Found, RefTarget } from '../rows.ts';
 import { BLOCK_REF } from './doc.ts';
 import { BLOCK_ID } from './links.ts';
 import { LOADING } from './load.ts';
+import { W } from './lang.ts';
 
 /** What references need from the main process (preload.cjs). */
 export type RefApi = {
@@ -119,10 +120,10 @@ class RefView implements NodeView {
     const there = known.get(this.id);
     const gone = here === undefined && there?.gone === true;
     const words = here ?? (there && !there.gone ? there.text : this.made);
-    this.dom.textContent = words === '' ? '空白的块' : clipWords(words);
+    this.dom.textContent = words === '' ? W.emptyBlock : clipWords(words);
     this.dom.classList.toggle('gone', gone);
     this.dom.classList.toggle('empty', words === '');
-    this.dom.title = gone ? '已删除' : '';
+    this.dom.title = gone ? W.deleted : '';
   }
 
   ignoreMutation(): boolean { return true; }
@@ -266,13 +267,13 @@ export function foundItem(f: Found, i: number, query: string): HTMLElement {
   const words = document.createElement('div');
   words.className = 'words';
   const flat = f.text.replaceAll('\n', ' ');
-  if (flat === '') { words.textContent = '空白的块'; words.classList.add('empty'); } else highlighted(words, flat, query);
+  if (flat === '') { words.textContent = W.emptyBlock; words.classList.add('empty'); } else highlighted(words, flat, query);
   const meta = document.createElement('div');
   meta.className = 'meta';
   if (f.path?.length) {
     const where = document.createElement('span');
     where.className = 'where';
-    where.textContent = f.path.map((p) => p || '空白的块').join(' › ');
+    where.textContent = f.path.map((p) => p || W.emptyBlock).join(' › ');
     meta.append(where);
   }
   const when = document.createElement('span');
@@ -331,7 +332,7 @@ class Picker {
     if (frame.keys && items.length > 0) {
       const foot = document.createElement('div');
       foot.className = 'foot';
-      for (const [k, what] of [['↑↓', '选择'], ['↵', '引用'], ['esc', '关闭']] as const) {
+      for (const [k, what] of [['↑↓', W.choose], ['↵', W.refer], ['esc', W.shut]] as const) {
         const span = document.createElement('span');
         const kbd = document.createElement('kbd');
         kbd.textContent = k;
@@ -407,7 +408,7 @@ export const RefSearch = Extension.create({
       picker ??= Object.assign(new Picker('search'), { onPick: pick });
       const at = view.coordsAtPos(q.from);
       const words = q.query.trim();
-      if (words === '') { asked = ''; picker.show(at.left, at.bottom, [], '', { head: '引用' }); return; }
+      if (words === '') { asked = ''; picker.show(at.left, at.bottom, [], '', { head: W.reference }); return; }
       if (words === asked && picker.open) return;
       asked = words;
       // Asked at once, as the search box does (step 18c's review): no waiting for typing to pause.
@@ -415,7 +416,7 @@ export const RefSearch = Extension.create({
       void refs.api!.search(words).then((found) => {
         if (asked !== words || !queryAt(view.state)) return; // typed on meanwhile, or the (( is gone
         const pos = view.coordsAtPos(queryAt(view.state)!.from);
-        picker!.show(pos.left, pos.bottom, found.filter((f) => f.id !== self), '没有结果', { head: '引用', query: words, keys: true });
+        picker!.show(pos.left, pos.bottom, found.filter((f) => f.id !== self), W.noResults, { head: W.reference, query: words, keys: true });
       });
     };
     return [
@@ -474,7 +475,7 @@ function citedWidget(id: string, n: number): HTMLElement {
   const el = document.createElement('span');
   el.className = 'cited';
   el.textContent = String(n);
-  el.title = `${n} 处引用`;
+  el.title = W.references(n);
   el.dataset.of = id;
   el.addEventListener('mousedown', (e) => {
     e.preventDefault();
@@ -483,7 +484,7 @@ function citedWidget(id: string, n: number): HTMLElement {
     const r = el.getBoundingClientRect();
     void refs.api.referrers(id).then((list) => {
       listPicker ??= makeList();
-      listPicker.show(r.right - 400, r.bottom, list, '没有引用', { head: list.length ? `${list.length} 处引用` : '引用' });
+      listPicker.show(r.right - 400, r.bottom, list, W.noReferences, { head: list.length ? W.references(list.length) : W.reference });
     });
   });
   return el;

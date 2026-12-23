@@ -20,6 +20,7 @@ import type { Answer, BlockType } from '../rows.ts';
 import { sameType } from './doc.ts';
 import { selectedBlocks } from './outline.ts';
 import { LOADING } from './load.ts';
+import { W } from './lang.ts';
 
 /** The kind a line's start asks for, typed in full with the space after it; null if none. */
 export function typeFromMarker(marker: string): BlockType | null {
@@ -58,18 +59,18 @@ export const isFixed = (t: BlockType | null | undefined): boolean =>
  * (decided at step 23's review: three characters each), later with its day.
  */
 export function tagOf(t: BlockType | null | undefined): string | null {
-  if (t?.kind === 'item') return '事项';
-  if (t?.kind === 'habit') return '习惯'; // step 40: the same tag as an item's, so the two read as one family
-  if (t?.kind === 'plan_slot') return t.time ? `计划 ${t.time}` : '计划'; // step 48: a slot block, with the slot's time (its words are its title, or the day)
+  if (t?.kind === 'item') return W.item;
+  if (t?.kind === 'habit') return W.habit; // step 40: the same tag as an item's, so the two read as one family
+  if (t?.kind === 'plan_slot') return t.time ? `${W.plan} ${t.time}` : W.plan; // step 48: a slot block, with the slot's time (its words are its title, or the day)
   if (t?.kind !== 'response') return null;
   if (t.answer === 'later') {
     const [, m, d] = (t.day ?? '').split('-').map(Number);
-    return `${ANSWER_TAGS.later} · ${m}月${d}日`;
+    return `${ANSWER_TAGS.later} · ${W.monthDay(m!, d!)}`;
   }
   return ANSWER_TAGS[t.answer];
 }
 /** An answer in words: the panel's buttons and the page's tags (renderer/panel.ts uses these). */
-export const ANSWER_TAGS: Record<Answer, string> = { done: '办完了', later: '晚点办', drop: '不办了', not_item: '非事项', not_done: '还没完' };
+export const ANSWER_TAGS: Record<Answer, string> = W.answers;
 
 /** The type of the block at `pos` (null: plain text, or not a block). */
 export const typeAt = (doc: PMNode, pos: number): BlockType | null =>
@@ -323,7 +324,7 @@ export const BlockKinds = Extension.create({
               box.contentEditable = 'false';
               box.setAttribute('role', 'checkbox');
               box.setAttribute('aria-checked', String(done));
-              box.title = done ? '标为未做（⌘↩）' : '标为做完（⌘↩）';
+              box.title = done ? W.tickOff : W.tickOn;
               // mousedown, not click: the editor keeps the focus and the caret.
               box.addEventListener('mousedown', (e) => {
                 e.preventDefault();

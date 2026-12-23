@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { existsSync, mkdtempSync, readlinkSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Store, handIn, handInPlan, lastLseq, plainText, text, uuidv7, respond, comment, markHabit, type HandIn } from '@wastebook/core';
@@ -83,7 +83,7 @@ test('the window shows the bottom of the page in an editor, nested, and the page
   assert.equal(seen.atBottom, true, 'opens at the bottom, where you left off');
   assert.equal(seen.focusedAtOpen, true, 'ready to type at once');
   assert.equal(seen.notice, '', 'nothing to warn about');
-  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'habits', 'setHabit', 'day', 'onPlan', 'sayOnDay', 'habitBar', 'doneHabit', 'onNudge', 'answerNudge', 'onSettings', 'onCommand', 'onInsertImage'] });
+  assert.deepEqual(seen.page, { require: 'undefined', process: 'undefined', api: ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'deleted', 'restore', 'erase', 'exportNotes', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'habits', 'setHabit', 'day', 'onPlan', 'sayOnDay', 'habitBar', 'doneHabit', 'onNudge', 'answerNudge', 'onSettings', 'onCommand', 'onInsertImage'] });
 });
 
 test('typing goes into the line; Enter at the end starts a new block below', { skip }, async () => {
@@ -548,12 +548,12 @@ test('in development the window loads the page from Vite\'s server; when the pag
     const line = out.split('\n').find((l) => l.startsWith('SMOKE '));
     assert.ok(line, `no SMOKE line in output:\n${out}`);
     const seen = JSON.parse(line.slice('SMOKE '.length)) as Seen;
-    assert.equal(seen.url, url, 'loaded from the dev server');
+    assert.equal(seen.url, `${url}?lang=zh`, 'loaded from the dev server');
     assert.equal(seen.reloads, 1, 'the page reloaded once, by itself');
-    assert.equal(seen.urlAtEnd, url, 'and went nowhere else, not even elsewhere on the dev server');
+    assert.equal(seen.urlAtEnd, `${url}?lang=zh`, 'and went nowhere else, not even elsewhere on the dev server');
     assert.equal(seen.rows.at(-1)!.text, '第 4 句，刷新前刚打的', 'after the reload, it is on the page: it was saved as the page went');
     assert.equal(seen.db.at(-1), '第 4 句，刷新前刚打的');
-    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'habits', 'setHabit', 'day', 'onPlan', 'sayOnDay', 'habitBar', 'doneHabit', 'onNudge', 'answerNudge', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
+    assert.deepEqual(seen.page.api, ['before', 'after', 'save', 'saveNow', 'settle', 'fold', 'openLink', 'targets', 'search', 'referrers', 'counts', 'around', 'settings', 'setSettings', 'putImage', 'days', 'deleted', 'restore', 'erase', 'exportNotes', 'skill', 'installSkill', 'panel', 'onPanel', 'answer', 'titles', 'withdraw', 'act', 'items', 'stories', 'followUps', 'item', 'habits', 'setHabit', 'day', 'onPlan', 'sayOnDay', 'habitBar', 'doneHabit', 'onNudge', 'answerNudge', 'onSettings', 'onCommand', 'onInsertImage'], 'the same narrow surface as the built page');
     assert.deepEqual(seen.logs.filter((l) => /Content.Security.Policy|Refused/i.test(l)), [], 'nothing the CSP had to refuse');
   } finally {
     await server.close();
@@ -1228,7 +1228,7 @@ test('settings: the zone set on first open is the computer\'s; days and times fo
   assert.deepEqual([settings!.settingsOpen, settings!.checkedTheme], [true, 'bear'], '⌘, opens the settings, the theme in use checked');
   assert.equal(settings!.settingsPin, false, 'keeping the window on top is the bar\'s and the menu\'s, not the settings\'');
   assert.equal(closed!.settingsOpen, false, 'Escape closes them');
-  assert.deepEqual(seen.settingsFile, { appearance: 'dark', theme: 'bear', pinned: true, panel: true, panelShare: 0.5, panelFolded: [], panelView: 'items', dayShare: 0.5 }, 'this computer\'s settings, in the file next to the database');
+  assert.deepEqual(seen.settingsFile, { language: 'zh', appearance: 'dark', theme: 'bear', pinned: true, panel: true, panelShare: 0.5, panelFolded: [], panelView: 'items', dayShare: 0.5 }, 'this computer\'s settings, in the file next to the database');
   assert.deepEqual(seen.logs.filter((l) => /Content Security Policy|Refused/.test(l)), []);
 });
 
@@ -2291,4 +2291,69 @@ test('steps 47 and 48: 今天 shows the day\'s timeline in the panel\'s place an
   assert.deepEqual([back2!.day, back2!.dayPressed], [true, 'true'], '今天 again: the timeline');
   assert.ok(Number(back2!.pane) > LINE);
   assert.deepEqual(again.logs, []);
+});
+
+test('the language: notes that were there stay Chinese; English loads the page again in English, menus too, what was typed kept', { skip }, async () => {
+  const { db, store } = scratch();
+  const h = store.add(text('喝水'), { kind: 'habit', props: { times: 3 }, now: at(5, 10, 0) });
+  store.add(text('一句'), { now: at(5, 10, 1) });
+  store.close();
+  const words = `[document.documentElement.lang, document.querySelector('.settings-box h3').textContent, document.querySelector('.block.b-habit, .hcount')?.textContent ?? document.querySelector('.hcount').textContent, document.querySelector('.day-rail').getAttribute('aria-label')]`;
+  const seen = await open(db, [
+    { read: words },
+    { caret: 1, at: 'end' }, { type: '没存的' },
+    { menu: ['*', '设置…'] }, { wait: 100 },
+    { tapReloads: '.settings-box button[data-value="en"]' },
+    { read: words },
+    { read: `[document.querySelector('.settings-box').hidden, document.querySelector('.settings-box button[data-value="en"]').getAttribute('aria-checked'), [...document.querySelectorAll('.settings-box h4')].map((e) => e.textContent).join(), document.querySelector('.pane .sline').textContent]` },
+    { key: 'Escape' },
+    { menu: ['View', 'Theme', 'Bear'] }, { wait: 100 },
+    { read: `[document.documentElement.dataset.theme, /[\\u4e00-\\u9fff]/.test([...document.querySelectorAll('button')].map((b) => b.title + b.textContent).join('').replace('中文', ''))]` },
+    { read: `(() => { const wide = [...document.querySelectorAll('.pane .label, .habit-bar .tag')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent); return wide; })()` },
+  ]) as Seen & { reads: unknown[][]; settingsFile: { language: string } };
+  const [zh, en, box, bear, wide] = seen.reads;
+  assert.deepEqual([zh![0], zh![1], zh![3]], ['zh-CN', '设置', '日期']);
+  assert.match(String(zh![2]), /今天 0\/3/);
+  assert.deepEqual([en![0], en![1], en![3]], ['en', 'Settings', 'Dates']);
+  assert.match(String(en![2]), /Today 0\/3 · 3× a day/);
+  assert.deepEqual(box!.slice(0, 2), [false, 'true'], 'the settings open again where they were pressed');
+  assert.match(String(box![2]), /^Appearance,Language,Theme,Time zone,Agent skill/);
+  assert.match(String(box![3]), /^Habits · Today 0\/3/);
+  assert.deepEqual(bear, ['bear', false], 'the menu is in English; no button says anything in Chinese');
+  assert.deepEqual(wide, [], 'every tag holds its word');
+  assert.equal(seen.settingsFile.language, 'en');
+  assert.ok(seen.db.some((l) => l.includes('一句没存的')), 'saved before it was loaded again');
+  assert.ok(h);
+});
+
+test('what was deleted: listed in the settings, put back where it was, or erased from the file; the export makes a folder', { skip }, async () => {
+  const { db, store } = scratch();
+  store.add(text('第一句'), { now: at(5, 10, 0) });
+  const a = store.add(text('删错的'), { now: at(5, 10, 1) });
+  const b = store.add(text('不该写下的秘密'), { now: at(5, 10, 2) });
+  store.add(text('秘密下面的'), { parent: b.id, now: at(5, 10, 3) });
+  store.add(text('最后一句'), { now: at(5, 10, 4) });
+  store.delete(a.id, a.rev, at(5, 11, 0));
+  store.delete(b.id, b.rev, at(5, 11, 1));
+  store.close();
+  const list = `[...document.querySelectorAll('.deleted .gone-row .words')].map((e) => e.textContent)`;
+  const seen = await open(db, [
+    { menu: ['*', '设置…'] }, { wait: 150 },
+    { read: list }, { read: `document.querySelector('.deleted > .link-button').textContent` },
+    { read: `(() => { document.querySelectorAll('.deleted .gone-row')[1].querySelector('.link-button').click(); return 0; })()` }, { wait: 300 },
+    { read: `[document.querySelector('.settings-box').hidden, [...document.querySelectorAll('#page .line')].map((e) => e.textContent).join('|')]` },
+    { menu: ['*', '设置…'] }, { wait: 150 },
+    { tapReloads: '.deleted .gone-row .danger' },
+    { read: `[document.querySelector('.deleted').hidden, document.querySelector('.notice').textContent]` },
+    { key: 'Escape' },
+    { menu: ['File', '导出…'] }, { wait: 300 },
+  ]) as Seen & { reads: unknown[]; askedErase: number[] };
+  assert.deepEqual(seen.reads[0], ['不该写下的秘密', '删错的']);
+  assert.equal(seen.reads[1], '全部永久删除 · 2');
+  assert.deepEqual(seen.reads[3], [true, '第一句|删错的|最后一句'], 'back where it was, the page there');
+  assert.deepEqual(seen.askedErase, [2], 'it, and the one under it');
+  assert.deepEqual(seen.reads[4], [true, ''], 'nothing deleted is left to list');
+  assert.ok(!readFileSync(db).includes(Buffer.from('不该写下的秘密')), 'gone from the file');
+  const out = readdirSync(dirname(db)).find((f) => f.startsWith('Wastebook '))!;
+  assert.equal(readFileSync(join(dirname(db), out, '2026-12-05.md'), 'utf8').match(/删错的/g)?.length, 1);
 });

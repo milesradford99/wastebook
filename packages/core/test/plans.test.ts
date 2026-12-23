@@ -166,7 +166,7 @@ test('upgrading a database 0.18.9 left (data version 14) keeps every block and a
   raw.close();
   const backups = join(path, '..', 'backups');
   const s = new Store(path, { backups });
-  assert.equal(SCHEMA_VERSION, 15);
+  assert.equal(SCHEMA_VERSION, 16);
   assert.deepEqual(s.tail(5).map((b) => plainText(b.content)), ['旧版本写的']);
   assert.equal(s.add(text('整理简历'), { kind: 'plan_slot', props: slotProps, now: T }).kind, 'plan_slot');
   s.close();

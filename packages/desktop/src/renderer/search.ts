@@ -9,6 +9,7 @@
 import type { Editor } from '@tiptap/core';
 import type { Found } from '../rows.ts';
 import { foundItem } from './refs.ts';
+import { W } from './lang.ts';
 
 /** How many blocks the box lists at most. */
 export const SEARCH_LIMIT = 20;
@@ -26,14 +27,14 @@ export function startSearch(editor: Editor, api: SearchApi, go: (id: string) => 
   const panel = document.createElement('div');
   panel.className = 'panel';
   panel.setAttribute('role', 'dialog');
-  panel.setAttribute('aria-label', '搜索');
+  panel.setAttribute('aria-label', W.search);
   const field = document.createElement('label');
   field.className = 'field';
   const icon = document.createElement('span');
   icon.className = 'icon';
   const input = document.createElement('input');
   input.type = 'text';
-  input.placeholder = '搜索';
+  input.placeholder = W.search;
   input.spellcheck = false;
   input.autocomplete = 'off';
   const esc = document.createElement('kbd');
@@ -43,7 +44,7 @@ export function startSearch(editor: Editor, api: SearchApi, go: (id: string) => 
   list.className = 'results';
   const foot = document.createElement('div');
   foot.className = 'foot';
-  for (const [k, what] of [['↑↓', '选择'], ['↵', '跳转'], ['esc', '关闭']] as const) {
+  for (const [k, what] of [['↑↓', W.choose], ['↵', W.jump], ['esc', W.shut]] as const) {
     const span = document.createElement('span');
     const kbd = document.createElement('kbd');
     kbd.textContent = k;
@@ -74,7 +75,7 @@ export function startSearch(editor: Editor, api: SearchApi, go: (id: string) => 
   const show = (found: Found[], query: string) => {
     items = found;
     chosen = 0;
-    if (found.length === 0) { hint('没有结果'); return; }
+    if (found.length === 0) { hint(W.noResults); return; }
     list.replaceChildren(...found.map((f, i) => foundItem(f, i, query)));
     foot.hidden = false;
     mark(true);

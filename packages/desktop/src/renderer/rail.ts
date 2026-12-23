@@ -15,6 +15,7 @@
 import type { Editor } from '@tiptap/core';
 import type { DayStart } from '../rows.ts';
 import { dayName, dayOf, daysInMonth, weekdayOf } from './clock.ts';
+import { W } from './lang.ts';
 
 export type RailApi = { days(): Promise<DayStart[]> };
 export type Month = { month: string; days: DayStart[] };
@@ -48,12 +49,12 @@ export function tickRange(count: number, here: number): [number, number] {
   return [from, from + MAX_TICKS];
 }
 
-const monthName = (month: string): string => `${month.slice(0, 4)}年${Number(month.slice(5))}月`;
+const monthName = (month: string): string => W.yearMonth(month.slice(0, 4), Number(month.slice(5)));
 
 export function startRail(editor: Editor, api: RailApi, jump: (id: string) => boolean): { refresh(): void } {
   const rail = document.createElement('nav');
   rail.className = 'day-rail';
-  rail.setAttribute('aria-label', '日期');
+  rail.setAttribute('aria-label', W.dates);
   rail.hidden = true;
   const ticks = document.createElement('div');
   ticks.className = 'ticks';
@@ -62,7 +63,7 @@ export function startRail(editor: Editor, api: RailApi, jump: (id: string) => bo
   panel.className = 'panel';
   const week = document.createElement('div');
   week.className = 'week';
-  for (const w of '一二三四五六日') { const s = document.createElement('span'); s.textContent = w; week.append(s); }
+  for (const w of W.weekdayLetters) { const s = document.createElement('span'); s.textContent = w; week.append(s); }
   const list = document.createElement('div');
   panel.append(week, list);
   rail.append(ticks, panel);

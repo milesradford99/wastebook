@@ -6,14 +6,15 @@
 // empty). The time zone is not here: it belongs to the space, in the
 // database, so every device counts days the same way (Store.setTimeZone).
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { APPEARANCES, DEFAULT_THEME, PANEL_SECTIONS, PANEL_SHARE, PANEL_VIEWS, THEMES, type Appearance, type PanelSection, type PanelView, type ThemeId } from './rows.ts';
+import { APPEARANCES, DEFAULT_THEME, LANGUAGES, PANEL_SECTIONS, PANEL_SHARE, PANEL_VIEWS, THEMES, type Appearance, type Language, type PanelSection, type PanelView, type ThemeId } from './rows.ts';
 
-export type LocalSettings = { appearance: Appearance; theme: ThemeId; pinned: boolean; panel: boolean; panelShare: number; panelFolded: PanelSection[]; panelView: PanelView; dayShare: number };
+export type LocalSettings = { language: Language; appearance: Appearance; theme: ThemeId; pinned: boolean; panel: boolean; panelShare: number; panelFolded: PanelSection[]; panelView: PanelView; dayShare: number };
 
-export const DEFAULTS: LocalSettings = { appearance: 'system', theme: DEFAULT_THEME, pinned: false, panel: true, panelShare: PANEL_SHARE.initial, panelFolded: [], panelView: 'items', dayShare: PANEL_SHARE.initial };
+export const DEFAULTS: LocalSettings = { language: 'system', appearance: 'system', theme: DEFAULT_THEME, pinned: false, panel: true, panelShare: PANEL_SHARE.initial, panelFolded: [], panelView: 'items', dayShare: PANEL_SHARE.initial };
 
 const isAppearance = (v: unknown): v is Appearance => (APPEARANCES as readonly unknown[]).includes(v);
 const isTheme = (v: unknown): v is ThemeId => THEMES.some((t) => t.id === v);
+const isLanguage = (v: unknown): v is Language => (LANGUAGES as readonly unknown[]).includes(v);
 /** The panel's sections folded: each one known, once; kept in the panel's order, so the same set is always written the same way. */
 const isFolded = (v: unknown): v is PanelSection[] => Array.isArray(v) && v.every((x) => (PANEL_SECTIONS as readonly unknown[]).includes(x)) && new Set(v).size === v.length;
 const inOrder = (v: PanelSection[]): PanelSection[] => PANEL_SECTIONS.filter((x) => v.includes(x));
@@ -28,6 +29,7 @@ const isShare = (v: unknown): v is number => typeof v === 'number' && v >= PANEL
 export function parseLocal(v: unknown): LocalSettings {
   const o = typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
   return {
+    language: isLanguage(o.language) ? o.language : DEFAULTS.language,
     appearance: isAppearance(o.appearance) ? o.appearance : DEFAULTS.appearance,
     theme: isTheme(o.theme) ? o.theme : DEFAULTS.theme,
     pinned: typeof o.pinned === 'boolean' ? o.pinned : DEFAULTS.pinned,
@@ -48,7 +50,8 @@ export function parsePatch(v: unknown): Partial<LocalSettings> & { timeZone?: st
   const o = v as Record<string, unknown>;
   const out: Partial<LocalSettings> & { timeZone?: string } = {};
   for (const [k, x] of Object.entries(o)) {
-    if (k === 'appearance' && isAppearance(x)) out.appearance = x;
+    if (k === 'language' && isLanguage(x)) out.language = x;
+    else if (k === 'appearance' && isAppearance(x)) out.appearance = x;
     else if (k === 'theme' && isTheme(x)) out.theme = x;
     else if (k === 'pinned' && typeof x === 'boolean') out.pinned = x;
     else if (k === 'panel' && typeof x === 'boolean') out.panel = x;
@@ -69,6 +72,21 @@ export function loadLocal(path: string): LocalSettings {
   } catch {
     return { ...DEFAULTS };
   }
+}
+
+/**
+ * The first time a version that has a language opens notes: written down at
+ * once, so it is asked only then. Notes from before it had one were in a
+ * Chinese app and stay so, whatever the computer's language; new notes follow
+ * the computer. `hadNotes`: the database was there before it was opened.
+ */
+export function settleLanguage(path: string, s: LocalSettings, hadNotes: boolean): LocalSettings {
+  let known = false;
+  try { known = isLanguage((JSON.parse(readFileSync(path, 'utf8')) as { language?: unknown }).language); } catch { /* no file, or not one we wrote */ }
+  if (known) return s;
+  const settled = { ...s, language: hadNotes ? 'zh' as const : 'system' as const };
+  saveLocal(path, settled);
+  return settled;
 }
 
 /** Write the settings to `path`: to a new file first, then renamed over it, so a crash leaves the old file or the new one, never half of one. */

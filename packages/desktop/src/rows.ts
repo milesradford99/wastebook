@@ -77,7 +77,7 @@ export type Appearance = (typeof APPEARANCES)[number];
 /**
  * The looks the page can take (step 18c, chosen at step 18c's planning):
  * each after one app's own default design, each in light and dark. Notion's
- * is the default. The names are what the settings show.
+ * is the default. The names are what the settings show (the last one's, notesTheme in words.ts).
  */
 export const THEMES = [
   { id: 'notion', name: 'Notion' },
@@ -85,7 +85,7 @@ export const THEMES = [
   { id: 'craft', name: 'Craft' },
   { id: 'things', name: 'Things' },
   { id: 'logseq', name: 'Logseq' },
-  { id: 'notes', name: '备忘录' },
+  { id: 'notes', name: 'Apple Notes' },
 ] as const;
 export type ThemeId = (typeof THEMES)[number]['id'];
 export const DEFAULT_THEME: ThemeId = 'notion';
@@ -95,11 +95,12 @@ export const DEFAULT_THEME: ThemeId = 'notion';
  * stays on top) belong to this computer, in a file next to the database,
  * as do the panel's (`panel`, `panelShare`; step 40b: `panelFolded`, its
  * sections folded to their header line).
+ * `language` is this computer's too; changing it loads the page again.
  * `timeZone`, the zone days are counted in, belongs to the space: it is in
  * the database and goes wherever the data goes. `systemZone` is this
  * computer's zone, for the settings to show; it is not a setting.
  */
-export type Settings = { appearance: Appearance; theme: ThemeId; pinned: boolean; panel: boolean; panelShare: number; panelFolded: PanelSection[]; panelView: PanelView; dayShare: number; timeZone: string; systemZone: string };
+export type Settings = { language: Language; appearance: Appearance; theme: ThemeId; pinned: boolean; panel: boolean; panelShare: number; panelFolded: PanelSection[]; panelView: PanelView; dayShare: number; timeZone: string; systemZone: string };
 
 /** Step 47: what the panel shows: the items (事项) or the day's timeline (今天), each with its own height (`panelShare`, `dayShare`). */
 export const PANEL_VIEWS = ['items', 'day'] as const;
@@ -150,7 +151,14 @@ export type SkillStatus = {
 };
 
 /** What the app menu asks the page to do (step 18c). */
-export type Command = 'settings';
+export type Command = 'settings' | 'export';
+
+/** What was deleted, as the settings show it (src/deleted.ts): how many in all, and the last ones, each with how many blocks are in it. */
+export type Deleted = { total: number; rows: { id: string; text: string; image: boolean; under: number; at: number }[] };
+
+/** The language of the app's own words: the computer's, or one of the two (words.ts). */
+export const LANGUAGES = ['system', 'zh', 'en'] as const;
+export type Language = (typeof LANGUAGES)[number];
 
 /**
  * Marks on a stretch of text (step 16d): bold, italic, strikethrough, inline

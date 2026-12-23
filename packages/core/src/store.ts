@@ -17,6 +17,7 @@ export type Block = {
   rev: number; // 1 when created, +1 on every change; edits name the rev they started from
   createdAt: number; // Unix ms
   deletedAt: number | null; // set when deleted; the row itself is never removed
+  erasedAt: number | null; // set when erased for good (erase.ts, ADR 0008): its words are gone, the row stays, empty
   collapsed: boolean; // folded: the page shows the block but not what is inside it. Not part of rev (see fold)
   kind: Kind; // what the block is (step 16c, kind.ts): 'text' unless set
   props: Props; // what its kind needs: a heading's level, whether a to-do is done
@@ -30,7 +31,7 @@ export type Op = {
   at: number; // Unix ms
   entity: 'block' | 'space'; // a space's op (step 18c) is an 'update' of its settings
   entityId: string;
-  kind: 'create' | 'update' | 'delete' | 'restore' | 'move' | 'fold';
+  kind: 'create' | 'update' | 'delete' | 'restore' | 'move' | 'fold' | 'erase';
   baseRev: number | null; // for an update: the rev the writer saw; null for a create
   patch: BlockPatch & SpacePatch; // the columns this op set, in the table's own names: a block's, or a space's
 };
@@ -46,6 +47,7 @@ export type BlockPatch = {
   order_key?: string;
   created_at?: number;
   deleted_at?: number | null;
+  erased_at?: number; // only ever in an 'erase' op (ADR 0008)
   collapsed?: boolean; // only ever alone, in a 'fold' op
   kind?: Kind; // kind and props always go together (step 16c)
   props?: Props;
@@ -759,6 +761,102 @@ export const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
    BEGIN SELECT RAISE(ABORT, 'plan_slots: a version, once written, stays as it was'); END;
    CREATE TRIGGER plan_slots_no_delete BEFORE DELETE ON plan_slots
    BEGIN SELECT RAISE(ABORT, 'plan_slots: a version, once written, stays as it was'); END;`,
+  // 16 (ADR 0008): erasing for good. A deleted block may be erased: its words
+  // go from its row, from every op that held them, from the search index and
+  // from the copies the program made of them. The row, its id and its place
+  // stay, empty, so nothing that points at it breaks and the log still says
+  // what happened when. Until now the triggers refused any change to history;
+  // they still do, but for one: words may become nothing. Never other words,
+  // and never anything but words:
+  //   ops         the content of an erased block's ops, or of a block whose
+  //               words are a copy (an item block's, a slot block's), may
+  //               become empty; a reference's copy of words may become ''
+  //   the panel,  a line the AI wrote may become '…' (or empty where it may
+  //   the plans   be): what it says of an erased block goes with it
+  // An erased block is deleted, holds no words, and never changes again.
+  `ALTER TABLE blocks ADD COLUMN erased_at INTEGER;
+   CREATE INDEX blocks_erased ON blocks(space_id, id) WHERE erased_at IS NOT NULL;
+   DROP TRIGGER IF EXISTS blocks_rev_steps;
+   CREATE TRIGGER blocks_rev_steps BEFORE UPDATE ON blocks
+   WHEN NEW.rev IS NOT (CASE
+     WHEN NEW.collapsed IS NOT OLD.collapsed
+       AND NEW.content IS OLD.content AND NEW.plain_text IS OLD.plain_text
+       AND NEW.kind IS OLD.kind AND NEW.props IS OLD.props
+       AND NEW.parent_id IS OLD.parent_id AND NEW.order_key IS OLD.order_key
+       AND NEW.created_at IS OLD.created_at AND NEW.deleted_at IS OLD.deleted_at
+       AND NEW.erased_at IS OLD.erased_at
+     THEN OLD.rev ELSE OLD.rev + 1 END)
+   BEGIN SELECT RAISE(ABORT, 'blocks: rev must increase by exactly 1 (a fold alone keeps it)'); END;
+   CREATE TRIGGER blocks_erased_stays BEFORE UPDATE ON blocks
+   WHEN OLD.erased_at IS NOT NULL OR (NEW.erased_at IS NOT NULL
+     AND (NEW.deleted_at IS NULL OR NEW.plain_text <> '' OR json(NEW.content) <> '{"v":1,"runs":[]}'))
+   BEGIN SELECT RAISE(ABORT, 'blocks: an erased block is deleted, holds no words, and never changes again'); END;
+   DROP TRIGGER IF EXISTS blocks_plan_slot_fixed;
+   CREATE TRIGGER blocks_plan_slot_fixed BEFORE UPDATE OF kind, props, parent_id, content ON blocks
+   WHEN (OLD.kind = 'plan_slot' OR NEW.kind = 'plan_slot')
+     AND (NEW.kind IS NOT OLD.kind OR NEW.props IS NOT OLD.props OR NEW.parent_id IS NOT NULL
+       OR (NEW.content IS NOT OLD.content AND json(NEW.content) <> '{"v":1,"runs":[]}'))
+   BEGIN SELECT RAISE(ABORT, 'blocks: a plan slot block stays as it was made, at the top level; delete it instead'); END;
+
+   DROP TRIGGER IF EXISTS ops_no_update;
+   CREATE TRIGGER ops_no_update BEFORE UPDATE ON ops
+   WHEN NOT (
+     NEW.lseq IS OLD.lseq AND NEW.id IS OLD.id AND NEW.space_id IS OLD.space_id AND NEW.at IS OLD.at
+     AND NEW.entity IS OLD.entity AND NEW.entity_id IS OLD.entity_id AND NEW.kind IS OLD.kind AND NEW.base_rev IS OLD.base_rev
+     AND OLD.entity = 'block' AND json_type(OLD.patch, '$.content.runs') = 'array'
+     AND json_remove(NEW.patch, '$.content') = json_remove(OLD.patch, '$.content')
+     AND EXISTS (SELECT 1 FROM blocks WHERE space_id = OLD.space_id AND erased_at IS NOT NULL)
+     AND (
+       (json_extract(NEW.patch, '$.content') = '{"v":1,"runs":[]}'
+         AND EXISTS (SELECT 1 FROM blocks WHERE id = OLD.entity_id AND (erased_at IS NOT NULL OR kind IN ('item', 'plan_slot'))))
+       OR (json_remove(NEW.patch, '$.content.runs') = json_remove(OLD.patch, '$.content.runs')
+         AND json_array_length(NEW.patch, '$.content.runs') = json_array_length(OLD.patch, '$.content.runs')
+         AND NOT EXISTS (SELECT 1 FROM json_each(OLD.patch, '$.content.runs') r
+           WHERE json_extract(NEW.patch, '$.content.runs[' || r.key || ']') IS NOT json(r.value)
+             AND (json_extract(r.value, '$.r') IS NULL
+               OR json_extract(NEW.patch, '$.content.runs[' || r.key || ']') IS NOT json_set(r.value, '$.t', ''))))))
+   BEGIN SELECT RAISE(ABORT, 'ops are append-only (words may only be erased, ADR 0008)'); END;
+
+   DROP TRIGGER IF EXISTS versions_no_update;
+   CREATE TRIGGER versions_no_update BEFORE UPDATE ON versions
+   WHEN NOT (NEW.opening IS NULL AND NEW.id IS OLD.id AND NEW.space_id IS OLD.space_id AND NEW.n IS OLD.n AND NEW.based_on IS OLD.based_on
+     AND NEW.seen_lseq IS OLD.seen_lseq AND NEW.agent IS OLD.agent AND NEW.undoes IS OLD.undoes AND NEW.item_rows IS OLD.item_rows
+     AND NEW.block_rows IS OLD.block_rows AND NEW.created_at IS OLD.created_at
+     AND EXISTS (SELECT 1 FROM blocks WHERE space_id = OLD.space_id AND erased_at IS NOT NULL))
+   BEGIN SELECT RAISE(ABORT, 'versions are never changed'); END;
+   DROP TRIGGER IF EXISTS items_no_update;
+   CREATE TRIGGER items_no_update BEFORE UPDATE ON items
+   WHEN NOT (NEW.id IS OLD.id AND NEW.n IS OLD.n AND NEW.space_id IS OLD.space_id AND NEW.due IS OLD.due AND NEW.state IS OLD.state
+     AND NEW.merged_into IS OLD.merged_into AND NEW.title IN (OLD.title, '…') AND NEW.progress IN (OLD.progress, '')
+     AND NEW.next_step IN (OLD.next_step, '') AND NEW.why IN (OLD.why, '…')
+     AND EXISTS (SELECT 1 FROM blocks WHERE space_id = OLD.space_id AND erased_at IS NOT NULL))
+   BEGIN SELECT RAISE(ABORT, 'items: a version, once written, stays as it was'); END;
+   DROP TRIGGER IF EXISTS item_blocks_no_update;
+   CREATE TRIGGER item_blocks_no_update BEFORE UPDATE ON item_blocks
+   WHEN NOT (NEW.item_id IS OLD.item_id AND NEW.block_id IS OLD.block_id AND NEW.n IS OLD.n AND NEW.space_id IS OLD.space_id
+     AND NEW.role IS OLD.role AND NEW.why IN (OLD.why, '…')
+     AND EXISTS (SELECT 1 FROM blocks WHERE space_id = OLD.space_id AND erased_at IS NOT NULL))
+   BEGIN SELECT RAISE(ABORT, 'item_blocks: a version, once written, stays as it was'); END;
+   DROP TRIGGER IF EXISTS surfacings_no_update;
+   CREATE TRIGGER surfacings_no_update BEFORE UPDATE ON surfacings
+   WHEN NOT (NEW.id IS OLD.id AND NEW.space_id IS OLD.space_id AND NEW.item_id IS OLD.item_id AND NEW.day IS OLD.day AND NEW.at IS OLD.at
+     AND NEW.why IN (OLD.why, '…')
+     AND EXISTS (SELECT 1 FROM blocks WHERE space_id = OLD.space_id AND erased_at IS NOT NULL))
+   BEGIN SELECT RAISE(ABORT, 'surfacings are append-only'); END;
+   DROP TRIGGER IF EXISTS plans_no_update;
+   CREATE TRIGGER plans_no_update BEFORE UPDATE ON plans
+   WHEN NOT (NEW.id IS OLD.id AND NEW.space_id IS OLD.space_id AND NEW.day IS OLD.day AND NEW.n IS OLD.n AND NEW.based_on IS OLD.based_on
+     AND NEW.seen IS OLD.seen AND NEW.from_time IS OLD.from_time AND NEW.agent IS OLD.agent AND NEW.slots IS OLD.slots AND NEW.made_at IS OLD.made_at
+     AND NEW.note IN (OLD.note, '')
+     AND EXISTS (SELECT 1 FROM blocks WHERE space_id = OLD.space_id AND erased_at IS NOT NULL))
+   BEGIN SELECT RAISE(ABORT, 'plans are never changed'); END;
+   DROP TRIGGER IF EXISTS plan_slots_no_update;
+   CREATE TRIGGER plan_slots_no_update BEFORE UPDATE ON plan_slots
+   WHEN NOT (NEW.plan IS OLD.plan AND NEW.slot IS OLD.slot AND NEW.start_time IS OLD.start_time AND NEW.end_time IS OLD.end_time
+     AND NEW.item IS OLD.item AND NEW.main IS OLD.main AND NEW.habits IS OLD.habits
+     AND NEW.title IN (OLD.title, '…') AND NEW.why IN (OLD.why, '…')
+     AND EXISTS (SELECT 1 FROM blocks WHERE erased_at IS NOT NULL))
+   BEGIN SELECT RAISE(ABORT, 'plan_slots: a version, once written, stays as it was'); END;`,
 ];
 
 /** The schema version a fully upgraded database has. */
@@ -795,7 +893,7 @@ export class NewerDatabaseError extends Error {
   readonly found: number;
   readonly known: number;
   constructor(found: number, known: number) {
-    super(`这份数据是更新版本的 Wastebook 写的（数据版本 ${found}），这个版本只认到 ${known}。请用新版本打开，数据没有动。`);
+    super(`written by a newer Wastebook (data version ${found}; this one knows up to ${known}); open it with that version. Nothing was changed`);
     this.name = 'NewerDatabaseError';
     this.found = found;
     this.known = known;
@@ -807,7 +905,7 @@ export class MigrationError extends Error {
   readonly from: number;
   readonly failed: number;
   constructor(from: number, failed: number, cause: unknown) {
-    super(`升级数据到版本 ${failed} 时出错，已经撤回，数据还是版本 ${from}：${(cause as Error)?.message ?? String(cause)}`, { cause });
+    super(`upgrading the data to version ${failed} failed and was rolled back; it is still at version ${from}: ${(cause as Error)?.message ?? String(cause)}`, { cause });
     this.name = 'MigrationError';
     this.from = from;
     this.failed = failed;
@@ -883,7 +981,7 @@ export class Store {
         if (!start || start.deletedAt !== null) throw new NotFoundError(`block ${props.start} (where the item started)`);
       }
       const id = uuidv7(now);
-      const block: Block = { id, spaceId: this.spaceId, content, parentId, orderKey, rev: 1, createdAt: now, deletedAt: null, collapsed: false, kind, props };
+      const block: Block = { id, spaceId: this.spaceId, content, parentId, orderKey, rev: 1, createdAt: now, deletedAt: null, erasedAt: null, collapsed: false, kind, props };
       const patch: BlockPatch = { content, order_key: orderKey, created_at: now };
       if (parentId !== null) patch.parent_id = parentId;
       if (kind !== 'text') Object.assign(patch, { kind, props }); // a text block's op looks as it did before step 16c
@@ -993,10 +1091,10 @@ export class Store {
     });
   }
 
-  /** Deleted blocks, most recently deleted first. */
+  /** Deleted blocks, most recently deleted first; not those erased (nothing is left of them). */
   trash(limit: number): Block[] {
     const rows = this.db
-      .prepare('SELECT * FROM blocks WHERE space_id = ? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC, id DESC LIMIT ?')
+      .prepare('SELECT * FROM blocks WHERE space_id = ? AND deleted_at IS NOT NULL AND erased_at IS NULL ORDER BY deleted_at DESC, id DESC LIMIT ?')
       .all(this.spaceId, limit) as Row[];
     return rows.map(toBlock);
   }
@@ -1315,6 +1413,7 @@ export class Store {
       if (!row) throw new NotFoundError(`block ${id}`);
       const deleted = row.deleted_at !== null;
       if (deleted && !wantDeleted) throw new NotFoundError(`block ${id} (it is deleted)`);
+      if (row.erased_at !== null) throw new NotFoundError(`block ${id} (it was erased)`); // ADR 0008: nothing to bring back
       if (!deleted && wantDeleted) throw new NotFoundError(`deleted block ${id} (it is not deleted)`);
       this.mustBeInSight(row.parent_id as string | null, id);
       const current = row.rev as number;
@@ -1340,6 +1439,19 @@ export class Store {
         .run(...vals, current + 1, lseq, id);
       return this.get(id)!;
     });
+  }
+
+  /**
+   * Put these columns on a block whatever state it is in, after its op, rev
+   * + 1: for erase.ts alone (ADR 0008), which empties blocks that are deleted
+   * or out of sight. Everything else changes a block through `change`.
+   */
+  overwrite(id: string, now: number, kind: 'erase' | 'update', patch: { content: Content; deleted_at?: number; erased_at?: number }): void {
+    const { rev } = this.db.prepare('SELECT rev FROM blocks WHERE space_id = ? AND id = ?').get(this.spaceId, id) as { rev: number };
+    const lseq = this.appendOp(now, id, kind, rev, patch);
+    const rest = Object.entries(patch).filter(([k]) => k !== 'content') as [string, number][];
+    this.db.prepare(`UPDATE blocks SET content = ?, plain_text = ?, ${rest.map(([k]) => `${k} = ?, `).join('')}rev = ?, last_op_lseq = ? WHERE id = ?`)
+      .run(JSON.stringify(patch.content), plainText(patch.content), ...rest.map(([, v]) => v), rev + 1, lseq, id);
   }
 
   private appendOp(at: number, entityId: string, kind: Op['kind'], baseRev: number | null, patch: BlockPatch | SpacePatch, entity: Op['entity'] = 'block'): number {
@@ -1595,6 +1707,7 @@ function toBlock(r: Row): Block {
     rev: r.rev as number,
     createdAt: r.created_at as number,
     deletedAt: (r.deleted_at as number | null) ?? null,
+    erasedAt: (r.erased_at as number | null) ?? null,
     collapsed: r.collapsed === 1,
     kind: r.kind as Kind,
     props: JSON.parse(r.props as string) as Props,

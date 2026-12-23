@@ -21,6 +21,7 @@ type Action =
   | { sweep: number } // scroll from the top to the bottom and back, this many pixels at a time; at each stop, check the path (see below)
   | { wait: number } // ms, e.g. to let the autosave run
   | { tap: string; k?: number; dx?: number } // step 47: a real left press on the k-th element matching a selector (dx px in from its left edge, else its middle), once no slide is left
+  | { tapReloads: string } // click the first element matching a selector and wait until the page has loaded again (the language, erasing)
   | { read: string } // step 47: an expression read in the page, pushed to `reads`
   | { navigate: string } // the page tries to go to this URL; the window must refuse
   | { serverReload: true } // print SMOKE-RELOAD-PLEASE (the test then has the dev server tell the page to reload) and wait until the page is back
@@ -196,6 +197,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // leaving the window open until the test's timeout.
 app.whenReady().then(async () => {
   let raised = 0; // step 42: times a reminder would have brought the window up
+  const askedErase: number[] = []; // how many blocks each erase asked about: answered yes
   const opened: string[] = []; // links the page asked to open (step 17): recorded, never opened
   // Skills go next to the test's database (step 18d): never the real ~/.claude or another agent's.
   const skillsOf = (agent: string): string => join(dirname(process.env.WASTEBOOK_DB!), agent, 'skills');
@@ -203,7 +205,7 @@ app.whenReady().then(async () => {
   // Hidden on macOS. On Linux the tests run on a virtual screen (xvfb-run), where
   // a hidden window gets no animation frames: requestAnimationFrame never fires,
   // so the path bar, dragging and the panel never update. Shown there, nobody sees it.
-  const win = await openWindow(process.env.WASTEBOOK_DB!, { show: process.platform === 'linux', devUrl: parseDevUrl(process.env.WASTEBOOK_DEV_URL), openExternal: (u) => { opened.push(u); }, skills, panelEvery: 50, lateSaves: Number(process.env.WASTEBOOK_LATE_SAVES ?? 0),
+  const win = await openWindow(process.env.WASTEBOOK_DB!, { show: process.platform === 'linux', devUrl: parseDevUrl(process.env.WASTEBOOK_DEV_URL), openExternal: (u) => { opened.push(u); }, skills, panelEvery: 50, confirmErase: async (n) => { askedErase.push(n); return true; }, exportTo: async () => dirname(process.env.WASTEBOOK_DB!), backups: join(dirname(process.env.WASTEBOOK_DB!), 'backups'), lateSaves: Number(process.env.WASTEBOOK_LATE_SAVES ?? 0),
     // Step 42: no reminders unless the test asks, with its times; the window is never raised, only counted.
     nudges: process.env.WASTEBOOK_NUDGES ? { ...(JSON.parse(process.env.WASTEBOOK_NUDGES) as object), away: () => false, raise: () => { raised++; } } : false });
   const wc = win.webContents;
@@ -985,6 +987,14 @@ app.whenReady().then(async () => {
       for (let t = Date.now(); Date.now() - t < 2000 && await js(`!!document.querySelector('.pane.sliding')`);) await sleep(20);
       continue;
     }
+    if ('tapReloads' in a) {
+      const before = reloads;
+      await js(`(() => { const e = document.querySelector(${JSON.stringify(a.tapReloads)}); if (!e) throw new Error('nothing to tap for ' + ${JSON.stringify(a.tapReloads)}); e.click(); })()`);
+      for (let t = 0; reloads === before; t += 20) { if (t > 10_000) throw new Error('the page did not load again'); await sleep(20); }
+      while (!(await js(`document.body.dataset.ready === '1'`).catch(() => false))) await sleep(20);
+      await sleep(100); // what it was left to do (open the settings), and what those read
+      continue;
+    }
     if ('read' in a) {
       reads.push(await js(a.read));
       continue;
@@ -1409,7 +1419,7 @@ app.whenReady().then(async () => {
   const files = existsSync(join(dbDir, 'files')) ? readdirSync(join(dbDir, 'files')) : [];
   const settingsFile = existsSync(join(dbDir, 'settings.json')) ? JSON.parse(readFileSync(join(dbDir, 'settings.json'), 'utf8')) : null;
   const zone = (() => { const st = new Store(process.env.WASTEBOOK_DB!); try { return st.timeZone(); } finally { st.close(); } })();
-  console.log('SMOKE ' + JSON.stringify({ ...seen, reads, regions, looks, panels, answered, menus, cards, forms, habitViews, habitBars, raised, nudges: nudgeRows(process.env.WASTEBOOK_DB!), panelHabits, panelSections, habitFolds, foldDots, folds, slides, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
+  console.log('SMOKE ' + JSON.stringify({ ...seen, reads, askedErase, regions, looks, panels, answered, menus, cards, forms, habitViews, habitBars, raised, nudges: nudgeRows(process.env.WASTEBOOK_DB!), panelHabits, panelSections, habitFolds, foldDots, folds, slides, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
   app.quit();
 }).catch((e: Error) => {
   console.error(`SMOKE-FAILED ${e.message}`);
