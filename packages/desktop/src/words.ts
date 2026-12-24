@@ -54,9 +54,9 @@ const zh = {
   // The panel.
   panel: '面板',
   items: '事项', todos: '待办', habits: '习惯',
-  reviewed: (at: string, ago: string, changed: number): string => `上次整理 ${at} · ${ago} · ${changed ? `之后改了 ${changed} 块` : '之后没有改动'}`,
-  due: (day: string): string => `${day} 要`,
-  back: (day: string): string => `${day} 回来`,
+  reviewed: (ago: string, changed: number): string => `${ago}整理过${changed ? `，之后改过 ${changed} 处` : ''}`,
+  due: (day: string): string => `${day}要`,
+  back: (day: string): string => `${day}回来`,
   quiet: (days: number): string => `${days} 天没动静`,
   start: '开头', since: '后来',
   openBlocks: (n: string): string => `展开 ${n} 块`,
@@ -83,10 +83,10 @@ const zh = {
   askAmount: '每次做多少', noAmount: '不记', pauseIt: '暂停提醒', notHabit: '不再是微习惯', habitMenu: '微习惯…', makeHabit: '设成微习惯…',
 
   // The day's timeline.
-  leftOnButton: ['今天', '分'],
-  minutesLeft: (n: number): string => `还剩 ${n} 分`,
+  leftOnButton: (n: number): string => `剩 ${n} 分`,
+  minutesLeft: (n: number): string => `还剩 ${n} 分钟`,
   next: (slot: string): string => `接下来 ${slot}`,
-  version: (n: number, at: string): string => `第 ${n} 版 · ${at} 排`,
+  version: (n: number, at: string): string => `${at} ${n > 1 ? '重排' : '排'}`,
   now: (t: string): string => `现在 ${t}`,
   dayBefore: '前一天', dayAfterThis: '后一天',
 
@@ -183,7 +183,7 @@ const en: Words = {
 
   panel: 'Panel',
   items: 'Items', todos: 'To-dos', habits: 'Habits',
-  reviewed: (at, ago, changed) => `Reviewed ${at} · ${ago} · ${changed ? `${s(changed, 'block')} changed since` : 'no changes since'}`,
+  reviewed: (ago, changed) => `Reviewed ${ago}${changed ? `, ${s(changed, 'change')} since` : ''}`,
   due: (day) => `due ${day}`,
   back: (day) => `back ${day}`,
   quiet: (days) => `quiet ${s(days, 'day')}`,
@@ -209,10 +209,10 @@ const en: Words = {
   other: 'Other…', askTimes: 'Times a day', timesUnit: 'times', askSeconds: 'How long', noTimer: 'No timer', secondsUnit: 's',
   askAmount: 'How many', noAmount: 'Not counted', pauseIt: 'Pause reminders', notHabit: 'Not a micro-habit any more', habitMenu: 'Micro-habit…', makeHabit: 'Make it a micro-habit…',
 
-  leftOnButton: ['Today', 'min'],
+  leftOnButton: (n) => `${n} min left`,
   minutesLeft: (n) => `${n} min left`,
   next: (slot) => `Next ${slot}`,
-  version: (n, at) => `Version ${n} · ${at}`,
+  version: (n, at) => `${n > 1 ? 'Replanned' : 'Planned'} ${at}`,
   now: (t) => `Now ${t}`,
   dayBefore: 'Previous day', dayAfterThis: 'Next day',
 

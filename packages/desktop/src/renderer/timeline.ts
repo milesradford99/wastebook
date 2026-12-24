@@ -1,6 +1,6 @@
 // The day's timeline (step 47, ADR 0007 decision 3): the panel's other view,
-// 今天. Its button sits left of 事项's and says how many minutes the slot
-// under way has left (`今天 23 分`), or just 今天; there is no button when
+// 今天. Its button sits left of 事项's and says the slot under way and the
+// minutes it has left (`回消息 剩 23 分`, step 53), or just 今天; there is no button when
 // neither today nor tomorrow has a plan. Pressed, the panel's place shows the
 // timeline instead of the items, in place, each with its own height (panel.ts
 // switches them; this draws the timeline).
@@ -81,10 +81,10 @@ export function underWay(slots: DaySlot[], now: string): { slot: DaySlot; left: 
 /** The time a slot shows: 15:40–17:10, or 23:30– when open-ended. */
 export const slotTime = (s: Pick<DaySlot, 'start' | 'end'>): string => `${s.start}–${s.end ?? ''}`;
 
-/** The button's words: 今天 23 分 in a slot with minutes left, else 今天. */
-export function buttonDay(today: DayPlan | null, now: string): string {
+/** What the button says: the slot under way and the minutes it has left (step 53: it said 今天 76 分, which read as a score); null, just 今天, with none or an open-ended one. */
+export function buttonDay(today: DayPlan | null, now: string): { title: string; left: number } | null {
   const u = today?.plan ? underWay(today.slots, now) : null;
-  return u && u.left !== null ? `${W.leftOnButton[0]} ${u.left} ${W.leftOnButton[1]}` : W.today;
+  return u && u.left !== null ? { title: u.slot.title, left: u.left } : null;
 }
 
 /** The top line's words: the slot under way and its minutes left, or the next one; '' when neither. */
@@ -110,11 +110,11 @@ const button = (cls: string, words: string, title?: string): HTMLButtonElement =
   return b;
 };
 
-/** A version and when it was handed in: 第 3 版 · 14:05 排 (its day too when not the day it plans). */
+/** When the plan was handed in: 06:29 排, 10:50 重排 once planned again (its day too when not the day it plans). Step 53: not which version it is; nobody counts them. */
 export function versionWords(d: DayPlan): string {
   if (!d.plan) return '';
   const made = dayOf(d.plan.madeAt);
-  return W.version(d.plan.n, `${made === d.day ? '' : `${made.slice(5)} `}${timeOf(d.plan.madeAt)}`);
+  return W.version(d.plan.n, `${made === d.day ? '' : `${W.monthDay(Number(made.slice(5, 7)), Number(made.slice(8)))} `}${timeOf(d.plan.madeAt)}`);
 }
 
 export function startDay(api: DayApi, acts: DayActs): {
@@ -125,12 +125,9 @@ export function startDay(api: DayApi, acts: DayActs): {
   const btn = button('tool count daybtn', '');
   btn.title = W.today;
   btn.setAttribute('aria-label', W.today);
-  // Its words over a twin of the widest it says, unseen: the button keeps that width whatever it says.
+  // As wide as its words (step 53): it is the bar's first, so nothing moves when it grows.
   const words = el('span', 'part');
-  const ghost = el('span', 'part ghost');
-  ghost.append(el('span', 'word', W.leftOnButton[0]), el('span', 'n', '999'), el('span', 'word', W.leftOnButton[1]));
-  ghost.setAttribute('aria-hidden', 'true');
-  btn.append(ghost, words);
+  btn.append(words);
 
   let today: DayPlan | null = null; // for the button
   let shown: DayPlan | null = null; // what the timeline shows
@@ -145,11 +142,10 @@ export function startDay(api: DayApi, acts: DayActs): {
   const next = (day: string) => new Date(Date.parse(day + 'T00:00:00Z') + 86_400_000).toISOString().slice(0, 10);
 
   const say = () => {
-    words.replaceChildren();
     const w = buttonDay(today, nowHM());
-    const [word, n, unit] = w.split(' ');
-    words.append(el('span', 'word', word!));
-    if (n) words.append(el('span', 'n', n), el('span', 'word', unit!));
+    // The number in ink, as the other button's.
+    const left = w ? W.leftOnButton(w.left).split(' ').map((p) => el('span', /^\d+$/.test(p) ? 'n' : 'word', p)) : [];
+    words.replaceChildren(...(w ? [el('span', 'what', w.title), ...left] : [el('span', 'word', W.today)]));
   };
 
   const closeDraft = (back = true) => {

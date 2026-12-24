@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store, handIn, handInPlan, lastLseq, plainText, text, uuidv7, respond, comment, markHabit, type HandIn } from '@wastebook/core';
 import { runWb } from './run-wb.ts';
+import { writeDemo } from '../demo-notes.ts';
 
 // These open the real Electron window on a scratch database and act on it
 // like a person: real key events, real typed text. Electron needs a screen:
@@ -33,7 +34,7 @@ type Seen = { bars: Bar[]; days: string[]; rows: Row[]; types: string[]; lineHei
   answered: unknown[]; // step 23: what each answer action saw
   db: string[] }; // the database, read by a second connection just before the window closes
 
-let built = false;
+let built = process.env.WASTEBOOK_BUILT === '1'; // the page is built already: several runs of this file at once, each some of its tests
 async function open(db: string, actions: unknown[] = [], lateSaves = 0, nudges?: object): Promise<Seen> {
   if (!built) {
     const { build } = await import('vite'); // the page the window loads is Vite's output
@@ -1320,6 +1321,17 @@ test('the day rail: a mark per month, the month being read darker; hovering open
   assert.deepEqual(seen.logs.filter((l) => /Content Security Policy|Refused|Error/.test(l)), []);
 });
 
+test('step 53: every line of the page is one height, whatever is on it: a tag, a reference, a habit\'s settings; the bar is solid; the day marks go where the window is too narrow for them', { skip }, async () => {
+  const db = join(mkdtempSync(join(tmpdir(), 'wb-')), 'demo.db');
+  writeDemo(db, Date.now(), 'zh');
+  const heights = `[...new Set([...document.querySelectorAll('.block:not(.stub):not([data-kind="heading"]) > .line')].map((l) => { const r = l.getBoundingClientRect(); return Math.round((r.height % ${LINE}) * 100) / 100; }))]`;
+  const marks = `['.tag', '.ref', '.hcount'].map((s) => document.querySelectorAll('.block .line ' + s).length > 0)`;
+  const rail = `[innerWidth, getComputedStyle(document.querySelector('.day-rail')).display]`;
+  const solid = `(() => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = getComputedStyle(document.querySelector('.bar')).backgroundColor; x.fillRect(0, 0, 1, 1); return x.getImageData(0, 0, 1, 1).data[3]; })()`;
+  const seen = await open(db, [{ edge: 'top' }, { read: marks }, { read: heights }, { read: solid }, { size: [752, 700] }, { read: rail }, { size: [751, 700] }, { read: rail }]) as Seen & { reads: unknown[] };
+  assert.deepEqual(seen.reads, [[true, true, true], [0], 255, [752, 'block'], [751, 'none']]);
+});
+
 // ----- Step 18d: the skill for agents -----
 
 test('settings: 安装 links the skill for agents to this app and this database; its wb, run by the app\'s own executable, reads that database and writes nothing', { skip }, async () => {
@@ -1439,7 +1451,7 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   type Top = { review: string | null; reviewOff: number | null; sections: string[] };
   assert.equal((before as unknown as Top).review, null, 'before any review: no review\'s words');
   assert.deepEqual((before as unknown as Top).sections, ['todos'], 'step 40b: no items, no 事项 section');
-  assert.match((reviewed as unknown as Top).review ?? '', /^上次整理 今天 \d\d:\d\d · 刚刚 · 之后改了 1 块$/, 'when the review was, how long ago, how many blocks changed since (asked for after trying 0.18.3)');
+  assert.match((reviewed as unknown as Top).review ?? '', /^刚刚整理过，之后改过 1 处$/, 'how long ago the review was, how many blocks changed since (asked for after trying 0.18.3)');
   assert.ok(Math.abs((reviewed as unknown as Top).reviewOff!) <= 1, `step 40b (the user chose it): at the right end of 事项's line, ending where the times end (${(reviewed as unknown as Top).reviewOff})`);
   type Line = { name: string; head: string; button: boolean; lineLeft: number; tagLeft: number | null; review: string | null; firstRowGap: number | null };
   const lines = (seen as unknown as { panelSections: Line[][] }).panelSections[0]!;
@@ -1467,7 +1479,7 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   const darkApart = rgb(dark!.paneBg).map((v, i) => v - rgb(dark!.pageBg)[i]!);
   assert.ok(Math.max(...darkApart.map(Math.abs)) >= 3 && Math.max(...darkApart.map(Math.abs)) <= 18 && darkApart[2]! > darkApart[0]! && !/\/ *0?\.\d|rgba/.test(dark!.paneBg), `dark too: a shade off, towards blue, solid (a see-through ink once let the page's words show through) (${dark!.paneBg} on ${dark!.pageBg})`);
   // Asked for after trying 0.18.3: half the window, or what it holds if less (one to-do here): never empty space under its last row.
-  type Fit = { tail: number | null; scrolls: boolean };
+  type Fit = { tail: number | null; scrolls: boolean; cut: string[] };
   assert.ok(before!.topBottom < 38 + Math.round(before!.height / 2), `less than half the window: as tall as what it holds (${before!.topBottom})`);
   assert.equal((before as unknown as Fit).tail, 13, 'its last row, then 12px, then its edge');
   assert.equal((before as unknown as Fit).scrolls, false);
@@ -1570,12 +1582,13 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.ok(late.length > 0 && late.every((f) => f.topBottom - 38 >= pane / 2), `showing: half the way in the first third of its time (${comes!.map((f) => `${f.part?.toFixed(2)}: ${Math.round(f.topBottom)}`)})`);
   assert.equal(again!.focused, true, 'pressing it leaves the caret in the editor');
 
-  assert.equal(dragged!.topBottom, 300, 'its bottom edge, dragged, sets its height');
-  assert.equal(dragged!.caretTop, again!.caretTop! - (again!.topBottom - 300), 'the page moves up with it');
+  assert.ok(dragged!.topBottom <= 300 && dragged!.topBottom > 300 - 2 * LINE, `its bottom edge, dragged, sets its height, resting under a whole line (${dragged!.topBottom})`);
+  assert.ok((dragged as unknown as Fit).cut.length === 0, `no line cut by its edge (step 53: ${JSON.stringify((dragged as unknown as Fit).cut)})`);
+  assert.equal(dragged!.caretTop, again!.caretTop! - (again!.topBottom - dragged!.topBottom), 'the page moves up with it');
 
   assert.equal(jumped!.open, true, 'a jump leaves it where it is');
   assert.equal(jumped!.caretLine, '跟老王说了，周五前给他报价', 'and the caret is on the block jumped to, loaded for it');
-  assert.equal(jumped!.topBottom, 300);
+  assert.equal(jumped!.topBottom, dragged!.topBottom);
   assert.equal(middle!.firstLine === null, false);
   const mid = (middle!.topBottom + middle!.height) / 2;
   assert.ok(typed!.caretTop! >= typed!.topBottom, `a block moved up is brought out from under the panel (its top at ${typed!.caretTop}, the panel's bottom at ${typed!.topBottom})`);
@@ -2254,10 +2267,10 @@ test('steps 47 and 48: 今天 shows the day\'s timeline in the panel\'s place an
     { tap: '.dslot.under .chev' }, { read: whyShown },
   ]) as Seen & { reads: unknown[]; settingsFile: { panelView?: string } | null };
   const [w0, inDay, geo, w1, inItems, hidden, back, notYet, ticked, said, foldedWhy, foldedWords, openWhy] = seen.reads as [number, Record<string, unknown>, Record<string, unknown>, number, Record<string, unknown>, Record<string, unknown>, Record<string, unknown>, string[], string[], string[], boolean, number, boolean];
-  assert.equal(w0, w1, '今天 keeps its width whatever it says');
+  assert.ok(Math.abs(w0 - w1) <= 1, `as wide as its words, whichever view shows (step 53: ${w0}, ${w1})`);
   assert.deepEqual([inDay.day, inDay.rows, inDay.dayPressed, inDay.itemsPressed], [true, false, 'true', 'false'], '今天: the timeline in the panel\'s place');
-  assert.match(String(inDay.button), /^今天999分今天\d+分$/, 'in a slot: its minutes left (the widest it says is there, unseen)');
-  assert.match(String(inDay.top), /^10:00–13:30 改简历 · 还剩 \d+ 分$/);
+  assert.match(String(inDay.button), /^改简历剩\d+分$/, 'in a slot: what it is and its minutes left');
+  assert.match(String(inDay.top), /^10:00–13:30 改简历 · 还剩 \d+ 分钟$/);
   assert.ok(Number(inDay.pane) > LINE, 'it shows');
   assert.equal(geo.textLeft, 0, 'its top line starts where the times start (asked for at acceptance)');
   assert.deepEqual(geo.timesEdge, [0], 'a time on its ground (now) starts where the others do');

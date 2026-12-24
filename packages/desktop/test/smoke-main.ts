@@ -22,6 +22,7 @@ type Action =
   | { wait: number } // ms, e.g. to let the autosave run
   | { tap: string; k?: number; dx?: number } // step 47: a real left press on the k-th element matching a selector (dx px in from its left edge, else its middle), once no slide is left
   | { tapReloads: string } // click the first element matching a selector and wait until the page has loaded again (the language, erasing)
+  | { size: [number, number] } // step 53: the window's page this wide and tall
   | { read: string } // step 47: an expression read in the page, pushed to `reads`
   | { navigate: string } // the page tries to go to this URL; the window must refuse
   | { serverReload: true } // print SMOKE-RELOAD-PLEASE (the test then has the dev server tell the page to reload) and wait until the page is back
@@ -806,6 +807,7 @@ app.whenReady().then(async () => {
           paneBox: pane.hidden ? null : box(pane),
           tail: (() => { const r = [...pane.querySelectorAll('.row')].pop(); return pane.hidden || !r ? null : Math.round((pane.getBoundingClientRect().bottom - r.getBoundingClientRect().bottom) * 10) / 10; })(), // under its last row, to its bottom edge (asked for after trying 0.18.3: as tall as what it holds)
           scrolls: (() => { const l = pane.querySelector('.list'); return !pane.hidden && l.scrollHeight > l.clientHeight + 1; })(),
+          cut: (() => { const at = pane.querySelector('.list').getBoundingClientRect().bottom; return pane.hidden ? [] : [...pane.querySelectorAll('.row, .quote')].filter((r) => { const b = r.getBoundingClientRect(); return b.height && !r.closest('.more:not(.open), .srows:not(.open)') && b.top < at - 1 && b.bottom > at + 1; }).map((r) => r.textContent); })(), // step 53: lines its edge cuts through
           rows: [...pane.querySelectorAll('.row')].filter((r) => !r.closest('.more:not(.open)')).map((r) => (r.classList.contains('gone') ? '~~' : '') + line(r)), // step 25b: not those folded away
           aboves: [...pane.querySelectorAll('.above')].length, // step 25b: none
           quotes: [...pane.querySelectorAll('.quote')].map((q) => q.textContent), // step 25b: where each item stands, under its title
@@ -998,6 +1000,12 @@ app.whenReady().then(async () => {
       for (let t = 0; reloads === before; t += 20) { if (t > 10_000) throw new Error('the page did not load again'); await sleep(20); }
       while (!(await js(`document.body.dataset.ready === '1'`).catch(() => false))) await sleep(20);
       await sleep(100); // what it was left to do (open the settings), and what those read
+      continue;
+    }
+    if ('size' in a) {
+      win.setContentSize(...a.size);
+      await sleep(200);
+      await settled();
       continue;
     }
     if ('read' in a) {

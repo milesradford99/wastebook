@@ -154,7 +154,7 @@ test('the user said done with words and a review then took that answer as the re
   assert.deepEqual(lease.after.map((b) => b.text), ['续租谈好了，押金不变'], 'the answer\'s words once, not again as the result');
 });
 
-test('the line at the top: when the last review was, how long ago, how many blocks changed since (asked for after trying 0.18.3)', async () => {
+test('the review\'s words: how long ago the last one was, how many blocks changed since (asked for after trying 0.18.3; said once from step 53)', async () => {
   const { reviewWords, agoOf } = await import('../src/renderer/panel.ts');
   const s = new Store(':memory:');
   s.setTimeZone(ZONE);
@@ -173,8 +173,8 @@ test('the line at the top: when the last review was, how long ago, how many bloc
   const now = new Date(2026, 11, 9, 18, 0).getTime();
   assert.deepEqual([agoOf(now - 30_000, now), agoOf(now - 5 * 60_000, now), agoOf(now - 3 * 3_600_000, now), agoOf(now - 50 * 3_600_000, now)], ['刚刚', '5 分钟前', '3 小时前', '2 天前']);
   assert.equal(reviewWords(null, now), null);
-  assert.equal(reviewWords({ at: new Date(2026, 11, 9, 15, 27).getTime(), changed: 12 }, now), '上次整理 今天 15:27 · 2 小时前 · 之后改了 12 块');
-  assert.equal(reviewWords({ at: new Date(2026, 11, 6, 9, 5).getTime(), changed: 0 }, now), '上次整理 12月6日 09:05 · 3 天前 · 之后没有改动', 'an older day: its date and time');
+  assert.equal(reviewWords({ at: new Date(2026, 11, 9, 15, 27).getTime(), changed: 12 }, now), '2 小时前整理过，之后改过 12 处');
+  assert.equal(reviewWords({ at: new Date(2026, 11, 6, 9, 5).getTime(), changed: 0 }, now), '3 天前整理过', 'nothing changed: nothing said of it');
 });
 
 test('sent again when a review comes in or a to-do is ticked, and only when it changed', async () => {

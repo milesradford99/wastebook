@@ -58,7 +58,7 @@
 // folds and opens it (`panelFolded`); 事项's line carries the review's words
 // at its right end (the user chose it of three drawn).
 import { PANEL_SECTIONS, PANEL_SHARE, WORDS_MAX, type PanelView, type Answer, type AnswerRequest, type Found, type Panel, type PanelHabit, type PanelItem, type PanelSection, type Settings, type SettingsPatch, type WithdrawRequest } from '../rows.ts';
-import { dayOf, timeOf, weekdayOf, whenOf } from './clock.ts';
+import { dayOf, weekdayOf, whenOf } from './clock.ts';
 import { panelSide, sectionWords } from './habit-words.ts';
 import { foot } from './foot.ts';
 import { icon, PATHS } from './icons.ts';
@@ -77,15 +77,14 @@ export function agoOf(at: number, now = Date.now()): string {
 }
 
 /**
- * The line at the top of the panel (steps 24 and 25, asked for after trying
- * 0.18.3): when the newest review was handed in, how long ago, and how many
- * blocks were written or changed since. Null before any review.
+ * The review's words (steps 24 and 25, asked for after trying 0.18.3): how
+ * long ago the newest review was handed in, and how many blocks were written
+ * or changed since. Step 53: said once, not the time and how long ago both,
+ * and nothing about no changes. Null before any review.
  */
 export function reviewWords(r: Panel['review'], now = Date.now()): string | null {
   if (!r) return null;
-  const when = whenOf(r.at, now);
-  const at = when.includes(':') ? when : `${when} ${timeOf(r.at)}`; // whenOf gives the time only for today and yesterday
-  return W.reviewed(at, agoOf(r.at, now), r.changed);
+  return W.reviewed(agoOf(r.at, now), r.changed);
 }
 
 /** What the button says: ['事项 10', '待办 2']; ['晚点 1'] when only those; ['习惯 3'] when only habits; [] when there is nothing. */
@@ -117,6 +116,9 @@ export function headWords(section: PanelSection, p: Panel): string {
 /** The fewest pixels of the window the page keeps under the panel, and the panel itself, when it shows. */
 export const PAGE_MIN = 160;
 export const PANE_MIN = 72;
+/** The lines its edge may rest under, either view's (step 53), and the pixels kept under one, its hairline too. */
+const LINES = '.row, .quote, .dhabits';
+const UNDER = 5;
 
 /**
  * The panel's height for a share of a window `height` tall under a bar `bar`
@@ -155,8 +157,11 @@ export function laterDays(today: string): { word: string; day: string }[] {
 /** A day as the page's tags say it: 12月11日. */
 const monthDay = (day: string) => { const [, m, d] = day.split('-').map(Number); return W.monthDay(m!, d!); };
 
-/** A day as the panel says it: 12-11, with the year when it is not this year's. */
-const shortDay = (day: string, now = Date.now()): string => (day.slice(0, 4) === dayOf(now).slice(0, 4) ? day.slice(5) : day);
+/** A day as the panel says it, as the page does (step 53: it had a way of its own, 12-11): 12月11日, with the year when it is not this year's. */
+const sayDay = (day: string, now = Date.now()): string => (day.slice(0, 4) === dayOf(now).slice(0, 4) ? monthDay(day) : W.yearMonthDay(day.slice(0, 4), Number(day.slice(5, 7)), Number(day.slice(8))));
+
+/** An item says how long it has been quiet from this many days on (step 53: a day or two says nothing). */
+export const QUIET_FROM = 3;
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, words?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
@@ -221,7 +226,7 @@ function foldAs(f: HTMLElement, opened: boolean): void {
 // the tag (page.css): where it started a hollow dot, what came later solid.
 // Its answers at its row's right end, shown under the pointer.
 function itemRows(item: PanelItem, opened: ReadonlySet<string>, whole: ReadonlySet<string>): HTMLElement[] {
-  const now = [item.due ? W.due(shortDay(item.due)) : '', item.back ? W.back(shortDay(item.back)) : ''].filter(Boolean).join(' · ');
+  const now = [item.due ? W.due(sayDay(item.due)) : '', item.back ? W.back(sayDay(item.back)) : ''].filter(Boolean).join(' · ');
   // Closed (by a review, or the user's own answer): grey, its tag how; a press goes to the block that says so.
   const [cls, tag] = item.closed ? ['item closed', CLOSED_TAGS[item.closed.state]] : item.back ? ['item later', W.later] : ['item', W.item];
   const to = item.closed ? item.closed.at ?? item.after[0]?.id ?? null : item.start && !item.start.gone ? item.start.id : null;
@@ -230,7 +235,7 @@ function itemRows(item: PanelItem, opened: ReadonlySet<string>, whole: ReadonlyS
   const title = untitled ? el('span', 'title untitled', flat(item.start!.text)) : el('span', 'title', item.title);
   const head = row(cls, { tag },
     [title, ...(now ? [el('span', 'now', now)] : [])],
-    item.quiet > 0 ? W.quiet(item.quiet) : '', to);
+    item.quiet >= QUIET_FROM ? W.quiet(item.quiet) : '', to);
   head.dataset.item = item.id;
   if (item.can.length || item.mine || item.say) {
     const acts = el('span', 'acts');
@@ -579,6 +584,25 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     pane.hidden = was;
     return h;
   };
+  // Step 53: with more to show than there is room for, its edge rests under a
+  // whole line, not through one: `h` (its height) less what is cut of the
+  // next. A line that leads what is under it (a section's, an item's title
+  // with a quote) is not the last one shown. Not while its edge is dragged:
+  // then it follows the pointer, and rests once let go. Boxes growing or
+  // shrinking count at the height they are going to, as in `content`.
+  const wholeRows = (h: number): number => {
+    if (h >= content() || document.body.dataset.resizing) return h;
+    const top0 = active().getBoundingClientRect().top;
+    let best = 0;
+    for (const e of active().querySelectorAll<HTMLElement>(LINES)) {
+      if (e.closest('.srows:not(.open), .more:not(.open)') || e.nextElementSibling?.classList.contains('quote')) continue;
+      let y = e.getBoundingClientRect().bottom - top0;
+      for (const [box, to] of growing) if (box.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING && !box.contains(e)) y += to - box.offsetHeight;
+      if (y + UNDER > h) break;
+      best = Math.max(best, y + UNDER);
+    }
+    return best >= PANE_MIN ? Math.round(best) : h;
+  };
   // Show or hide it, at its height: on the ease when it comes and goes
   // (`slide`), at once when its edge is dragged or the window resized.
   let placing = false;
@@ -598,7 +622,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     button.hidden = words.length === 0;
     button.setAttribute('aria-pressed', String(show && view === 'items'));
     if (day) { day.button.hidden = !day.has(); day.button.setAttribute('aria-pressed', String(show && view === 'day')); }
-    const next = bar.offsetHeight + (show ? paneHeight(view === 'day' ? s.dayShare : s.panelShare, window.innerHeight, bar.offsetHeight, content(), foot.h) : 0);
+    const next = bar.offsetHeight + (show ? wholeRows(paneHeight(view === 'day' ? s.dayShare : s.panelShare, window.innerHeight, bar.offsetHeight, content(), foot.h)) : 0);
     if (show && view === 'day' && (switched || pane.hidden)) requestAnimationFrame(() => day?.opened(list)); // on now, once laid out
     if (sliding?.goal === next) return; // on its way there already
     sliding?.stop();
@@ -736,7 +760,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     const chips: HTMLElement[] = laterDays(today).map(({ word, day }) => {
       const o = el('button', 'day', word);
       o.type = 'button';
-      o.title = shortDay(day);
+      o.title = sayDay(day);
       o.addEventListener('mousedown', (e) => e.preventDefault()); // the field keeps the focus
       o.addEventListener('click', () => take(day));
       return o;
@@ -924,6 +948,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
       window.removeEventListener('mousemove', move, true);
       window.removeEventListener('mouseup', up, true);
       delete document.body.dataset.resizing;
+      place(true); // rests on a whole line
       void api.setSettings(view === 'day' ? { dayShare: Math.round(s.dayShare * 1000) / 1000 } : { panelShare: Math.round(s.panelShare * 1000) / 1000 });
     };
     window.addEventListener('mousemove', move, true);
