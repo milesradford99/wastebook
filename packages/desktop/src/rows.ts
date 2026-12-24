@@ -75,20 +75,22 @@ export const APPEARANCES = ['system', 'light', 'dark'] as const;
 export type Appearance = (typeof APPEARANCES)[number];
 
 /**
- * The looks the page can take (step 18c, chosen at step 18c's planning):
- * each after one app's own default design, each in light and dark. Notion's
- * is the default. The names are what the settings show (the last one's, notesTheme in words.ts).
+ * The looks the page can take, each in light and dark: Wastebook's own (step
+ * 53: from Apple Notes', the default for a computer with no settings yet),
+ * then six after one app's own default design each (step 18c). The names are
+ * what the settings show; two are words, themeNames in words.ts.
  */
 export const THEMES = [
+  { id: 'journal', name: '' },
   { id: 'notion', name: 'Notion' },
   { id: 'bear', name: 'Bear' },
   { id: 'craft', name: 'Craft' },
   { id: 'things', name: 'Things' },
   { id: 'logseq', name: 'Logseq' },
-  { id: 'notes', name: 'Apple Notes' },
+  { id: 'notes', name: '' },
 ] as const;
 export type ThemeId = (typeof THEMES)[number]['id'];
-export const DEFAULT_THEME: ThemeId = 'notion';
+export const DEFAULT_THEME: ThemeId = 'journal';
 
 /**
  * The settings (step 18c). `appearance`, `theme` and `pinned` (the window

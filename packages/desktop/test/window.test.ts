@@ -1218,7 +1218,7 @@ test('settings: the zone set on first open is the computer\'s; days and times fo
     { key: 'Escape' }, { look: true },
   ]) as Seen18c;
   const [first, shanghai, london, bear, pinned, settings, closed] = seen.looks;
-  assert.deepEqual([first!.theme, first!.pinned, first!.themeSource, first!.pinPressed], ['notion', false, 'system', 'false'], 'Notion\'s look, following the system, not on top');
+  assert.deepEqual([first!.theme, first!.pinned, first!.themeSource, first!.pinPressed], ['journal', false, 'system', 'false'], 'Wastebook\'s own look, following the system, not on top');
   assert.equal(seen.zone, 'Europe/London', 'the zone is kept in the database');
   assert.deepEqual(shanghai!.days, ['2025-03-05', '2025-03-06', '2025-03-07']);
   assert.deepEqual(shanghai!.headers, ['2025年3月5日 周三', '2025年3月6日 周四', '2025年3月7日 周五']);
@@ -1475,9 +1475,10 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
     ...Array.from({ length: 20 }, () => ({ key: 'Up' as const, alt: true, shift: true })), { peek: true }, // 5c: that block moved up 20 places (the editor scrolls it, not the browser)
     { handIn: second }, { panelSays: '事项 1 待办 1' }, { peek: true }, // 6
     { shot: `${db}.dark.png`, theme: 'dark' }, { peek: true }, // 7: dark (the theme stays until the next shot)
+    { settings: { theme: 'notion' } }, { peek: true }, { shot: `${db}.light.png`, theme: 'light' }, { peek: true }, // 8, 9: a theme whose colour is blue, dark and light
     ...(process.env.WASTEBOOK_SHOTS ? [{ shot: join(process.env.WASTEBOOK_SHOTS, '40b-sections-dark.png'), theme: 'dark' as const }, { shot: join(process.env.WASTEBOOK_SHOTS, '40b-sections-light.png'), theme: 'light' as const }] : []), // step 40b: the three sections, for the build log
   ]);
-  const [before, reviewed, unfolded, quoted, hidden, again, dragged, jumped, middle, typed, after, dark] = seen.panels;
+  const [before, reviewed, unfolded, quoted, hidden, again, dragged, jumped, middle, typed, after, dark, blueDark, blue] = seen.panels;
   // Found in 0.18.3: with the panel shown the window could not be dragged by
   // its bar. The panel, under the bar, adds no drag or no-drag region of its
   // own: the window is dragged by the same regions shown or hidden (the bar,
@@ -1506,15 +1507,16 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.equal(before!.barBottom, BAR, 'the bar keeps its height');
   assert.equal(before!.paneBox!.top, before!.barBottom, 'the panel grows straight out of the bar');
   // Decided at step 23's third round: a shade that tells it from the page, and a hairline where they meet.
-  // Steps 24 and 25's second round (C, decided 2026-12-09): the shade leans to the theme's colour (blue here), not grey.
+  // Steps 24 and 25's second round (C, decided 2026-12-09): the shade leans to the theme's own colour, not grey: yellow in Wastebook's own (step 53), blue in Notion's.
   const rgb = (c: string) => c.match(/[\d.]+/g)!.slice(0, 3).map(Number).map((v) => (c.startsWith('color(srgb') ? v * 255 : v)); // color-mix reads back as color(srgb 0..1)
-  const apart = rgb(before!.paneBg).map((v, i) => v - rgb(before!.pageBg)[i]!);
-  assert.ok(Math.max(...apart.map(Math.abs)) >= 3 && Math.max(...apart.map(Math.abs)) <= 12, `a shade off the page, no more (${before!.paneBg} on ${before!.pageBg})`);
-  assert.ok(apart[2]! > apart[0]!, `towards the theme's blue, not grey (${before!.paneBg} on ${before!.pageBg})`);
-  assert.ok(!/\/ *0?\.\d|rgba/.test(before!.paneBg), `solid: nothing on the page shows through it (${before!.paneBg})`);
   assert.equal(before!.paneEdge, '1px');
-  const darkApart = rgb(dark!.paneBg).map((v, i) => v - rgb(dark!.pageBg)[i]!);
-  assert.ok(Math.max(...darkApart.map(Math.abs)) >= 3 && Math.max(...darkApart.map(Math.abs)) <= 18 && darkApart[2]! > darkApart[0]! && !/\/ *0?\.\d|rgba/.test(dark!.paneBg), `dark too: a shade off, towards blue, solid (a see-through ink once let the page's words show through) (${dark!.paneBg} on ${dark!.pageBg})`);
+  for (const [what, p, most, leans] of [['light', before, 12, 'yellow'], ['dark', dark, 18, 'yellow'], ['Notion, light', blue, 12, 'blue'], ['Notion, dark', blueDark, 18, 'blue']] as const) {
+    const [red, , blueness] = rgb(p!.paneBg).map((v, i) => v - rgb(p!.pageBg)[i]!) as [number, number, number];
+    const off = Math.max(...rgb(p!.paneBg).map((v, i) => Math.abs(v - rgb(p!.pageBg)[i]!)));
+    assert.ok(off >= 3 && off <= most, `${what}: a shade off the page, no more (${p!.paneBg} on ${p!.pageBg})`);
+    assert.ok(leans === 'blue' ? blueness > red : red > blueness, `${what}: towards the theme's ${leans}, not grey (${p!.paneBg} on ${p!.pageBg})`);
+    assert.ok(!/\/ *0?\.\d|rgba/.test(p!.paneBg), `${what}: solid: nothing on the page shows through it (a see-through ink once let the page's words show) (${p!.paneBg})`);
+  }
   // Asked for after trying 0.18.3: half the window, or what it holds if less (one to-do here): never empty space under its last row.
   type Fit = { tail: number | null; scrolls: boolean; cut: string[] };
   assert.ok(before!.topBottom < 38 + Math.round(before!.height / 2), `less than half the window: as tall as what it holds (${before!.topBottom})`);
@@ -2245,7 +2247,7 @@ test('step 42: reminders: the bar comes up by itself, for the habit with the mos
   const rows = x.habitViews.at(-1)!.rows;
   const logs = rows.filter((r) => r.kind === 'habit_log');
   assert.equal(logs.length, 1, 'only 做了 writes a block');
-  assert.equal(rows.at(-1)!.kind, 'habit_log', 'at the bottom of the page');
+  assert.equal(rows.at(-1)!.kind, 'habit_log', `at the bottom of the page (${JSON.stringify(rows.map((r) => r.text))})`);
   assert.match(rows.at(-1)!.text, /提醒了才喝/);
 });
 

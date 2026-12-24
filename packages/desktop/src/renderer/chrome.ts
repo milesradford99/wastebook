@@ -181,7 +181,7 @@ export function startChrome(api: ChromeApi, first: Settings, opts: { onZone: () 
     }
     const name = document.createElement('span');
     name.className = 'name';
-    name.textContent = t.id === 'notes' ? W.notesTheme : t.name;
+    name.textContent = W.themeNames[t.id] ?? t.name;
     b.append(sample, name);
     b.addEventListener('click', () => void set({ theme: t.id as ThemeId }));
     grid.append(b);

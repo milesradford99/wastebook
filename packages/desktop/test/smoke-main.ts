@@ -608,6 +608,8 @@ app.whenReady().then(async () => {
     }
     if ('habitBar' in a) {
       const f = a.habitBar;
+      // Once it has come up (`bar-in`, 180 ms): measured on its way, a busy machine pressed below the window, which counts as the page's blank.
+      for (let t = 0; t < 3000 && (await js(`(document.querySelector('.habit-bar')?.getAnimations() ?? []).length > 0`)); t += 20) await sleep(20);
       habitBars.push(await js(`(() => { const b = document.querySelector('.habit-bar'); if (!b) return null;
         const r = b.getBoundingClientRect(); const name = b.querySelector('.name').getBoundingClientRect();
         const ink = (e) => { const g = document.createRange(); g.selectNodeContents(e); return g.getBoundingClientRect(); };
@@ -639,8 +641,9 @@ app.whenReady().then(async () => {
       const press = async (sel: string, words?: string) => {
         const p = await js(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((x) => ${JSON.stringify(words ?? null)} === null || x.textContent === ${JSON.stringify(words ?? null)});
           if (!e) return null; const r = e.getBoundingClientRect(); const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
-          const top = document.elementFromPoint(x, y); return { x, y, over: top && !e.contains(top) ? top.tagName + '.' + top.className + ' ' + JSON.stringify(r) : null }; })()`);
+          const top = document.elementFromPoint(x, y); return { x, y, outside: !top, over: top && !e.contains(top) ? top.tagName + '.' + top.className + ' ' + JSON.stringify(r) : null }; })()`);
         if (!p) throw new Error(`habitBar: nothing to press at ${sel} ${words ?? ''}`);
+        if (p.outside) throw new Error(`habitBar: ${sel} is outside the window (${p.x}, ${p.y})`);
         if (p.over) throw new Error(`habitBar: ${sel} is under ${p.over}`);
         wc.sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y });
         wc.sendInputEvent({ type: 'mouseDown', x: p.x, y: p.y, button: 'left', clickCount: 1 });

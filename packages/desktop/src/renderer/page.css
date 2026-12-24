@@ -4,8 +4,8 @@
  * in light and dark. html[data-theme] picks one (chrome.ts, from the
  * settings); the settings' small samples use the same attribute. Light or
  * dark is the window's (the main process sets it; prefers-color-scheme
- * follows). Notion's is the default, and the base every other theme starts
- * from: a theme sets only what it changes.
+ * follows). Notion's is the base every other theme starts from: a theme sets
+ * only what it changes. The default is Wastebook's own (journal, step 53).
  *
  * Kept the same in every theme, because the page's geometry is measured from
  * it (drag.ts, path.ts, the window tests): a line is 24px tall, the column
@@ -57,6 +57,7 @@
   --now-bg: color-mix(in srgb, var(--accent) 7%, transparent);
   --now-fill: color-mix(in srgb, var(--accent) 19%, transparent);
   --now-muted: var(--muted);
+  --tag-ink: 6%;              /* how much of the ink is in a tag's ground */
   --day-rule: none;           /* look-surfaces (B, 2026-12-13): a day is told by its space, not a line under it */
   --time-opacity: 0.68;       /* times and dates, the page's faintest words: about 2.2 to 1 (step 53; 0.45 was 1.8) */
   --radius: 4px;
@@ -210,6 +211,40 @@
   --day-align: center;
   --radius: 6px;
 }
+/*
+ * Wastebook's own (step 53), from Apple Notes': the date small and centred,
+ * the system's face, one yellow. Its words are as dark as Notion's, not
+ * near black. The yellow only says now, on a ground so pale that the words
+ * on it read as the others do; green, done. test/journal.test.ts holds the
+ * contrasts chosen (docs/design/53-look.md).
+ */
+[data-theme="journal"] {
+  --ink: #37352f;
+  --muted: #8a8a8f;
+  --rule: #ecebe7;
+  --accent: #d89b00;
+  --link: var(--ink);
+  --link-line: rgb(216 155 0 / 0.55);
+  --selected: rgb(255 204 0 / 0.3);
+  --editing: rgb(255 204 0 / 0.08);
+  --note-bg: #f4f3ef;
+  --code-ink: var(--ink);
+  --bullet: color-mix(in srgb, var(--ink) 72%, transparent);
+  --check-radius: 50%;
+  --check-line: #c7c7cc;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+  --day-size: 12px;
+  --day-weight: 500;
+  --day-ink: var(--muted);
+  --day-align: center;
+  --now-ink: #a5843f;
+  --now-bg: #fcf7e9;
+  --now-fill: #f9f0d6;
+  --now-muted: #87837a;
+  --tag-ink: 5%;
+  --pane-bg: #fefcf8;
+  --radius: 6px;
+}
 @media (prefers-color-scheme: dark) {
   :root, [data-theme] {
     --bg: #191919;
@@ -260,6 +295,12 @@
     --bg: #002b36; --ink: #a4b5b6; --muted: #6b8a8f; --rule: #0e4553; --accent: #8ec2c2; --link-line: rgb(142 194 194 / 0.35);
     --selected: rgb(142 194 194 / 0.2); --editing: rgb(142 194 194 / 0.06); --ring: #0b4a5a; --ring-hover: #13627a;
     --note-bg: #073642; --code-ink: #e0b671; --bullet: #8aa3a6; --quote-bar: #2a6170; --check-line: #5f8288;
+  }
+  [data-theme="journal"] {
+    --bg: #1e1e1e; --ink: #d6d6d4; --muted: #98989d; --rule: #38383a; --accent: #ffd60a; --on-accent: #1e1e1e;
+    --link-line: rgb(255 214 10 / 0.45); --selected: rgb(255 214 10 / 0.25); --editing: rgb(255 214 10 / 0.06); --note-bg: #2c2c2e;
+    --code-ink: var(--ink); --bullet: color-mix(in srgb, var(--ink) 72%, transparent); --check-line: #636366; --pane-bg: #252524;
+    --now-ink: #cbb676; --now-bg: rgb(255 215 120 / 0.045); --now-fill: rgb(255 215 120 / 0.1); --now-muted: #a09e97;
   }
   [data-theme="notes"] {
     --bg: #1e1e1e; --ink: #e5e5e7; --muted: #98989d; --rule: #38383a; --accent: #ffd60a; --on-accent: #1e1e1e; --link: #ffd60a;
@@ -369,6 +410,11 @@ h2 .ticks::after { content: ''; position: absolute; inset: -5px -8px; } /* a lit
 h2 .ticks:hover, h2 .ticks[aria-expanded="true"] { color: var(--ink); }
 /* A log put away: in its place, with no height, so what measures lines finds it between the two it is between. Hidden, not only cut: the caret never stops in it. */
 .block.away, .block.away > .line { height: 0; min-height: 0; padding-top: 0; padding-bottom: 0; overflow: hidden; visibility: hidden; }
+/* Centred, the date small: what follows it as small, and the day's ✓ out of its way, at the right end. */
+[data-theme="journal"] h2, [data-theme="notes"] h2 { position: relative; }
+[data-theme="journal"] h2 .ticks, [data-theme="notes"] h2 .ticks { position: absolute; right: 0; bottom: 2px; }
+[data-theme="journal"] h2 { margin: 30px 0 10px; }
+[data-theme="journal"] h2 .near { font-size: 12px; }
 [data-theme="notes"] h2 { margin-top: 26px; }
 [data-theme="notes"] h2 .near { color: var(--muted); }
 [data-theme="logseq"] h2 { margin: 36px 0 10px; }
@@ -471,7 +517,7 @@ h2 .ticks:hover, h2 .ticks[aria-expanded="true"] { color: var(--ink); }
   margin-right: 0.45em;
   padding: 0 0.45em;
   border-radius: 4px;
-  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  background: color-mix(in srgb, var(--ink) var(--tag-ink), transparent);
   color: var(--muted);
   font-size: 12px;
   font-weight: 400;
@@ -1000,7 +1046,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .segmented { display: inline-flex; padding: 2px; border-radius: var(--r-m); background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .segmented button { min-width: 84px; padding: 4px 12px; border: 0; border-radius: var(--r-s); background: none; color: var(--ink); font: inherit; font-size: 13px; }
 .segmented button[aria-checked="true"] { background: var(--bar-bg); box-shadow: 0 1px 3px rgb(0 0 0 / 0.14); font-weight: 600; }
-.themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 10px; } /* seven: four and three; three across in a narrow window */
 /* Each card is drawn in its own theme's colours: data-theme on it picks the tokens. */
 .theme-card { display: flex; flex-direction: column; gap: 6px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: default; }
 .theme-card .sample {
@@ -1026,7 +1072,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 /* The card itself stays in the page's colours; only its sample is the theme's. */
 .settings-box .theme-card .name { color: inherit; }
 .theme-card[aria-checked="true"] .sample { outline: 1.5px solid var(--accent); outline-offset: 2px; }
-.settings-box .theme-card { color: var(--ink); }
+.settings-box .theme-card { color: inherit; }
 .zone-now { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; }
 .zone-now strong { font-size: 15px; font-weight: 600; }
 .offset { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
