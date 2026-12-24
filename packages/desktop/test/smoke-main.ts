@@ -146,7 +146,7 @@ type Action =
   // what has the focus; then type its count and words (real clicks into the
   // boxes) and press 做了 or 这次不做, or Enter or Escape in its words box.
   | { hcount: string }
-  | { habitBar: { amount?: string; words?: string; press?: '做了' | '这次不做' | '15 分钟后' | '开始'; enter?: true; escape?: true; tap?: string; away?: true; back?: true } } // tap: a real press on this part of it (a selector inside it)
+  | { habitBar: { amount?: string; words?: string; press?: string; enter?: true; escape?: true; tap?: string; away?: true; back?: true } } // tap: a real press on this part of it (a selector inside it)
   | { nudge: true } // step 42: wait for a reminder's bar (WASTEBOOK_NUDGES gives the times)
   | { reload: true }; // step 42: the page loads again (as ⌘R), until it is ready
 
@@ -523,19 +523,19 @@ app.whenReady().then(async () => {
         const p = document.querySelector('.pane'); const text0 = document.querySelector('.pane .row:not(.habit) .text, .pane .review');
         return { first: g === document.querySelector('.pane .rows').firstElementChild, head: h.querySelector('.swords').textContent, expanded: h.getAttribute('aria-expanded'), title: h.title, boxH: Math.round(box.getBoundingClientRect().height),
           paneH: Math.round(p.getBoundingClientRect().height), hidden: p.hidden, after: g.nextElementSibling?.className ?? null,
-          rows: [...box.querySelectorAll('.row')].map((r) => { const b = r.getBoundingClientRect(); return { cls: r.className, tag: r.querySelector('.label').textContent, words: r.querySelector('.words').textContent,
-            dots: [...r.querySelectorAll('.hdots > span')].map((d) => (d.classList.contains('on') ? '●' : '○')).join(''), end: r.querySelector('.side .n').textContent, h: Math.round(b.height),
-            tagColor: getComputedStyle(r.querySelector('.label')).color, tagShown: (() => { const l = r.querySelector('.label').getBoundingClientRect(), b = box.getBoundingClientRect(); return l.left >= b.left && l.right <= b.right && l.width > 0; })(), hoverShown: r.getBoundingClientRect().left - 6 >= box.getBoundingClientRect().left && r.getBoundingClientRect().right + 6 <= box.getBoundingClientRect().right, textLeft: Math.round(r.querySelector('.text').getBoundingClientRect().left), endRight: Math.round(r.querySelector('.side').getBoundingClientRect().right) }; }),
+          rows: [...box.querySelectorAll('.row')].map((r) => { const b = r.getBoundingClientRect(); return { cls: r.className, ring: Number(getComputedStyle(r.querySelector('.ring')).getPropertyValue('--p')), full: r.querySelector('.ring').classList.contains('full'), says: r.querySelector('.ring').getAttribute('aria-label'), words: r.querySelector('.words').textContent,
+            end: r.querySelector('.side')?.textContent ?? '', h: Math.round(b.height),
+            wordsColor: getComputedStyle(r.querySelector('.words')).color, markShown: (() => { const l = r.querySelector('.glyph').getBoundingClientRect(), b = box.getBoundingClientRect(); return l.left >= b.left && l.right <= b.right && l.width > 0; })(), hoverShown: r.getBoundingClientRect().left - 6 >= box.getBoundingClientRect().left && r.getBoundingClientRect().right + 6 <= box.getBoundingClientRect().right, textLeft: Math.round(r.querySelector('.text').getBoundingClientRect().left), endRight: r.querySelector('.side') ? Math.round(r.querySelector('.side').getBoundingClientRect().right) : null }; }),
           otherTextLeft: text0 && !text0.classList.contains('review') ? Math.round(text0.getBoundingClientRect().left) : null }; })()`));
       continue;
     }
     if ('panelSections' in a) {
-      // tagLeft: where the tag's characters start, not its box (asked for after trying it: a line by the box's edge read 5px off).
+      // dayLeft: where the page's column starts, as a day's header does (step 53).
       panelSections.push(await js(`[...document.querySelectorAll('.pane .section')].map((g) => { const h = g.querySelector('.shead'), w = g.querySelector('.swords'), box = g.querySelector('.srows');
-        const tag = g.querySelector('.srows .label'), side = g.querySelector('.srows .row .side'), said = g.querySelector('.sline .review');
+        const page = document.querySelector('main h2'), side = g.querySelector('.srows .row .side'), said = g.querySelector('.sline .review');
         const ink = (e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); };
         return { name: g.dataset.section, head: w.textContent, button: h.getAttribute('role') === 'button', expanded: h.getAttribute('aria-expanded'), open: box.classList.contains('open'), boxH: Math.round(box.getBoundingClientRect().height),
-          lineLeft: Math.round(ink(w).left * 10) / 10, tagLeft: tag ? Math.round(ink(tag).left * 10) / 10 : null, lineH: Math.round(g.querySelector('.sline').getBoundingClientRect().height),
+          lineLeft: Math.round(ink(w).left * 10) / 10, dayLeft: page ? Math.round(page.getBoundingClientRect().left * 10) / 10 : null, lineH: Math.round(g.querySelector('.sline').getBoundingClientRect().height),
           review: said?.textContent ?? null, reviewRight: said ? Math.round(ink(said).right * 10) / 10 : null, sideRight: side ? Math.round(side.getBoundingClientRect().right * 10) / 10 : null,
           firstRowGap: (() => { const r = g.querySelector('.srows .row'); return r && box.classList.contains('open') ? Math.round(r.getBoundingClientRect().top - g.querySelector('.sline').getBoundingClientRect().bottom) : null; })() }; })`));
       continue;
@@ -615,8 +615,8 @@ app.whenReady().then(async () => {
         const wl = top ? top.querySelector(':scope > .line').getBoundingClientRect().left : null;
         const sel = getSelection(); const caretLine = sel?.anchorNode && document.activeElement?.closest('.ProseMirror') ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement).closest('.line') : null;
         const ae = document.activeElement;
-        return { habit: b.dataset.habit, nudge: b.dataset.nudge ?? null, name: b.querySelector('.name').textContent, tag: [...b.querySelector('.tag').classList].join(' ') + ':' + b.querySelector('.tag').textContent,
-          when: b.querySelector('.when').textContent, timer: b.querySelector('.timer') ? b.querySelector('.left').textContent : null,
+        return { habit: b.dataset.habit, nudge: b.dataset.nudge ?? null, name: b.querySelector('.name').textContent, tag: b.querySelector('.tag')?.textContent ?? null,
+          when: b.querySelector('.when').textContent, timer: b.querySelector('.timer')?.textContent ?? null, gone: b.querySelector('.run') ? new DOMMatrix(getComputedStyle(b.querySelector('.run')).transform).a : null,
           week: [...b.querySelectorAll('.week .d')].map((d) => ({ full: '●', some: '◐', none: '○', later: '·' })[d.classList[1]]).join(''),
           dayNames: [...b.querySelectorAll('.week .dn')].map((d) => d.textContent).join(''), today: b.querySelector('.week .today .dn')?.textContent ?? null,
           running: b.classList.contains('running'), up: b.classList.contains('up'), hasFocus: document.hasFocus(),
@@ -628,7 +628,7 @@ app.whenReady().then(async () => {
           weeksRight: Math.round(ink([...b.querySelectorAll('.week .dn')].at(-1)).right),
           lineLeft: Math.round(b.querySelector('.line').getBoundingClientRect().left * 10) / 10, lineRight: Math.round(b.querySelector('.line').getBoundingClientRect().right),
           lineFont: getComputedStyle(b.querySelector('.line')).fontSize, pageFont: top ? getComputedStyle(top.querySelector(':scope > .line')).fontSize : null,
-          doneRight: Math.round(b.querySelector('button.done').getBoundingClientRect().right), goLeft: b.querySelector('button.go') ? Math.round(b.querySelector('button.go').getBoundingClientRect().left * 10) / 10 : null,
+          doneRight: Math.round(b.querySelector('button.done').getBoundingClientRect().right), goLeft: b.querySelector('.timer') ? Math.round(b.querySelector('.timer').getBoundingClientRect().left * 10) / 10 : null,
           buttonHeights: [...new Set([...b.querySelectorAll('button')].map((x) => Math.round(x.getBoundingClientRect().height)))],
           amountMid: b.querySelector('input.amount') ? Math.round((b.querySelector('input.amount').getBoundingClientRect().top + b.querySelector('input.amount').getBoundingClientRect().bottom) / 2) : null,
           wordsMid: Math.round((b.querySelector('input.words').getBoundingClientRect().top + b.querySelector('input.words').getBoundingClientRect().bottom) / 2), pageRight: top ? Math.round(top.getBoundingClientRect().right) : null,
@@ -765,27 +765,19 @@ app.whenReady().then(async () => {
         const pane = document.querySelector('.topbar > .pane');
         const box = (e) => { const r = e.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right) }; };
         // A row: its tag, what its text says (each part), its side; the blocks it sits in apart (aboves).
-        const mark = (r) => { const d = r.querySelector('.dot'); return d ? (d.classList.contains('start') ? '○' : '●') : r.querySelector('.label').textContent; };
+        const mark = (r) => { const d = r.querySelector('.dot'); return d ? (d.classList.contains('start') ? '○' : '●') : ({ item: '⚑', done: '✓', todo: '□' })[r.querySelector('.glyph').classList[1]] ?? '◔'; };
         const line = (r) => [mark(r), ...[...r.querySelector('.text').children, r.querySelector('.side')].filter(Boolean).map((x) => x.textContent)].join(' | ');
         // An item's thread (its group's ::before): how far it is off its tag's middle (x), and its ends off the tag's bottom and the last dot's middle.
         const mid = (e) => { const b = e.getBoundingClientRect(); return { x: (b.left + b.right) / 2, y: (b.top + b.bottom) / 2, bottom: b.bottom }; };
         const threads = [...pane.querySelectorAll('.group:not(.todos)')].map((g) => {
           const st = getComputedStyle(g, '::before'); if (st.content === 'none') return null;
           const seenDots = [...g.querySelectorAll('.dot')].filter((d) => !d.closest('.more:not(.open)'));
-          const b = g.getBoundingClientRect(), tag = mid(g.querySelector('.label')), dots = seenDots.map(mid), last = dots[dots.length - 1];
+          const b = g.getBoundingClientRect(), tag = mid(g.querySelector('.glyph')), dots = seenDots.map(mid), last = dots[dots.length - 1];
           const x = b.left + parseFloat(st.left) + parseFloat(st.width) / 2, top = b.top + parseFloat(st.top), bottom = b.bottom - parseFloat(st.bottom);
           const f = g.querySelector('.fold'), fm = f && mid(f); // step 25b: the chevrons, on the thread between the first two dots
           return { x: Math.round((x - tag.x) * 10) / 10, dotsX: Math.max(...dots.map((d) => Math.abs(d.x - tag.x))), top: Math.round((top - tag.bottom) * 10) / 10, bottom: Math.round((bottom - last.y) * 10) / 10,
             ...(fm ? { fold: { dx: Math.round((fm.x - tag.x) * 10) / 10, dy: Math.round((fm.y - (dots[0].y + dots[1].y) / 2) * 10) / 10, clear: (() => { const [d0, d1] = seenDots.map((d) => d.getBoundingClientRect()), r = f.getBoundingClientRect(); return r.top >= d0.bottom && r.bottom <= d1.top; })() } } : {}) };
         });
-        // Where the glyphs' ink sits in a box, from the font's own metrics: [left, right, top, bottom] gaps.
-        const ctx = document.createElement('canvas').getContext('2d');
-        const ink = (e) => {
-          const cs = getComputedStyle(e); ctx.font = cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
-          const m = ctx.measureText(e.textContent); const g = document.createRange(); g.selectNodeContents(e);
-          const c = g.getBoundingClientRect(), b = e.getBoundingClientRect(), base = c.top + m.fontBoundingBoxAscent;
-          return [c.left - m.actualBoundingBoxLeft - b.left, b.right - (c.left + m.actualBoundingBoxRight), base - m.actualBoundingBoxAscent - b.top, b.bottom - (base + m.actualBoundingBoxDescent)].map((x) => Math.round(x * 10) / 10);
-        };
         const top = [...document.querySelectorAll('.block:not(.stub)')].find((b) => !b.parentElement.closest('.block'));
         const first = [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => l.getBoundingClientRect().bottom > document.querySelector('.topbar').getBoundingClientRect().bottom);
         return {
@@ -814,10 +806,10 @@ app.whenReady().then(async () => {
           quoteLines: [...pane.querySelectorAll('.quote')].map((q) => ({ h: Math.round(q.getBoundingClientRect().height), cut: q.classList.contains('cut'), share: Math.round(q.getBoundingClientRect().width / (pane.querySelector('.row > .side').getBoundingClientRect().right - q.getBoundingClientRect().left) * 100) })),
           quoteLefts: [...new Set([...pane.querySelectorAll('.quote')].map((q) => Math.round(q.getBoundingClientRect().left)))],
           folds: [...pane.querySelectorAll('.fold')].map((f) => f.getAttribute('aria-label')),
-          tagWidths: [...new Set([...pane.querySelectorAll('.label')].map((t) => Math.round(t.getBoundingClientRect().width * 10) / 10))],
-          tagInk: [...pane.querySelectorAll('.label')].slice(0, 3).map(ink),
+          marksMid: [...new Set([...pane.querySelectorAll('.row')].map((r) => { const m = r.querySelector('.glyph, .dot').getBoundingClientRect(); return Math.round((m.left + m.right) / 2 * 10) / 10; }))], // step 53: every row's mark, its middle
+          bulletMid: (() => { if (!top) return null; const st = getComputedStyle(top, '::before'); return Math.round((top.getBoundingClientRect().left + parseFloat(st.left) + parseFloat(st.width) / 2) * 10) / 10; })(), // the page's bullet's
           threads,
-          tagOffMiddle: [...new Set([...pane.querySelectorAll('.row')].map((r) => { const t = r.querySelector('.label, .dot').getBoundingClientRect(), x = r.querySelector('.text').getBoundingClientRect(); return Math.round(Math.abs((t.top + t.bottom) / 2 - (x.top + x.bottom) / 2) * 10) / 10; }))],
+          tagOffMiddle: [...new Set([...pane.querySelectorAll('.row')].map((r) => { const t = r.querySelector('.glyph, .dot').getBoundingClientRect(), x = r.querySelector('.text').getBoundingClientRect(); return Math.round(Math.abs((t.top + t.bottom) / 2 - (x.top + x.bottom) / 2) * 10) / 10; }))],
           lineHeights: [...new Set([...pane.querySelectorAll('.row > .text')].map((t) => Math.round(t.getBoundingClientRect().height)))],
           textLefts: [...new Set([...pane.querySelectorAll('.row > .text')].map((t) => Math.round(t.getBoundingClientRect().left)))],
           sideRights: [...new Set([...pane.querySelectorAll('.row > .side')].map((t) => Math.round(t.getBoundingClientRect().right)))],

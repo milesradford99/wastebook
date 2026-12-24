@@ -78,16 +78,14 @@ const zh = {
   todayCount: (done: number, of: number): string => `今天 ${done}/${of}`,
   did: '做了', didAmount: (n: number): string => `做了 ${n}`, howMany: '做了多少',
   nthToday: (n: number): string => `今天第 ${n} 次`,
-  didIt: '做了', startTimer: '开始', wordsOnIt: '这一次的话', in15: '15 分钟后', skip: '这次不做',
+  didIt: '做了', startTimer: (t: string): string => `开始 · ${t}`, timeLeft: (t: string): string => `还剩 ${t}`, timeUp: (t: string): string => `${t}到了`, wordsOnIt: '这一次的话', in15: '15 分钟后', skip: '这次不做',
   other: '其他…', askTimes: '每天提醒几次', timesUnit: '次', askSeconds: '每次做多久', noTimer: '不计时', secondsUnit: '秒',
   askAmount: '每次做多少', noAmount: '不记', pauseIt: '暂停提醒', notHabit: '不再是微习惯', habitMenu: '微习惯…', makeHabit: '设成微习惯…',
 
   // The day's timeline.
   leftOnButton: (n: number): string => `剩 ${n} 分`,
   minutesLeft: (n: number): string => `还剩 ${n} 分钟`,
-  next: (slot: string): string => `接下来 ${slot}`,
   version: (n: number, at: string): string => `${at} ${n > 1 ? '重排' : '排'}`,
-  now: (t: string): string => `现在 ${t}`,
   dayBefore: '前一天', dayAfterThis: '后一天',
 
   // Search and references.
@@ -205,15 +203,13 @@ const en: Words = {
   todayCount: (done, of) => `Today ${done}/${of}`,
   did: 'Did', didAmount: (n) => `did ${n}`, howMany: 'How many',
   nthToday: (n) => `no. ${n} today`,
-  didIt: 'Done', startTimer: 'Start', wordsOnIt: 'Note', in15: 'In 15 min', skip: 'Skip',
+  didIt: 'Done', startTimer: (t) => `Start · ${t}`, timeLeft: (t) => `${t} left`, timeUp: (t) => `${t} up`, wordsOnIt: 'Note', in15: 'In 15 min', skip: 'Skip',
   other: 'Other…', askTimes: 'Times a day', timesUnit: 'times', askSeconds: 'How long', noTimer: 'No timer', secondsUnit: 's',
   askAmount: 'How many', noAmount: 'Not counted', pauseIt: 'Pause reminders', notHabit: 'Not a micro-habit any more', habitMenu: 'Micro-habit…', makeHabit: 'Make it a micro-habit…',
 
   leftOnButton: (n) => `${n} min left`,
   minutesLeft: (n) => `${n} min left`,
-  next: (slot) => `Next ${slot}`,
   version: (n, at) => `${n > 1 ? 'Replanned' : 'Planned'} ${at}`,
-  now: (t) => `Now ${t}`,
   dayBefore: 'Previous day', dayAfterThis: 'Next day',
 
   search: 'Search', searchKey: 'Search (⌘K)', choose: 'Choose', jump: 'Go to', shut: 'Close', noResults: 'No results', refer: 'Refer',

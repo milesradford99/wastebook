@@ -8,7 +8,7 @@ import { Store, text, markHabit, plainText } from '@wastebook/core';
 import { readPanel } from '../src/panel.ts';
 import { setHabit } from '../src/habits.ts';
 import { buttonWords } from '../src/renderer/panel.ts';
-import { habitTotals, panelSide, sectionWords } from '../src/renderer/habit-words.ts';
+import { habitTotals, panelSide, sectionCount } from '../src/renderer/habit-words.ts';
 import type { HabitType, Panel } from '../src/rows.ts';
 
 const T = Date.UTC(2026, 11, 14, 3, 2); // 11:02 in Shanghai
@@ -89,12 +89,13 @@ test('the panel\'s write takes only a habit in sight, and only settings a habit 
 test('the panel\'s words: the section\'s line counts the habits not paused, each at most its times; a row\'s end is its dots and count, or 已暂停', () => {
   const h = (times: number, done: number, paused = false) => ({ type: { kind: 'habit' as const, times, ...(paused ? { paused: true as const } : {}) }, done });
   assert.deepEqual(habitTotals([h(2, 3), h(4, 1), h(1, 1, true)]), { done: 3, of: 6 }, 'three of two counts two; paused not counted');
-  assert.equal(sectionWords([h(2, 3), h(4, 1), h(1, 1, true)]), '习惯 · 今天 3/6');
-  assert.equal(sectionWords([h(1, 0, true)]), '习惯', 'every habit paused: nothing to count');
-  assert.deepEqual(panelSide({ kind: 'habit', times: 4 }, 1), { dots: { done: 1, of: 4 }, words: '1/4' });
-  assert.deepEqual(panelSide({ kind: 'habit', times: 2 }, 3), { dots: { done: 2, of: 2 }, words: '3/2' }, 'done more than asked: all dots, the real count');
-  assert.deepEqual(panelSide({ kind: 'habit', times: 12 }, 3), { dots: null, words: '3/12' }, 'more than eight a day: no dots');
-  assert.deepEqual(panelSide({ kind: 'habit', times: 4, paused: true }, 1), { dots: null, words: '已暂停' });
+  assert.equal(sectionCount([h(2, 3), h(4, 1), h(1, 1, true)]), '3/6');
+  assert.equal(sectionCount([h(1, 0, true)]), '', 'every habit paused: nothing to count');
+  assert.deepEqual(panelSide({ kind: 'habit', times: 4 }, 1), { ring: 0.25, words: '1/4' });
+  assert.deepEqual(panelSide({ kind: 'habit', times: 2 }, 3), { ring: 1, words: '3/2' }, 'done more than asked: a full ring, the real count');
+  assert.deepEqual(panelSide({ kind: 'habit', times: 12 }, 3), { ring: 0.25, words: '3/12' });
+  assert.deepEqual(panelSide({ kind: 'habit', times: 1 }, 1), { ring: 1, words: '' }, 'once a day: the ring says it');
+  assert.deepEqual(panelSide({ kind: 'habit', times: 4, paused: true }, 1), { ring: null, words: '已暂停' });
 });
 
 test('the panel\'s button: habits are counted only when there is nothing else, so the panel can still be opened', () => {

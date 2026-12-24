@@ -48,17 +48,20 @@ export function habitTotals(hs: readonly Pick<PanelHabit, 'type' | 'done'>[]): {
   return { done, of };
 }
 
-/** The 习惯 section's line on the panel (step 40b), all it shows folded: `习惯 · 今天 3/7`; `习惯` alone when every habit is paused. */
-export function sectionWords(hs: readonly Pick<PanelHabit, 'type' | 'done'>[]): string {
+/** What the 习惯 section's line counts (step 40b), all it shows folded: `3/7`; nothing when every habit is paused. */
+export function sectionCount(hs: readonly Pick<PanelHabit, 'type' | 'done'>[]): string {
   const t = habitTotals(hs);
-  return t.of ? `${W.habits} · ${W.todayCount(t.done, t.of)}` : W.habits;
+  return t.of ? `${t.done}/${t.of}` : '';
 }
 
-/** A habit's right end on the panel: today's count as dots and `2/4`; `已暂停` when paused (no dots). */
-export function panelSide(t: HabitType, done: number): { dots: { done: number; of: number } | null; words: string } {
-  if (t.paused) return { dots: null, words: W.paused };
-  const w = habitWords(t, done);
-  return { dots: w.dots, words: `${done}/${t.times}` };
+/**
+ * A habit on the panel (step 53): how much of today's is done, for the ring
+ * before its name (1: full; null: paused, an empty one), and its right end:
+ * `2/4`, nothing for one done once a day, which the ring says; `已暂停`.
+ */
+export function panelSide(t: HabitType, done: number): { ring: number | null; words: string } {
+  if (t.paused) return { ring: null, words: W.paused };
+  return { ring: Math.min(1, done / t.times), words: t.times === 1 ? '' : `${done}/${t.times}` };
 }
 
 /** Step 41: the bar's line under the name: when it came up, and which time today this would be (`11:02 · 今天第 3 次`). */
@@ -101,5 +104,6 @@ export const timerGo = (r: TimerRun, now: number): TimerRun => (r.since === null
 /** It stops where it is. */
 export const timerHold = (r: TimerRun, now: number): TimerRun => (r.since === null ? r : { ran: r.ran + now - r.since, since: null });
 
-/** What the bar's timer says: the seconds left, in the page's words (`1 分 30 秒`); the whole length once it is up. */
-export const timerWords = (seconds: number, left: number): string => durationWords(left > 0 ? left : seconds);
+/** What the bar's timer says (step 53): `开始 · 1 分钟` until started, `还剩 42 秒` as it runs, `1 分钟到了` once it is up. */
+export const timerWords = (seconds: number, left: number, started = true): string =>
+  !started ? W.startTimer(durationWords(seconds)) : left > 0 ? W.timeLeft(durationWords(left)) : W.timeUp(durationWords(seconds));

@@ -5,26 +5,22 @@
 // timeline instead of the items, in place, each with its own height (panel.ts
 // switches them; this draws the timeline).
 //
-// At its top, the slot under way and the minutes it has left (or the next
-// one), with the version and when it was planned at the right end: a press
-// there shows the version's note. Then the day, ‹ and › to the other days
-// with a plan (one gone by only shown), and 写一句 for the whole day, the
-// words on the whole day under it.
+// At its top, the day, ‹ and › to the other days with a plan (one gone by
+// only shown); at the right end when it was planned (a press there shows
+// the note) and 写一句 for the whole day; the words on the whole day under it.
 //
-// Then the slots, as the items are on the panel (asked for at acceptance,
-// 2026-12-19: a slot as tall as it is long read as a jumble; the times are
-// only marks, each slot as tall as what it holds). A slot is a row on the
-// panel's grid: its start where an item's tag hangs, its title where the
-// page's text starts (the main one bold, in the accent), when it ends where
-// the page's times end; 写一句 there under the pointer, as an item's. Under
-// it, on lines of their own: the habits it takes along; why it is there, as
-// an item's quote; what the user wrote on it, each a block on a thread from
-// its start, as an item's blocks (a press goes to the block). Why and the
-// words show unless folded by the chevron after the title (until the app
-// closes). The slot under way stands out on a ground of the warn colour, the
-// page's slot tag's, its start in it too, and now is a line across it,
-// between its lines, about as far down as the slot has gone by (asked for at acceptance); slots that
-// ended are grey; between slots, now is a line with its time.
+// Then the slots, each as tall as what it holds (asked for at acceptance,
+// 2026-12-19: a slot as tall as it is long read as a jumble), and at least
+// two lines: when it starts over when it ends, in a column of their own at
+// the page's left edge (step 53: the end was at the far right), then its
+// title (the main one bold); 写一句 at the right end under the pointer, as
+// an item's. Under the title, on lines of their own: the habits it takes
+// along; why it is there; what the user wrote on it, each with a dot (a
+// press goes to the block). Why and the words show unless folded by the
+// chevron after the title (until the app closes). The slot under way stands
+// on a ground that is its progress (step 53: now was a line across it that
+// ran between its words): darker from the left for what has gone by, and
+// its minutes left at the right end. Slots that ended are grey.
 //
 // Step 48: 写一句 (a slot's, or the day's) grows, under the last of its words,
 // the block it will write, as an item's does on the panel: a dot, the field,
@@ -78,22 +74,17 @@ export function underWay(slots: DaySlot[], now: string): { slot: DaySlot; left: 
   return null;
 }
 
-/** The time a slot shows: 15:40–17:10, or 23:30– when open-ended. */
-export const slotTime = (s: Pick<DaySlot, 'start' | 'end'>): string => `${s.start}–${s.end ?? ''}`;
-
 /** What the button says: the slot under way and the minutes it has left (step 53: it said 今天 76 分, which read as a score); null, just 今天, with none or an open-ended one. */
 export function buttonDay(today: DayPlan | null, now: string): { title: string; left: number } | null {
   const u = today?.plan ? underWay(today.slots, now) : null;
   return u && u.left !== null ? { title: u.slot.title, left: u.left } : null;
 }
 
-/** The top line's words: the slot under way and its minutes left, or the next one; '' when neither. */
-export function topWords(d: DayPlan, now: string): string {
-  if (!d.plan || d.day !== d.today) return '';
-  const u = underWay(d.slots, now);
-  if (u) return `${slotTime(u.slot)} ${u.slot.title}${u.left !== null ? ` · ${W.minutesLeft(u.left)}` : ''}`;
-  const next = d.slots.find((s) => minutesOf(s.start) > minutesOf(now));
-  return next ? W.next(`${slotTime(next)} ${next.title}`) : '';
+/** How much of a slot has gone by at `now`, 0 to 1 (step 53: the darker part of its ground). An open-ended slot says no end, so none. */
+export function goneOf(slots: DaySlot[], i: number, now: string): number {
+  if (slots[i]!.end === null) return 0;
+  const [a, b] = slotSpan(slots, i);
+  return Math.min(1, Math.max(0, (minutesOf(now) - a) / Math.max(1, b - a)));
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, words?: string): HTMLElementTagNameMap[K] => {
@@ -209,15 +200,10 @@ export function startDay(api: DayApi, acts: DayActs): {
     return r;
   };
   const wordRows = (said: DaySaid[]) => said.map((w) => {
-    const r = row('after', el('span', 'dot after'), [el('span', 'words', w.words)], whenOf(w.at));
+    const r = row('after', el('span', 'dot after'), [el('span', 'words', w.words)], dayOf(w.at) === shown?.day ? timeOf(w.at) : whenOf(w.at)); // the day is said above
     r.dataset.id = w.id;
     return r;
   });
-  const nowRow = (now: string) => {
-    const r = row('dnow', el('span', 'label', now), [el('span', 'dnowline')], '');
-    r.setAttribute('aria-label', W.now(now));
-    return r;
-  };
 
   const draw = () => {
     if (draft) { stale = true; return; }
@@ -227,19 +213,7 @@ export function startDay(api: DayApi, acts: DayActs): {
     const now = nowHM();
     const isToday = d.day === d.today;
     const editable = d.day >= d.today;
-    // The top line: the slot under way, the version.
-    const top = el('div', 'dtop');
-    top.append(el('span', 'dcur', topWords(d, now)));
-    if (d.plan) {
-      const v = el('span', `dver${noteOpen ? ' open' : ''}`, versionWords(d));
-      v.setAttribute('role', 'button');
-      v.title = noteOpen ? W.close : W.open;
-      v.dataset.act = 'note';
-      top.append(v);
-    }
-    root.append(top);
-    if (d.plan && noteOpen) root.append(el('div', 'quote whole dnote', d.plan.note));
-    // The day, the other days with a plan, 写一句 on the whole day.
+    // The day, the other days with a plan; when it was planned, 写一句 on the whole day.
     const nav = el('div', 'dnav');
     const i = d.days.indexOf(d.day);
     const before = i === -1 ? [...d.days].reverse().find((x) => x < d.day) : d.days[i - 1];
@@ -250,11 +224,21 @@ export function startDay(api: DayApi, acts: DayActs): {
     const nextB = button('dgo', '›', W.dayAfterThis);
     nextB.disabled = !after;
     if (after) nextB.dataset.day = after;
-    const name = dayName(d.day) + (isToday ? ` · ${W.today}` : d.day === next(d.today) ? ` · ${W.tomorrow}` : '');
-    nav.append(prev, el('span', 'dname', name), nextB);
-    if (d.plan && editable) { const b = button('act', W.say); b.dataset.act = 'say'; nav.append(b); }
+    const name = el('span', 'dname', dayName(d.day));
+    if (isToday) name.append(' ', el('span', 'near', W.today));
+    else if (d.day === next(d.today)) name.append(' ', el('span', 'near past', W.tomorrow));
+    nav.append(prev, name, nextB);
+    if (d.plan) {
+      const v = el('span', `dver${noteOpen ? ' open' : ''}`, versionWords(d));
+      v.setAttribute('role', 'button');
+      v.title = noteOpen ? W.close : W.open;
+      v.dataset.act = 'note';
+      nav.append(v);
+      if (editable) { const b = button('act', W.say); b.dataset.act = 'say'; nav.append(b); }
+    }
     root.append(nav);
     if (!d.plan) return;
+    if (noteOpen) root.append(el('div', 'quote whole dnote', d.plan.note));
     const dayWords = el('div', 'dwords');
     dayWords.append(...wordRows(d.said));
     root.append(dayWords);
@@ -262,16 +246,14 @@ export function startDay(api: DayApi, acts: DayActs): {
     const list = el('div', 'dslots');
     const m = minutesOf(now);
     const u = isToday ? underWay(d.slots, now) : null;
-    let nowShown = !isToday || u !== null;
-    let ended = -1;
     d.slots.forEach((s, k) => {
-      const [x, y] = slotSpan(d.slots, k);
-      if (!nowShown && m < x) { list.append(nowRow(now)); nowShown = true; }
+      const [, y] = slotSpan(d.slots, k);
+      const here = u?.slot === s;
       const open = !folded.has(s.slot);
-      const past = isToday && u?.slot !== s && y <= m;
-      const box = el('div', `dslot${s.main ? ' main' : ''}${u?.slot === s ? ' under' : ''}${past ? ' past' : ''}${k > 0 && x - ended >= 30 ? ' gap' : ''}`);
+      const past = isToday && !here && y <= m;
+      const box = el('div', `dslot${s.main ? ' main' : ''}${here ? ' under' : ''}${past ? ' past' : ''}`);
       box.dataset.slot = s.slot;
-      ended = y;
+      if (here) box.style.setProperty('--gone', `${Math.round(goneOf(d.slots, k, now) * 1000) / 10}%`); // CSSOM, which the CSP allows
       const t = el('span', `title${s.item ? ' linked' : ''}`, s.title);
       if (s.item) { t.dataset.item = s.item.id; t.title = s.item.title || s.title; }
       const main: HTMLElement[] = [t];
@@ -285,7 +267,10 @@ export function startDay(api: DayApi, acts: DayActs): {
         main.push(c);
         if (!open) box.classList.add('folded');
       }
-      const head = row('dhead', el('span', 'label', s.start), main, s.end === null ? '' : `–${s.end}`);
+      const times = el('span', 'label');
+      times.append(el('span', 'from', s.start));
+      if (s.end !== null) times.append(el('span', 'to', s.end));
+      const head = row('dhead', times, main, here && u.left !== null ? W.minutesLeft(u.left) : '');
       if (editable) {
         const a = el('span', 'acts');
         const w = button('act', W.say);
@@ -308,19 +293,8 @@ export function startDay(api: DayApi, acts: DayActs): {
         if (s.why) box.append(el('div', 'quote whole dwhy', s.why));
         box.append(...wordRows(s.said));
       }
-      if (u?.slot === s) {
-        // Now, inside the slot under way: between two of its lines, about as far down them as the slot
-        // has gone by, never under its title's line and never through words (put at the very spot, it
-        // struck a line through).
-        const kids = [...box.children];
-        const k = Math.min(kids.length, Math.max(1, Math.round(((m - x) / Math.max(1, y - x)) * kids.length)));
-        const line = el('div', 'dnowmark');
-        line.setAttribute('aria-label', W.now(now));
-        if (k < kids.length) box.insertBefore(line, kids[k]!); else box.append(line);
-      }
       list.append(box);
     });
-    if (!nowShown) list.append(nowRow(now));
     root.append(list);
   };
 
@@ -380,20 +354,20 @@ export function startDay(api: DayApi, acts: DayActs): {
   });
 
   api.onPlan(() => { void refresh(); });
-  // The minutes move on with the clock: the button and the top line, which slot is under way, now's line.
+  // The minutes move on with the clock: the button, which slot is under way, how far it has gone.
   setInterval(() => { say(); if (shown?.day === shown?.today && !draft) draw(); }, 30_000);
 
   out.has = has;
   out.show = show;
   out.refresh = refresh;
-  // Shown: on today when it has a plan, else tomorrow; from its top, unless now (the slot under way, or now's line) would be below two thirds of the way down: then now a third of the way down.
+  // Shown: on today when it has a plan, else tomorrow; from its top, unless the slot under way (or the next one) would be below two thirds of the way down: then now a third of the way down.
   out.opened = (list) => {
     if (!today) return;
     if (!shown || (!shown.plan && has())) {
       const want = today.days.includes(today.today) ? undefined : next(today.today);
       if (want !== undefined) { void go(want).then(() => out.opened(list)); return; }
     }
-    const at = root.querySelector<HTMLElement>('.dslot.under, .dnow') ?? root.querySelector<HTMLElement>('.dslot');
+    const at = root.querySelector<HTMLElement>('.dslot.under') ?? root.querySelector<HTMLElement>('.dslot:not(.past)');
     if (!at) return;
     const r = at.getBoundingClientRect(), l = list.getBoundingClientRect();
     const y = r.top - l.top + list.scrollTop; // from the top of what the list holds

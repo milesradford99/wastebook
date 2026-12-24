@@ -16,7 +16,7 @@ import { writeDemo } from '../demo-notes.ts';
 const skip = process.platform === 'linux' && !process.env.DISPLAY ? 'no display' : false;
 
 type Row = { depth: number; id: string | null; time: string; text: string; unsaved: boolean; struck?: true };
-type Peek = { paneBg: string; pageBg: string; paneEdge: string; button: string; buttonBox: Box | null; next: Box; pressed: boolean; topBottom: number; barBottom: number; height: number; open: boolean; paneBox: Box | null; rows: string[]; aboves: number; quotes: string[]; quoteLefts: number[]; quoteLines: { h: number; cut: boolean; share: number }[]; folds: string[]; tagWidths: number[]; tagInk: number[][]; tagOffMiddle: number[]; threads: ({ x: number; dotsX: number; top: number; bottom: number; fold?: { dx: number; dy: number; clear: boolean } } | null)[]; lineHeights: number[]; textLefts: number[]; sideRights: number[]; pageTextLeft: number | null; pageTimeRight: number | null; pageTop: number | null; firstLine: string | null; scrollY: number; caretTop: number | null; focused: boolean; caretLine: string | null; actsShown: number };
+type Peek = { paneBg: string; pageBg: string; paneEdge: string; button: string; buttonBox: Box | null; next: Box; pressed: boolean; topBottom: number; barBottom: number; height: number; open: boolean; paneBox: Box | null; rows: string[]; aboves: number; quotes: string[]; quoteLefts: number[]; quoteLines: { h: number; cut: boolean; share: number }[]; folds: string[]; marksMid: number[]; bulletMid: number | null; tagOffMiddle: number[]; threads: ({ x: number; dotsX: number; top: number; bottom: number; fold?: { dx: number; dy: number; clear: boolean } } | null)[]; lineHeights: number[]; textLefts: number[]; sideRights: number[]; pageTextLeft: number | null; pageTimeRight: number | null; pageTop: number | null; firstLine: string | null; scrollY: number; caretTop: number | null; focused: boolean; caretLine: string | null; actsShown: number };
 type Box = { top: number; bottom: number; left: number; right: number };
 type Crumb = { depth: number; time: string; text: string };
 type Bar = { whilePressed?: boolean; shown?: boolean; side?: 'above' | 'below' | null; pressed?: string[]; disabled?: string[]; selected?: string; focused?: boolean; clear?: boolean; centred?: boolean; inWindow?: boolean; underPath?: boolean };
@@ -1453,10 +1453,10 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.deepEqual((before as unknown as Top).sections, ['todos'], 'step 40b: no items, no 事项 section');
   assert.match((reviewed as unknown as Top).review ?? '', /^刚刚整理过，之后改过 1 处$/, 'how long ago the review was, how many blocks changed since (asked for after trying 0.18.3)');
   assert.ok(Math.abs((reviewed as unknown as Top).reviewOff!) <= 1, `step 40b (the user chose it): at the right end of 事项's line, ending where the times end (${(reviewed as unknown as Top).reviewOff})`);
-  type Line = { name: string; head: string; button: boolean; lineLeft: number; tagLeft: number | null; review: string | null; firstRowGap: number | null };
+  type Line = { name: string; head: string; button: boolean; lineLeft: number; dayLeft: number | null; review: string | null; firstRowGap: number | null };
   const lines = (seen as unknown as { panelSections: Line[][] }).panelSections[0]!;
-  assert.deepEqual(lines.map((l) => [l.name, l.head, l.button, l.review !== null, l.firstRowGap]), [['items', '事项 · 2', true, true, 0], ['todos', '待办 · 1', true, false, 0]], 'step 40b: 事项, then 待办, each led by its line; the review\'s words on 事项\'s');
-  for (const l of lines) assert.ok(Math.abs(l.lineLeft - l.tagLeft!) <= 0.5, `${l.name}: its words start where the tags' words start (${l.lineLeft} vs ${l.tagLeft})`);
+  assert.deepEqual(lines.map((l) => [l.name, l.head, l.button, l.review !== null, l.firstRowGap]), [['items', '事项 2', true, true, 0], ['todos', '待办 1', true, false, 0]], 'step 40b: 事项, then 待办, each led by its line; the review\'s words on 事项\'s');
+  for (const l of lines) assert.ok(Math.abs(l.lineLeft - l.dayLeft!) <= 1, `${l.name}: its words start where a day's header does on the page (step 53: ${l.lineLeft} vs ${l.dayLeft})`);
   assert.deepEqual(regions[0], regions[1], 'shown: the same regions as hidden');
   assert.deepEqual(regions[2], regions[1], 'shown again: the same');
   assert.deepEqual(regions[1]!.filter((x) => x.region === 'drag').map((x) => x.el), ['div.bar'], 'the bar is what drags the window');
@@ -1484,20 +1484,20 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.equal((before as unknown as Fit).tail, 13, 'its last row, then 12px, then its edge');
   assert.equal((before as unknown as Fit).scrolls, false);
   assert.equal(before!.rows.length, 1);
-  assert.match(before!.rows[0]!, /^待办 \| 买显示器支架 \| \d+月\d+日$/);
+  assert.match(before!.rows[0]!, /^□ \| 买显示器支架 \| \d+月\d+日$/);
   assert.ok(before!.caretTop! >= before!.topBottom, 'the line being written is in the page\'s part, below the panel');
 
   assert.deepEqual(reviewed!.rows.map((r) => r.split(' | ').slice(0, 2).join(' | ')), [
-    '事项 | 给老王报价', '○ | 跟老王说了，周五前给他报价', '● | 财务那边先要一个大概的数',
-    '事项 | 旧库升级', '○ | 让 Codex 拿旧库试一遍升级', '● | 后来的第 75 句',
-    '待办 | 买显示器支架',
-  ], 'a row a block: an item and a to-do led by a tag, an item\'s blocks by a dot (hollow where it started); three blocks: where it started and the last (step 25b); changed by itself when the review came in');
-  assert.match(reviewed!.rows[0]!, /^事项 \| 给老王报价 \| 3 天没动静$/, 'where it stands is not on the title\'s line (step 25b)');
+    '⚑ | 给老王报价', '○ | 跟老王说了，周五前给他报价', '● | 财务那边先要一个大概的数',
+    '⚑ | 旧库升级', '○ | 让 Codex 拿旧库试一遍升级', '● | 后来的第 75 句',
+    '□ | 买显示器支架',
+  ], 'a row a block: an item led by a flag, a to-do by its box, an item\'s blocks by a dot (hollow where it started); three blocks: where it started and the last (step 25b); changed by itself when the review came in');
+  assert.match(reviewed!.rows[0]!, /^⚑ \| 给老王报价 \| 3 天没动静$/, 'where it stands is not on the title\'s line (step 25b)');
   assert.match(reviewed!.rows[1]!, /^○ \| 跟老王说了，周五前给他报价 \| \d+月\d+日$/, 'where it started, and when at its right');
   const r25 = reviewed!, u25 = unfolded!;
   assert.equal(r25.aboves, 0, 'no line above a block for the blocks it sits in (step 25b: a press jumps to the page, where they are)');
   assert.deepEqual(r25.quotes, ['等财务给数', RUN_NOW], 'where each stands, under its title (step 25b)');
-  assert.deepEqual(r25.quoteLefts, [r25.pageTextLeft], 'its bar where the titles start');
+  assert.deepEqual(r25.quoteLefts, [r25.pageTextLeft], 'where the titles start');
   // Asked for after trying it: one line, at most two thirds of the row, an ellipsis; pressed, whole.
   const [short, cut] = r25.quoteLines;
   assert.deepEqual([cut!.h, short!.cut, cut!.cut], [short!.h, false, true], 'one line each; only the long one cut');
@@ -1526,30 +1526,25 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.deepEqual(r25.folds, ['展开 1 块'], 'one block between the two shown');
   assert.deepEqual(u25.folds, ['收起'], 'opened: the same place folds them again');
   assert.deepEqual(unfolded!.rows.slice(0, 4).map((r) => r.split(' | ').slice(0, 2).join(' | ')), [
-    '事项 | 给老王报价', '○ | 跟老王说了，周五前给他报价', `● | ${'财务又说' + '这个数要等下周一才能给，'.repeat(12)}`, '● | 财务那边先要一个大概的数',
+    '⚑ | 给老王报价', '○ | 跟老王说了，周五前给他报价', `● | ${'财务又说' + '这个数要等下周一才能给，'.repeat(12)}`, '● | 财务那边先要一个大概的数',
   ], 'the chevrons pressed: all its blocks, oldest first');
   assert.deepEqual(unfolded!.lineHeights, [LINE], 'opened, still a line a row');
-  assert.equal(reviewed!.tagWidths.length, 1, 'every tag one width');
+  assert.equal(reviewed!.marksMid.length, 1, `every row's mark in one column (${reviewed!.marksMid})`);
+  assert.ok(Math.abs(reviewed!.marksMid[0]! - reviewed!.bulletMid!) <= 1, `the page's bullets' (step 53: ${reviewed!.marksMid[0]} vs ${reviewed!.bulletMid})`);
   assert.equal(reviewed!.threads.length, 2);
   for (const t of [...reviewed!.threads, ...unfolded!.threads]) {
     assert.ok(t !== null, 'each item\'s blocks hang on a thread');
     const f = t!.fold;
     if (f) assert.ok(Math.abs(f.dx) <= 0.5 && Math.abs(f.dy) <= 0.5 && f.clear, `the chevrons on the thread, halfway between its first two dots, clear of both (${JSON.stringify(f)})`);
-    assert.ok(Math.abs(t.x) <= 0.5 && t.dotsX <= 0.5, `the thread and its dots under the middle of the item's tag (off by ${t.x}, ${t.dotsX})`);
-    assert.ok(t.top >= 0 && t.top <= 4, `from just under the tag (${t.top}px below it)`);
+    assert.ok(Math.abs(t.x) <= 0.5 && t.dotsX <= 0.5, `the thread and its dots under the middle of the item's flag (off by ${t.x}, ${t.dotsX})`);
+    assert.ok(t.top >= 0 && t.top <= 4, `from just under the flag (${t.top}px below it)`);
     assert.ok(Math.abs(t.bottom) <= 0.5, `to the last dot's middle (off by ${t.bottom})`);
   }
   assert.deepEqual(reviewed!.lineHeights, [LINE], 'one line a row, however long its words, as tall as a line on the page');
   // On the page's grid: text starts where the page's text starts, times end where the page's end.
   assert.deepEqual(reviewed!.textLefts, [reviewed!.pageTextLeft], 'its text starts where the page\'s text starts');
   assert.deepEqual(reviewed!.sideRights, [reviewed!.pageTimeRight], 'its times end where the page\'s times end');
-  assert.ok(reviewed!.tagOffMiddle.every((d) => d <= 0.5), `each tag in the middle of its row's line (off by ${reviewed!.tagOffMiddle})`);
-  if (process.platform === 'darwin') { // the lift in page.css is measured for PingFang
-    for (const [l, r, t, b] of reviewed!.tagInk) {
-      assert.ok(Math.abs(l! - r!) <= 0.5, `a tag's words in its middle, side to side (${l} / ${r})`);
-      assert.ok(Math.abs(t! - b!) <= 0.5, `and top to bottom, by the glyphs' ink (${t} / ${b})`);
-    }
-  }
+  assert.ok(reviewed!.tagOffMiddle.every((d) => d <= 0.5), `each mark in the middle of its row's line (off by ${reviewed!.tagOffMiddle})`);
 
   assert.equal(hidden!.open, false, 'its button hides it');
   assert.equal(hidden!.pressed, false);
@@ -1595,9 +1590,9 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.ok(Math.abs(middle!.caretTop! + 12 - mid) <= 2, `a jump puts its block in the middle of the page's part, below the panel (its line's middle at ${middle!.caretTop! + 12}, the part's at ${mid})`);
 
   assert.deepEqual(after!.rows.map((r) => r.split(' | ').slice(0, 2).join(' | ')), [
-    '事项 | 给老王报价', '○ | 跟老王说了，周五前给他报价', '● | 财务那边先要一个大概的数', // folded again (step 25b)
-    '办完 | 旧库升级', '● | Codex 跑完了',
-    '待办 | 买显示器支架',
+    '⚑ | 给老王报价', '○ | 跟老王说了，周五前给他报价', '● | 财务那边先要一个大概的数', // folded again (step 25b)
+    '✓ | 旧库升级', '● | Codex 跑完了',
+    '□ | 买显示器支架',
   ], 'judged done by the review: after the open ones, its tag says so, with the block that says so, for a few days');
   assert.equal(after!.button, '事项 1 待办 1', 'and not counted');
   assert.equal((seen as unknown as { settingsFile: { panel: boolean; panelShare: number } }).settingsFile.panel, true, 'shown, as left');
@@ -1700,14 +1695,14 @@ test('step 23: pointing at an item shows its answers; one pressed grows the bloc
   assert.deepEqual([blurredEmpty!.draft!.tag, blurredEmpty!.draftOpen], ['办完了', false], 'nothing typed, the focus gone: let go, nothing written (the database below has no answer for it)');
 
   const [later, after, back, renamed] = seen.panels;
-  const heads = (p: typeof later) => p!.rows.filter((r) => !/^[○●]/.test(r)).map((r) => r.split(' | ').slice(0, 2).join(' | '));
-  assert.deepEqual(heads(later), ['晚点 | 给老王报价', '办完 | 旧库升级'], 'put off at once, without a review');
+  const heads = (p: typeof later) => p!.rows.filter((r) => !/^[○●]/.test(r)).map((r) => [...r.split(' | ').slice(0, 2), ...r.split(' | ').slice(2).filter((x) => /^(晚点|办完|不办|不算)$/.test(x))].join(' | ')); // its mark, its title, and how it stands at its right end (step 53)
+  assert.deepEqual(heads(later), ['⚑ | 给老王报价 | 晚点', '✓ | 旧库升级 | 办完'], 'put off at once, without a review');
   assert.equal(later!.button, '晚点 1');
   assert.equal(later!.actsShown, 0, 'the pointer away: no answers showing, only how long each has been quiet');
-  assert.deepEqual(heads(after), ['事项 | 旧库升级', '办完 | 给老王报价'], 'your done: among the closed, grey, three days (decided at the review); still open: open again');
+  assert.deepEqual(heads(after), ['⚑ | 旧库升级', '✓ | 给老王报价 | 办完'], 'your done: among the closed, grey, three days (decided at the review); still open: open again');
   assert.ok(after!.rows.includes('● | 财务给了数 | 刚刚') || after!.rows.some((r) => r.startsWith('● | 财务给了数')), 'with why, as you wrote it');
-  assert.deepEqual(heads(back), ['晚点 | 给老王报价', '晚点 | 旧库升级'], 'taken back: put off again, as the answer before it says');
-  assert.deepEqual(heads(renamed), ['晚点 | 给老王报价', '晚点 | 旧库升级（第二轮）']);
+  assert.deepEqual(heads(back), ['⚑ | 给老王报价 | 晚点', '⚑ | 旧库升级 | 晚点'], 'taken back: put off again, as the answer before it says');
+  assert.deepEqual(heads(renamed), ['⚑ | 给老王报价 | 晚点', '⚑ | 旧库升级（第二轮） | 晚点']);
 
   const after2 = new Date(now + 2 * DAY);
   const md2 = `${after2.getMonth() + 1}月${after2.getDate()}日`;
@@ -1817,7 +1812,7 @@ test('steps 24 and 25: an item\'s two ends on the page, 写一句 on the panel, 
 
   const p = seen.panels[1];
   const heads = p!.rows.filter((r) => !/^[○●]/.test(r)).map((r) => r.split(' | ').slice(0, 2).join(' | '));
-  assert.deepEqual(heads, ['事项 | 给老王报价', '事项 | 下午去取快递', '晚点 | 回房东续租'], 'the panel at once: the new item shows the words it started from in its title\'s place');
+  assert.deepEqual(heads, ['⚑ | 给老王报价', '⚑ | 下午去取快递', '⚑ | 回房东续租'], 'the panel at once: the new item shows the words it started from in its title\'s place');
   assert.ok(p!.rows.includes('● | 晚上和小周吃饭，他说老王那边其实不急 | 刚刚') || p!.rows.some((r) => r.startsWith('● | 晚上和小周吃饭')), 'the block put on it, on its thread');
   assert.ok(!p!.rows.some((r) => r.startsWith('● | 财务那边先要')), 'the one taken off, off');
   const said = seen.answered as { acts: string[]; draft: { tag: string | null; placeholder: string | null; focus: string | null } | null; draftOpen: boolean }[];
@@ -1886,7 +1881,7 @@ test('step 25b: an item block\'s line, pressed, opens its card when the panel no
   assert.notEqual(old!.caret, 'item', 'the press put no caret in the item block');
   const [, reopened, went] = seen.panels;
   assert.deepEqual([reopened!.open, reopened!.found, reopened!.foundIn], [true, '旧库升级', true], '还没完: open again, the panel at it');
-  assert.ok(reopened!.rows.some((r) => r.startsWith('事项 | 旧库升级')), 'an open item again');
+  assert.ok(reopened!.rows.some((r) => r.startsWith('⚑ | 旧库升级')), 'an open item again');
   assert.deepEqual(seen.db.slice(-2), ['{item} 旧库升级', '  {not_done} '], 'written as on the panel: 还没完 under an item block at the bottom');
   assert.deepEqual([rent!.tag, rent!.title, rent!.into, rent!.button], ['并入', '交房租', '并进了「房租」', null], 'merged: where it went, nothing to open again');
   assert.deepEqual([went!.found, went!.foundIn], ['房租', true], 'its name pressed: the item it went into, on the panel');
@@ -2011,38 +2006,39 @@ test('step 40b: the panel\'s 习惯 section lists every habit, paused last; a ri
     { panelHead: 'habits', twice: true }, { panelHabits: true }, // opened and folded again before the first slide ends
     { panelHead: 'todos' }, { panelSections: true }, // asked for after trying it: every section folds
   ]);
-  type PRow = { cls: string; tag: string; words: string; dots: string; end: string; h: number; tagColor: string; tagShown: boolean; hoverShown: boolean; textLeft: number; endRight: number };
+  type PRow = { cls: string; ring: number; full: boolean; says: string | null; words: string; end: string; h: number; wordsColor: string; markShown: boolean; hoverShown: boolean; textLeft: number; endRight: number | null };
   type Section = { first: boolean; head: string; expanded: string; title: string; boxH: number; paneH: number; hidden: boolean; after: string | null; rows: PRow[] };
   type Row = { text: string; kind: string | null; count: string | null; dots: string; left: number; depth: number; unsaved: boolean };
   type Form = { name: string; sum: string; focus: string | null; inView: boolean; underLine: boolean | null; underRow: boolean | null };
-  type Line = { name: string; head: string; button: boolean; expanded: string | null; open: boolean; boxH: number; lineLeft: number; tagLeft: number | null; lineH: number; review: string | null; reviewRight: number | null; sideRight: number | null; firstRowGap: number | null };
+  type Line = { name: string; head: string; button: boolean; expanded: string | null; open: boolean; boxH: number; lineLeft: number; dayLeft: number | null; lineH: number; review: string | null; reviewRight: number | null; sideRight: number | null; firstRowGap: number | null };
   const x = seen as unknown as { panelHabits: Section[]; panelSections: Line[][]; habitViews: { rows: Row[] }[]; forms: Form[]; habitFolds: { head: number; edge: number; next: number | null }[][]; settingsFile: { panelFolded?: string[] } | null; db: string[]; logs: string[] };
   const [start, changed, unpaused, folded, twice] = x.panelHabits;
-  const words = (s: Section) => s.rows.map((r) => [r.tag, r.words, r.dots, r.end]);
-  assert.deepEqual([start!.first, start!.head, start!.expanded, start!.title, start!.hidden], [true, '习惯 · 今天 3/6', 'true', '收起', false], 'at the panel\'s top, open: its line counts the habits not paused');
-  assert.deepEqual(words(start!), [['习惯', '远眺 20 秒', '●●○○', '2/4'], ['习惯', '站起来走一圈', '●○', '1/2'], ['习惯', '倒完水，提肛', '', '已暂停']], 'as written, paused last');
+  const words = (s: Section) => s.rows.map((r) => [r.words, Math.round(r.ring * 100), r.end]);
+  assert.deepEqual([start!.first, start!.head, start!.expanded, start!.title, start!.hidden], [true, '习惯 3/6', 'true', '收起', false], 'at the panel\'s top, open: its line counts the habits not paused');
+  assert.deepEqual(words(start!), [['远眺 20 秒', 50, '2/4'], ['站起来走一圈', 50, '1/2'], ['倒完水，提肛', 0, '已暂停']], 'as written, paused last; a ring as full as today is done');
   assert.deepEqual(start!.rows.map((r) => [r.cls, r.h]), [['row habit', LINE], ['row habit', LINE], ['row habit paused', LINE]], 'a line a row');
-  assert.notEqual(start!.rows[2]!.tagColor, start!.rows[0]!.tagColor, 'paused: its tag grey');
-  assert.deepEqual(start!.rows.map((r) => [r.tagShown, r.hoverShown]), [[true, true], [true, true], [true, true]], 'the box that folds them does not cut their tags, or the ground under the pointer (found in the screenshot)');
-  // Asked for after trying it: each section led by its line at the tags' left edge, 待办 too.
+  assert.notEqual(start!.rows[2]!.wordsColor, start!.rows[0]!.wordsColor, 'paused: grey');
+  assert.deepEqual(start!.rows.map((r) => r.says), ['今天 2/4', '今天 1/2', null], 'the ring, read out');
+  assert.deepEqual(start!.rows.map((r) => [r.markShown, r.hoverShown]), [[true, true], [true, true], [true, true]], 'the box that folds them does not cut their marks, or the ground under the pointer (found in the screenshot)');
+  // Asked for after trying it: each section led by its line, 待办 too; step 53: at the page's left edge.
   const [lines, linesAfter] = x.panelSections;
-  assert.deepEqual(lines!.map((l) => [l.name, l.head, l.button, l.expanded, l.lineH, l.firstRowGap]), [['habits', '习惯 · 今天 3/6', true, 'true', LINE, 0], ['todos', '待办 · 1', true, 'true', LINE, 0]], 'a line each, a row high, its first row right under it');
-  for (const l of lines!) assert.ok(Math.abs(l.lineLeft - l.tagLeft!) <= 0.5, `${l.name}: its words start where the tags' words start (${l.lineLeft} vs ${l.tagLeft}; by the tags' box they read off, asked for after trying it)`);
+  assert.deepEqual(lines!.map((l) => [l.name, l.head, l.button, l.expanded, l.lineH, l.firstRowGap]), [['habits', '习惯 3/6', true, 'true', LINE, 0], ['todos', '待办 1', true, 'true', LINE, 0]], 'a line each, a row high, its first row right under it');
+  for (const l of lines!) assert.ok(Math.abs(l.lineLeft - l.dayLeft!) <= 1, `${l.name}: its words start where a day's header does (${l.lineLeft} vs ${l.dayLeft})`);
   const page0 = x.habitViews[0]!.rows;
   assert.ok(!page0.some((r) => r.text === '远眺 20 秒'), 'the habit set long ago is not on the page');
   const top = page0.find((r) => r.text === '下午和财务对了数')!;
   assert.ok(start!.rows.every((r) => Math.abs(r.textLeft - top.left) <= 1), `its words start where the page's do (${start!.rows.map((r) => r.textLeft)} vs ${top.left})`);
   assert.deepEqual([x.forms[0]!.name, x.forms[0]!.sum, x.forms[0]!.focus, x.forms[0]!.inView, x.forms[0]!.underLine, x.forms[0]!.underRow], ['远眺 20 秒', '每天 4 次 · 每次 20 秒', 'form', true, null, true], 'its form opens under its row, though not on the page');
-  assert.deepEqual(words(changed!)[0], ['习惯', '远眺 20 秒', '●●○○○○', '2/6'], 'changed, and the panel shows it at once');
-  assert.equal(changed!.head, '习惯 · 今天 3/8');
+  assert.deepEqual(words(changed!)[0], ['远眺 20 秒', 33, '2/6'], 'changed, and the panel shows it at once');
+  assert.equal(changed!.head, '习惯 3/8');
   assert.ok(!x.habitViews[1]!.rows.some((r) => r.text === '远眺 20 秒'), 'still not on the page: nothing was loaded to change it');
-  assert.deepEqual(words(unpaused!).map((r) => r[1]), ['远眺 20 秒', '倒完水，提肛', '站起来走一圈'], 'not paused: as written among the others');
-  assert.deepEqual(words(unpaused!)[1], ['习惯', '倒完水，提肛', '○', '0/1']);
+  assert.deepEqual(words(unpaused!).map((r) => r[0]), ['远眺 20 秒', '倒完水，提肛', '站起来走一圈'], 'not paused: as written among the others');
+  assert.deepEqual(words(unpaused!)[1], ['倒完水，提肛', 0, ''], 'once a day: the ring says it, no 0/1 (step 53)');
   const there = x.habitViews[2]!.rows.find((r) => r.text === '远眺 20 秒' && r.kind === 'habit');
   assert.equal(there?.count, '今天 2/6 · 每天 6 次 · 每次 20 秒', 'scrolled to: on the page, as main wrote it');
   const mirrored = x.habitViews[3]!.rows.find((r) => r.text === '远眺 20 秒' && r.kind === 'habit')!;
   assert.deepEqual([mirrored.count, mirrored.unsaved], ['今天 2/6 · 每天 6 次 · 每次 20 秒 · 每次做 10', false], 'changed from the panel while on the page: shown there at once, nothing left to save');
-  assert.deepEqual([folded!.head, folded!.expanded, folded!.title, folded!.boxH], ['习惯 · 今天 3/9', 'false', '展开', 0], 'folded: its line only');
+  assert.deepEqual([folded!.head, folded!.expanded, folded!.title, folded!.boxH], ['习惯 3/9', 'false', '展开', 0], 'folded: its line only');
   assert.ok(Math.abs(folded!.paneH - (unpaused!.paneH - unpaused!.boxH)) <= 1, `and the panel as tall as what it holds: shorter by the rows folded away (${unpaused!.paneH} - ${unpaused!.boxH} → ${folded!.paneH})`);
   const frames = x.habitFolds[0]!;
   assert.ok(frames.length >= 3, `it slides (${frames.length} frames)`);
@@ -2092,16 +2088,16 @@ test('step 41: the habit bar: a press on a habit (on the panel, or after its wor
     { hcount: '倒完水，提肛 30 次' }, { caret: -1, at: 'end' }, { key: 'Enter' }, { type: '刚写完这句' }, { habitBar: { press: '做了' } }, // Enter after the last log (no words of its own): a new line; typed, not saved yet, then 做了
     { wait: 900 }, { habitsSeen: true },
     // Step 42 (at acceptance): the timer waits for 开始, and runs only while the app is in front.
-    { panelLine: '远眺 20 秒' }, { wait: 1300 }, { habitBar: { press: '开始' } }, { wait: 2300 }, { habitBar: { away: true } }, { habitBar: {} }, { wait: 2200 },
+    { panelLine: '远眺 20 秒' }, { wait: 1300 }, { habitBar: { press: '开始 · 20 秒' } }, { wait: 2300 }, { habitBar: { away: true } }, { habitBar: {} }, { wait: 2200 },
     { habitBar: { back: true } }, { wait: 1300 }, { habitBar: { press: '这次不做' } },
   ]);
-  type Bar = { habit: string; name: string; tag: string; when: string; timer: string | null; week: string; dayNames: string; today: string | null; running: boolean; up: boolean; hasFocus: boolean; amount: string | null; words: string; placeholder: string; buttons: string[]; bottom: number; height: number; left: number; right: number; win: { w: number; h: number }; lineH: number; nameLeft: number; pageLeft: number | null; weeksRight: number; pageRight: number | null; lineLeft: number; lineRight: number; lineFont: string; pageFont: string | null; doneRight: number; goLeft: number | null; buttonHeights: number[]; amountMid: number | null; wordsMid: number; foot: string; caretBottom: number | null; barTop: number; focus: string | null; railBottom: number | null };
+  type Bar = { habit: string; name: string; tag: string | null; when: string; timer: string | null; gone: number | null; week: string; dayNames: string; today: string | null; running: boolean; up: boolean; hasFocus: boolean; amount: string | null; words: string; placeholder: string; buttons: string[]; bottom: number; height: number; left: number; right: number; win: { w: number; h: number }; lineH: number; nameLeft: number; pageLeft: number | null; weeksRight: number; pageRight: number | null; lineLeft: number; lineRight: number; lineFont: string; pageFont: string | null; doneRight: number; goLeft: number | null; buttonHeights: number[]; amountMid: number | null; wordsMid: number; foot: string; caretBottom: number | null; barTop: number; focus: string | null; railBottom: number | null };
   type Row = { text: string; kind: string | null; log: string | null; count: string | null; depth: number; unsaved: boolean };
   type PRow = { words: string; end: string };
   const x = seen as unknown as { habitBars: (Bar | null)[]; habitViews: { rows: Row[] }[]; panelHabits: { head: string; rows: PRow[] }[]; db: string[]; logs: string[] };
   const [up, written, , tapped, , gone, water1, , closed, , bad, other] = x.habitBars;
   assert.ok(up, 'a press on its row on the panel brings it up');
-  assert.deepEqual([up!.name, up!.tag, up!.timer, up!.amount, up!.words, up!.placeholder, up!.buttons], ['远眺 20 秒', 'tag habit-tag:习惯', '20 秒', null, '', '', ['开始', '这次不做', '做了']], 'its name, the timer and its 开始 (no count box: it has no usual count), an empty box for the words, two buttons');
+  assert.deepEqual([up!.name, up!.tag, up!.timer, up!.gone, up!.amount, up!.words, up!.placeholder, up!.buttons], ['远眺 20 秒', null, '开始 · 20 秒', 0, null, '', '', ['开始 · 20 秒', '这次不做', '做了']], 'its name, no tag, the timer waiting to be pressed (no count box: it has no usual count), an empty box for the words, two buttons');
   assert.match(up!.when, /^\d\d:\d\d · 今天第 2 次$/);
   // Step 42 (at acceptance): this week, Monday first, each day under its name; today marked.
   const at = (new Date().getDay() + 6) % 7;
@@ -2117,7 +2113,7 @@ test('step 41: the habit bar: a press on a habit (on the panel, or after its wor
   assert.ok(Math.abs(up!.lineLeft - up!.pageLeft!) <= 1 && Math.abs(up!.lineRight - up!.pageRight!) <= 1, `the log's line spans the page's words: ${up!.lineLeft}–${up!.lineRight} vs ${up!.pageLeft}–${up!.pageRight}`);
   assert.equal(up!.lineFont, up!.pageFont, 'at the page\'s size');
   assert.equal(up!.doneRight, up!.pageRight, '做了 ends where the page\'s times end');
-  assert.ok(up!.goLeft !== null && Math.abs(up!.goLeft - up!.pageLeft!) <= 1, `开始 starts where the page's words start (${up!.goLeft} vs ${up!.pageLeft})`);
+  assert.ok(up!.goLeft !== null && Math.abs(up!.goLeft - up!.pageLeft!) <= 1, `the timer starts where the page's words start (${up!.goLeft} vs ${up!.pageLeft})`);
   assert.equal(up!.buttonHeights.length, 1, `every button one height (${up!.buttonHeights})`);
   assert.equal(up!.foot, `${up!.height}px`, 'the page knows how much it takes');
   assert.equal(up!.focus, 'page', 'the caret stays in the page');
@@ -2151,14 +2147,15 @@ test('step 41: the habit bar: a press on a habit (on the panel, or after its wor
   void water;
   // Step 42 (at acceptance): the timer.
   const [idle, ran, held, back, still] = x.habitBars.slice(13) as Bar[];
-  assert.deepEqual([idle!.name, idle!.timer, idle!.running], ['远眺 20 秒', '20 秒', false], `not a second gone before 开始, 1.3 s after it came up (${idle!.timer})`);
+  assert.deepEqual([idle!.name, idle!.timer, idle!.running], ['远眺 20 秒', '开始 · 20 秒', false], `not a second gone before 开始, 1.3 s after it came up (${idle!.timer})`);
   assert.ok(ran!.hasFocus, 'the window has the focus (else nothing below says anything)');
-  assert.deepEqual([ran!.running, ran!.buttons.includes('开始')], [true, false], '开始: it runs, and 开始 goes');
-  assert.ok(['18 秒', '17 秒'].includes(ran!.timer!), `2.3 s on: two seconds gone, three if the page was slow (${ran!.timer})`);
+  assert.deepEqual([ran!.running, ran!.buttons], [true, ['这次不做', '做了']], 'pressed: it runs, nothing more to press on it');
+  assert.ok(['还剩 18 秒', '还剩 17 秒'].includes(ran!.timer!), `2.3 s on: two seconds gone, three if the page was slow (${ran!.timer})`);
+  assert.ok(ran!.gone! > 0.05 && ran!.gone! < 0.25, `its ground filled as far as it has gone (${ran!.gone})`);
   assert.deepEqual([held!.running, back!.running], [false, false], 'away: it holds');
   assert.equal(back!.timer, held!.timer, `2.2 s away: not a second gone (${held!.timer} → ${back!.timer})`);
   assert.equal(still!.running, true, 'back: it goes on');
-  assert.ok(Number(still!.timer!.replace(' 秒', '')) < Number(back!.timer!.replace(' 秒', '')), `and counts down again (${back!.timer} → ${still!.timer})`);
+  assert.ok(Number(still!.timer!.match(/\d+/)![0]) < Number(back!.timer!.match(/\d+/)![0]), `and counts down again (${back!.timer} → ${still!.timer})`);
   assert.deepEqual(x.logs.filter((l) => /^(error|warning)/.test(l)), []);
 });
 
@@ -2192,13 +2189,13 @@ test('step 42: reminders: the bar comes up by itself, for the habit with the mos
   assert.deepEqual(first!.buttons, ['15 分钟后', '这次不做', '做了'], 'three buttons on a reminder\'s');
   assert.equal(first!.focus, 'page', 'the caret stays in the page');
   assert.equal(second!.name, '远眺 20 秒', 'not the same one twice: the other');
-  assert.deepEqual(second!.buttons, ['开始', '15 分钟后', '这次不做', '做了'], 'its timer waits for 开始');
-  assert.deepEqual([reloaded!.timer, reloaded!.running], ['20 秒', false], 'a reminder\'s timer does not run by itself (step 42, at acceptance)');
+  assert.deepEqual(second!.buttons, ['开始 · 20 秒', '15 分钟后', '这次不做', '做了'], 'its timer waits for 开始');
+  assert.deepEqual([reloaded!.timer, reloaded!.running], ['开始 · 20 秒', false], 'a reminder\'s timer does not run by itself (step 42, at acceptance)');
   assert.equal(again!.name, '远眺 20 秒', '15 分钟后 brings the same one');
   assert.equal(reloaded!.nudge, again!.nudge, 'a page loaded again while one is up gets it again');
   assert.equal(fourth!.name, '倒完水，提肛 30 次', 'never the last one twice, and the paused one never');
   assert.equal(mine!.nudge, null, 'a bar the user opens is theirs');
-  assert.deepEqual(mine!.buttons, ['开始', '这次不做', '做了'], 'and has no 15 分钟后');
+  assert.deepEqual(mine!.buttons, ['开始 · 20 秒', '这次不做', '做了'], 'and has no 15 分钟后');
   assert.equal(x.raised, 4, 'each reminder brought the window up');
   assert.deepEqual(x.nudges, [
     'shown 倒完水，提肛 30 次', 'done 倒完水，提肛 30 次 reminder',
@@ -2213,7 +2210,7 @@ test('step 42: reminders: the bar comes up by itself, for the habit with the mos
   assert.match(rows.at(-1)!.text, /提醒了才喝/);
 });
 
-test('steps 47 and 48: 今天 shows the day\'s timeline in the panel\'s place and back to 事项, each its own; slots as rows, as tall as what they hold, why shown and folded by its chevron; a habit pressed opens the habit bar, 做了 there ticks it; 写一句 writes a slot block at the bottom with the words under it, shown under the slot', { skip }, async () => {
+test('steps 47 and 48: 今天 shows the day\'s timeline in the panel\'s place and back to 事项, each its own; slots as rows, as tall as what they hold, why shown and folded by its chevron; the one under way on a ground that is its progress; a habit pressed opens the habit bar, 做了 there ticks it; 写一句 writes a slot block at the bottom with the words under it, shown under the slot', { skip }, async () => {
   const { db, store } = scratch();
   // A zone where it is about noon now, so the slots stand round now whenever the test runs.
   const off = 12 - new Date().getUTCHours();
@@ -2234,18 +2231,19 @@ test('steps 47 and 48: 今天 shows the day\'s timeline in the panel\'s place an
   const width = `document.querySelector('.daybtn').getBoundingClientRect().width`;
   const state = `(() => { const pane = document.querySelector('.pane'); const day = document.querySelector('.pane .dayview'); const rows = document.querySelector('.pane .rows');
     return { pane: pane.hidden ? 0 : pane.getBoundingClientRect().height, day: !day.hidden, rows: !rows.hidden, dayPressed: document.querySelector('.daybtn').getAttribute('aria-pressed'), itemsPressed: document.querySelector('.tool.count.itemsbtn').getAttribute('aria-pressed'),
-      top: document.querySelector('.dcur')?.textContent ?? null, button: document.querySelector('.daybtn').textContent }; })()`;
-  const lines = `(() => { const t = document.querySelector('.dcur').getBoundingClientRect(); const l = document.querySelector('.block:not(.stub) > .line').getBoundingClientRect();
+      day1: document.querySelector('.dnav')?.textContent ?? null, button: document.querySelector('.daybtn').textContent }; })()`;
+  const lines = `(() => { const l = document.querySelector('.block:not(.stub) > .line').getBoundingClientRect();
     const slot = document.querySelector('.dslot'); const head = slot.querySelector('.dhead').getBoundingClientRect(); const title = slot.querySelector('.title').getBoundingClientRect();
     const habits = slot.querySelector('.dhabits').getBoundingClientRect(); const why = slot.querySelector('.dwhy').getBoundingClientRect(); const list = document.querySelector('.pane .list').getBoundingClientRect();
     const under = document.querySelector('.dslot.under');
     const ink = (e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().left; };
-    const time = ink(slot.querySelector('.dhead .label')); const underTime = ink(under.querySelector('.dhead .label'));
-    return { textLeft: Math.round(ink(document.querySelector('.dcur')) - time), timesEdge: [Math.round(underTime - time)], titleLeft: Math.round(title.left - l.left), headHeight: Math.round(head.height), lineHeight: Math.round(l.height),
+    const from = slot.querySelector('.from').getBoundingClientRect(), to = slot.querySelector('.to').getBoundingClientRect(); const column = document.querySelector('main h2').getBoundingClientRect().left;
+    return { timesEdge: [...new Set([...document.querySelectorAll('.dhead .from, .dhead .to')].map((x) => Math.round(x.getBoundingClientRect().left - column)))], toUnder: to.top >= from.bottom - 1, titleRight: title.left - ink(slot.querySelector('.from')) > 32,
+      titles: new Set([...document.querySelectorAll('.dslot .title, .dhabits, .dwhy')].map((x) => Math.round(x.getBoundingClientRect().left))).size, twoLines: [...document.querySelectorAll('.dslot')].every((x) => x.getBoundingClientRect().bottom >= x.querySelector('.dhead .label').lastChild.getBoundingClientRect().bottom), headHeight: Math.round(head.height), lineHeight: Math.round(l.height),
       habitsBelow: habits.top >= head.bottom - 1, whyBelow: why.top >= habits.bottom - 1, why: [...document.querySelectorAll('.dwhy')].map((x) => x.textContent),
-      starts: [...document.querySelectorAll('.dhead .label')].map((x) => x.textContent), under: under?.querySelector('.label').textContent ?? null,
+      times: [...document.querySelectorAll('.dhead .label')].map((x) => [...x.children].map((y) => y.textContent).join('–')), under: under?.querySelector('.from').textContent ?? null, left: under?.querySelector('.dhead .side').textContent ?? null, gone: under ? parseFloat(under.style.getPropertyValue('--gone')) : null, lines: document.querySelectorAll('.dnowmark, .dnow, .dtop').length,
       underIn: !!under && under.getBoundingClientRect().top >= list.top && under.getBoundingClientRect().bottom <= list.bottom,
-      nowMark: !!under && !!under.querySelector(':scope > .dnowmark') && under.firstElementChild?.classList.contains('dhead') && getComputedStyle(under, '::after').content !== 'none' }; })()`;
+      ground: under ? getComputedStyle(under, '::after').backgroundImage : null }; })()`;
   const whyShown = `!!document.querySelector('.dslot.under .dwhy')`;
   const seen = await open(db, [
     { read: width },
@@ -2270,18 +2268,20 @@ test('steps 47 and 48: 今天 shows the day\'s timeline in the panel\'s place an
   assert.ok(Math.abs(w0 - w1) <= 1, `as wide as its words, whichever view shows (step 53: ${w0}, ${w1})`);
   assert.deepEqual([inDay.day, inDay.rows, inDay.dayPressed, inDay.itemsPressed], [true, false, 'true', 'false'], '今天: the timeline in the panel\'s place');
   assert.match(String(inDay.button), /^改简历剩\d+分$/, 'in a slot: what it is and its minutes left');
-  assert.match(String(inDay.top), /^10:00–13:30 改简历 · 还剩 \d+ 分钟$/);
+  assert.match(String(inDay.day1), /^‹\d+月\d+日 周. 今天›\d\d:\d\d 排写一句$/, 'its top line: the day, when it was planned (step 53: what is under way is not said again there)');
   assert.ok(Number(inDay.pane) > LINE, 'it shows');
-  assert.equal(geo.textLeft, 0, 'its top line starts where the times start (asked for at acceptance)');
-  assert.deepEqual(geo.timesEdge, [0], 'a time on its ground (now) starts where the others do');
-  assert.equal(geo.titleLeft, 0, 'its slots\' titles start where the page\'s text starts');
+  assert.deepEqual(geo.timesEdge, [0], 'every time, starts and ends, where a day\'s header starts on the page');
+  assert.deepEqual([geo.toUnder, geo.titleRight, geo.titles, geo.twoLines], [true, true, 1, true], 'an end under its start, the title after them, what the slot holds on the title\'s edge; a slot tall enough for both times');
   assert.equal(geo.headHeight, geo.lineHeight, 'a slot\'s line is a page line, however long the slot');
   assert.deepEqual([geo.habitsBelow, geo.whyBelow], [true, true], 'the habits on a line of their own, why under them');
   assert.deepEqual(geo.why, ['周五前要交', '饭点', '每天半小时'], 'why shows without a press');
-  assert.deepEqual(geo.starts, ['10:00', '13:30', '15:00'], 'each slot\'s start where a tag hangs');
+  assert.deepEqual(geo.times, ['10:00–13:30', '13:30–14:00', '15:00–16:00'], 'each slot\'s start over its end');
   assert.equal(geo.under, '10:00', 'the slot under way');
   assert.ok(geo.underIn, 'in sight');
-  assert.equal(geo.nowMark, true, 'on its own ground, now a line in it, below its title\'s line');
+const past = 210 - Number(String(geo.left).match(/^还剩 (\d+) 分钟$/)![1]);
+  assert.ok(Math.abs(Number(geo.gone) - past / 2.1) <= 0.5, `its ground is how far it has gone: ${past} of 210 minutes (${geo.gone}%)`);
+  assert.match(String(geo.ground), /^linear-gradient\(to right/);
+  assert.equal(geo.lines, 0, 'no line for now (step 53)');
   assert.deepEqual([inItems.day, inItems.rows, inItems.dayPressed, inItems.itemsPressed], [false, true, 'false', 'true'], '事项: the items, in the same place');
   assert.equal(hidden.pane, 0, '事项 again: hidden');
   assert.deepEqual([back.day, back.dayPressed], [true, 'true'], '今天 again: the timeline');
@@ -2322,7 +2322,7 @@ test('the language: notes that were there stay Chinese; English loads the page a
     { key: 'Escape' },
     { menu: ['View', 'Theme', 'Bear'] }, { wait: 100 },
     { read: `[document.documentElement.dataset.theme, /[\\u4e00-\\u9fff]/.test([...document.querySelectorAll('button')].map((b) => b.title + b.textContent).join('').replace('中文', ''))]` },
-    { read: `(() => { const wide = [...document.querySelectorAll('.pane .label, .habit-bar .tag')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent); return wide; })()` },
+    { read: `(() => { const wide = [...document.querySelectorAll('.pane .side, .pane .shead, .habit-bar button')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent); return wide; })()` },
   ]) as Seen & { reads: unknown[][]; settingsFile: { language: string } };
   const [zh, en, box, bear, wide] = seen.reads;
   assert.deepEqual([zh![0], zh![1], zh![3]], ['zh-CN', '设置', '日期']);
@@ -2331,7 +2331,7 @@ test('the language: notes that were there stay Chinese; English loads the page a
   assert.match(String(en![2]), /Today 0\/3 · 3× a day/);
   assert.deepEqual(box!.slice(0, 2), [false, 'true'], 'the settings open again where they were pressed');
   assert.match(String(box![2]), /^Appearance,Language,Theme,Time zone,Agent skill/);
-  assert.match(String(box![3]), /^Habits · Today 0\/3/);
+  assert.match(String(box![3]), /^Habits 0\/3/);
   assert.deepEqual(bear, ['bear', false], 'the menu is in English; no button says anything in Chinese');
   assert.deepEqual(wide, [], 'every tag holds its word');
   assert.equal(seen.settingsFile.language, 'en');
