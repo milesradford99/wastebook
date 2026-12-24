@@ -11,7 +11,7 @@
   },
   "scripts": {
     "check": "node scripts/check.ts",
-    "test": "node --test --test-reporter=spec 'packages/*/test/**/!(window).test.ts' 'scripts/*.test.ts'",
+    "test": "node --test --test-reporter=spec \"packages/*/test/**/!(window).test.ts\" \"scripts/*.test.ts\"",
     "test:window": "node --test --test-reporter=spec packages/desktop/test/window.test.ts",
     "typecheck": "tsc -p . && tsc -p packages/desktop/src/renderer",
     "wb": "node packages/cli/src/main.ts",

@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Store, handIn, handInPlan, lastLseq, plainText, text, uuidv7, respond, comment, markHabit, type HandIn } from '@wastebook/core';
 
 // These open the real Electron window on a scratch database and act on it
@@ -35,11 +36,11 @@ let built = false;
 async function open(db: string, actions: unknown[] = [], lateSaves = 0, nudges?: object): Promise<Seen> {
   if (!built) {
     const { build } = await import('vite'); // the page the window loads is Vite's output
-    await build({ configFile: new URL('../vite.config.ts', import.meta.url).pathname, logLevel: 'warn' });
+    await build({ configFile: fileURLToPath(new URL('../vite.config.ts', import.meta.url)), logLevel: 'warn' });
     built = true;
   }
   const electron = createRequire(import.meta.url)('electron') as string; // the path to the Electron binary
-  const smoke = new URL('./smoke-main.ts', import.meta.url).pathname;
+  const smoke = fileURLToPath(new URL('./smoke-main.ts', import.meta.url));
   const out = execFileSync(electron, [smoke], {
     env: { ...process.env, WASTEBOOK_DB: db, WASTEBOOK_ACTIONS: JSON.stringify(actions), WASTEBOOK_LATE_SAVES: String(lateSaves), ...(nudges ? { WASTEBOOK_NUDGES: JSON.stringify(nudges) } : {}) },
     encoding: 'utf8',
@@ -523,7 +524,7 @@ test('in development the window loads the page from Vite\'s server; when the pag
   for (let i = 0; i < 5; i++) store.add(text(`第 ${i} 句`), { now: at(6, 9, i) });
   store.close();
   const { createServer } = await import('vite');
-  const server = await createServer({ configFile: new URL('../vite.config.ts', import.meta.url).pathname, logLevel: 'warn', server: { port: 0 } });
+  const server = await createServer({ configFile: fileURLToPath(new URL('../vite.config.ts', import.meta.url)), logLevel: 'warn', server: { port: 0 } });
   await server.listen();
   try {
     const url = server.resolvedUrls!.local[0]!;
@@ -532,7 +533,7 @@ test('in development the window loads the page from Vite\'s server; when the pag
     const actions = [{ caret: 4, at: 'end' }, { type: '，刷新前刚打的' }, { serverReload: true },
       { navigate: 'https://example.com/' }, { navigate: `${url}other.html` }]; // the one allowed navigation is the reload
     const electron = createRequire(import.meta.url)('electron') as string;
-    const child = spawn(electron, [new URL('./smoke-main.ts', import.meta.url).pathname], {
+    const child = spawn(electron, [fileURLToPath(new URL('./smoke-main.ts', import.meta.url))], {
       env: { ...process.env, WASTEBOOK_DB: db, WASTEBOOK_DEV_URL: url, WASTEBOOK_ACTIONS: JSON.stringify(actions) },
     });
     let out = '';

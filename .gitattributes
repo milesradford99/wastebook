@@ -1,0 +1,2 @@
+# The same bytes on every computer: Windows would otherwise check files out with \r\n.
+* text=auto eol=lf

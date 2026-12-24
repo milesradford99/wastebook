@@ -1,6 +1,8 @@
 name: Package
 
-# Apart from CI: GitHub has few Macs to lend, and a wait for one says nothing about the code.
+# The app for each system, made on it and opened there; what a release holds is
+# what these jobs keep. Apart from CI: GitHub has few Macs to lend, and a wait
+# for one says nothing about the code.
 # A change to documents and pictures alone runs nothing here: no test reads
 # them (npm run check looks at their links).
 on:
@@ -15,10 +17,10 @@ permissions:
   contents: read
 
 jobs:
-  # The README's own install steps, on a Mac with nothing kept from before
-  # (no npm or Electron cache): this is what someone new runs. Then the wb
-  # inside the app writes and reads a scratch database.
-  package:
+  # The README's own install steps, with nothing kept from before (no npm or
+  # Electron cache): this is what someone new runs. Then the app is opened and
+  # used (scripts/try-package.ts).
+  mac:
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -29,12 +31,65 @@ jobs:
         with:
           node-version: 24
       - run: npm install
-      - run: npm run package
-      - name: The packaged wb runs
-        env:
-          WASTEBOOK_DB: ${{ runner.temp }}/try.db
-          ELECTRON_RUN_AS_NODE: '1'
-        run: |
+      - run: npm run package -- mac-arm64 mac-x64
+      - run: |
           app=packages/desktop/dist/Wastebook.app/Contents
-          "$app/MacOS/Wastebook" "$app/Resources/app/wb.mjs" add "packaged"
-          "$app/MacOS/Wastebook" "$app/Resources/app/wb.mjs" tail | grep packaged
+          node scripts/try-package.ts "$app/MacOS/Wastebook" "$app/Resources/app/wb.mjs" packages/desktop/dist/mac.png
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac
+          path: |
+            packages/desktop/dist/Wastebook-*
+            packages/desktop/dist/*.png
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm install
+      - run: npm run package
+      # As it is used: unpacked from the .zip, into a folder with a space and Chinese in its name.
+      - shell: pwsh
+        run: |
+          $to = "$env:RUNNER_TEMP\流水账 app"
+          Expand-Archive (Get-Item packages/desktop/dist/Wastebook-*-win-x64.zip) $to
+          node scripts/try-package.ts "$to\Wastebook\Wastebook.exe" "$to\Wastebook\resources\app\wb.mjs" packages/desktop/dist/windows.png
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: |
+            packages/desktop/dist/Wastebook-*
+            packages/desktop/dist/*.png
+
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm install
+      - run: npm run package
+      # Installed from the .deb, with Chromium's sandbox on.
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb fonts-noto-cjk ./packages/desktop/dist/Wastebook-*-linux-x64.deb
+          xvfb-run -a -s "-screen 0 1600x1200x24" node scripts/try-package.ts /opt/Wastebook/wastebook /opt/Wastebook/resources/app/wb.mjs packages/desktop/dist/linux.png
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: |
+            packages/desktop/dist/Wastebook-*
+            packages/desktop/dist/*.png

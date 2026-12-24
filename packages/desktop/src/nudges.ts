@@ -108,6 +108,9 @@ function stillOpen(store: Store, id: string, now: number): boolean {
   return habitsOn(store, today).some(({ block, done }) => block.id === id && (block.props as { paused?: true }).paused !== true && done < (block.props as { times: number }).times);
 }
 
+/** Off macOS: no key or mouse for this many seconds, and nobody is there. */
+export const IDLE_AWAY = 600;
+
 /** `pmset -g`'s display sleep, in seconds (its minutes; 0 is never): null when it does not say. */
 export function displaySleep(pmset: string): number | null {
   const m = /^\s*displaysleep\s+(\d+)/m.exec(pmset);
@@ -118,10 +121,12 @@ export function displaySleep(pmset: string): number | null {
  * Whether the screen is locked or asleep (ADR 0006 decision 5). Locked the
  * system says; asleep it does not, so: no key or mouse for as long as the
  * display is set to sleep after (`pmset`, read each time: it differs on
- * battery). A display that never sleeps is only ever locked.
+ * battery). A display that never sleeps is only ever locked. Windows and
+ * Linux have no one answer to when the display sleeps: IDLE_AWAY there.
  */
-export function screenAway(idle: { state(threshold: number): string; seconds(): number }): Promise<boolean> {
+export function screenAway(idle: { state(threshold: number): string; seconds(): number }, platform: string = process.platform): Promise<boolean> {
   if (idle.state(1) === 'locked') return Promise.resolve(true);
+  if (platform !== 'darwin') return Promise.resolve(idle.seconds() >= IDLE_AWAY);
   return new Promise((done) => {
     execFile('/usr/bin/pmset', ['-g'], { timeout: 2000 }, (err, out) => {
       const sleep = err ? null : displaySleep(out);

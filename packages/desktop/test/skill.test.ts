@@ -6,11 +6,12 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Store, text } from '@wastebook/core';
 import { appOf, installSkill, parseAgent, skillFolders, skillStatus, type SkillSource } from '../src/skill.ts';
 import { AGENTS } from '../src/rows.ts';
 
-const wbSource = new URL('../../cli/src/main.ts', import.meta.url).pathname;
+const wbSource = fileURLToPath(new URL('../../cli/src/main.ts', import.meta.url));
 
 function setup(dbDir = 'data'): SkillSource & { root: string } {
   const root = mkdtempSync(join(tmpdir(), 'wb-skill-'));

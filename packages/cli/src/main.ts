@@ -7,13 +7,12 @@
 // The database file is WASTEBOOK_DB; without it, .local/dev.db in this repo,
 // or, run from the packaged app, where the app keeps it.
 import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { longRefs, MIN_REF } from './refs.ts';
 import { readHandIn } from './hand-in.ts';
 import { readPlan } from './plan-hand-in.ts';
-import { Store, ConflictError, CycleError, NotFoundError, NewerDatabaseError, MigrationError, text, plainText, dayKey, dayOk, clockTime, systemZone, zoneOk, type Block, type Content, type Kind, type Place, type Props, type Answer, type HabitBy, KindError, checkReview, handIn, habitsOn, habitDays, habitRates, dayStart, HABIT_TIMES_MAX, goBack, shown, answers, versions, itemIds, lastLseq, sinceSeen, ReviewError, type Review, type ItemRow, type Problem, checkPlan, handInPlan, planOf, planVersions, slotCodes, said, span, minutes, PlanError, type PlanSlot, planNumbers, daysBefore, answeredSlots, erase, writeExport, EXPORT_WORDS, FolderNotEmptyError } from '@wastebook/core';
+import { dataFolder, Store, ConflictError, CycleError, NotFoundError, NewerDatabaseError, MigrationError, text, plainText, dayKey, dayOk, clockTime, systemZone, zoneOk, type Block, type Content, type Kind, type Place, type Props, type Answer, type HabitBy, KindError, checkReview, handIn, habitsOn, habitDays, habitRates, dayStart, HABIT_TIMES_MAX, goBack, shown, answers, versions, itemIds, lastLseq, sinceSeen, ReviewError, type Review, type ItemRow, type Problem, checkPlan, handInPlan, planOf, planVersions, slotCodes, said, span, minutes, PlanError, type PlanSlot, planNumbers, daysBefore, answeredSlots, erase, writeExport, EXPORT_WORDS, FolderNotEmptyError } from '@wastebook/core';
 
 // `npm run package` builds this file into the app and defines this as true
 // (package.ts). Run from there, wb finds the data where the app keeps it
@@ -21,7 +20,7 @@ import { Store, ConflictError, CycleError, NotFoundError, NewerDatabaseError, Mi
 declare const __WB_PACKAGED__: boolean | undefined;
 const packaged = typeof __WB_PACKAGED__ !== 'undefined' && __WB_PACKAGED__;
 const dbPath = process.env.WASTEBOOK_DB ?? (packaged
-  ? join(homedir(), 'Library', 'Application Support', 'Wastebook', 'wastebook.db')
+  ? join(dataFolder(), 'wastebook.db')
   : fileURLToPath(new URL('../../../.local/dev.db', import.meta.url)));
 const [cmd, ...args] = process.argv.slice(2);
 const readOnly = process.env.WASTEBOOK_READONLY === '1';

@@ -22,7 +22,8 @@ import { TextSelection, type EditorState } from '@tiptap/pm/state';
 import { dragging } from './drag.ts';
 import { icon, PATHS } from './icons.ts';
 import { linkOk } from './links.ts';
-import { W } from './lang.ts';
+import { MAC, W } from './lang.ts';
+import { keysFor } from '../words.ts';
 
 /** The format buttons, in order: the editor's mark name (also its icon, icons.ts), what it is called, and its key after ⌘. */
 export const BUTTONS = [
@@ -69,7 +70,6 @@ const GAP = 8;
 /** Keep `bar` floating over the selected words. `covers`: what is fixed at the top of the window (the path bar). */
 export function startFormatBar(editor: Editor, bar: HTMLElement, covers: () => number): void {
   const { view } = editor;
-  const mac = navigator.userAgent.includes('Mac OS');
   const make = (act: BarAct, name: string, key: string): HTMLButtonElement => {
     const el = document.createElement('button');
     el.type = 'button';
@@ -80,7 +80,7 @@ export function startFormatBar(editor: Editor, bar: HTMLElement, covers: () => n
     return el;
   };
   const marks = BUTTONS.map((b) => {
-    const el = make(b.mark, b.name, `${mac ? '⌘' : 'Ctrl+'}${b.key}`);
+    const el = make(b.mark, b.name, keysFor(`⌘${b.key}`, MAC));
     el.dataset.mark = b.mark;
     return el;
   });

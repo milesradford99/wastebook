@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseDevUrl } from '../src/dev-url.ts';
 
-const configFile = new URL('../vite.config.ts', import.meta.url).pathname;
-const html = new URL('../src/renderer/index.html', import.meta.url).pathname;
+const configFile = fileURLToPath(new URL('../vite.config.ts', import.meta.url));
+const html = fileURLToPath(new URL('../src/renderer/index.html', import.meta.url));
 // Step 18c adds images, and only from the app's own wb-file: scheme (app.ts answers it from the files folder).
 const STRICT = "default-src 'none'; script-src 'self'; style-src 'self'; img-src wb-file:";
 const cspOf = (page: string) => /http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(page)?.[1];

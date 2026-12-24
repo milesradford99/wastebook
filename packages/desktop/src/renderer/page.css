@@ -46,7 +46,7 @@
   --check-on: var(--accent);
   --head-ink: var(--ink);
   --head-weight: 600;
-  --font: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, "PingFang SC", "Apple Color Emoji", Arial, sans-serif;
+  --font: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, "PingFang SC", "Microsoft YaHei", "Apple Color Emoji", Arial, sans-serif;
   --head-font: var(--font);
   --fs: 15px;
   --day-size: 14px;
@@ -108,7 +108,7 @@
   --check-line: #b9b9b9;
   --head-ink: #333333;
   --head-weight: 700;
-  --font: "Avenir Next", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --font: "Avenir Next", -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
   --day-ink: var(--muted);
   --day-weight: 600;
   --day-size: 13px;
@@ -134,7 +134,7 @@
   --check-radius: 5px;
   --check-line: #c4c4c4;
   --head-weight: 700;
-  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
   --day-weight: 700;
   --radius: 6px;
 }
@@ -155,7 +155,7 @@
   --check-line: #c3c7cd;
   --head-ink: var(--accent);
   --head-weight: 700;
-  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
   --day-size: 17px;
   --day-weight: 700;
   --radius: 6px;
@@ -178,7 +178,7 @@
   --bullet-size: 6px;
   --quote-bar: #b8c7d1;
   --check-line: #9aa8b0;
-  --font: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --font: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
   --day-size: 22px;
   --day-weight: 600;
 }
@@ -200,7 +200,7 @@
   --check-line: #c7c7cc;
   --check-on: #f5b800;
   --head-weight: 700;
-  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
   --day-size: 12px;
   --day-weight: 500;
   --day-ink: var(--muted);

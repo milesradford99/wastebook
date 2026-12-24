@@ -69,7 +69,7 @@ test('two processes upgrading the same old database: one upgrades, the other fin
     PRAGMA user_version = 9; COMMIT;`); // as step 16 left it (upgrade.test.ts)
   raw.close();
   // The other process: hold the lock, then let go and open (and upgrade) at once.
-  const store = new URL('../src/index.ts', import.meta.url).pathname;
+  const store = new URL('../src/index.ts', import.meta.url).href;
   const other = `
     import { DatabaseSync } from 'node:sqlite';
     const { Store } = await import(${JSON.stringify(store)});

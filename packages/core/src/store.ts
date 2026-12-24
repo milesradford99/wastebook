@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { dataFolder } from './home.ts';
 import { join, resolve, sep } from 'node:path';
 import { uuidv7 } from './ids.ts';
 import { appendKey, between } from './order-key.ts';
@@ -149,7 +149,7 @@ export type AddOptions = {
 // An entry is SQL, or a function when the upgrade needs to compute values.
 // The packaged app's data folder (AGENTS.md): no test may open anything in it.
 function usersData(path: string): boolean {
-  const dir = join(homedir(), 'Library', 'Application Support', 'Wastebook').toLowerCase();
+  const dir = dataFolder().toLowerCase();
   const p = resolve(path).toLowerCase();
   return p === dir || p.startsWith(dir + sep);
 }

@@ -4,8 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const dir = new URL('../src/renderer/', import.meta.url).pathname;
+const dir = fileURLToPath(new URL('../src/renderer/', import.meta.url));
 const files = readdirSync(dir, { recursive: true, encoding: 'utf8' })
   .filter((f) => /\.(ts|html)$/.test(f))
   .map((f) => join(dir, f));

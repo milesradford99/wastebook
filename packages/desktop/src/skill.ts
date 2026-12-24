@@ -15,9 +15,9 @@
 // installing for one brings it up to date for all of them.
 //
 // SKILL.md says only to run `wb help`: what wb does is written once, in wb.
-import { chmodSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { AGENTS, type AgentId, type SkillStatus } from './rows.ts';
 
 export type SkillSource = {
@@ -72,8 +72,14 @@ const linkPath = (src: SkillSource): string => join(src.skills, SKILL_NAME);
 // Support"), except a single quote, which is closed, escaped and reopened.
 const sh = (s: string): string => `'${s.replaceAll("'", `'\\''`)}'`;
 
-/** The two files of the skill, as this app would write them now. */
-export function skillFiles(src: SkillSource): { 'SKILL.md': string; wb: string } {
+// In a .cmd file: % starts a variable unless doubled. A Windows path holds no quote.
+const cmd = (s: string): string => s.replaceAll('%', '%%');
+
+/**
+ * The files of the skill, as this app would write them now. On Windows there
+ * is a wb.cmd too, for cmd and PowerShell; `wb` is for Git Bash there.
+ */
+export function skillFiles(src: SkillSource, platform: string = process.platform): Record<string, string> & { 'SKILL.md': string; wb: string } {
   const dir = skillDir(src);
   const db = resolve(src.db);
   const wb = [
@@ -89,20 +95,32 @@ export function skillFiles(src: SkillSource): { 'SKILL.md': string; wb: string }
     `exec ${sh(src.runtime)} ${sh(src.wb)} "$@"`,
     '',
   ].join('\n');
+  const wbCmd = [
+    '@echo off',
+    'chcp 65001 >nul', // the paths below, and what wb prints, are UTF-8
+    'setlocal',
+    `set "WASTEBOOK_DB=${cmd(db)}"`,
+    'set WASTEBOOK_READONLY=1',
+    'set ELECTRON_RUN_AS_NODE=1',
+    `"${cmd(src.runtime)}" "${cmd(src.wb)}" %*`,
+    '',
+  ].join('\r\n');
+  const windows = platform === 'win32';
+  const run = windows ? `& "${join(dir, 'wb.cmd')}" help\` in PowerShell, or \`${sh(join(dir, 'wb'))} help` : `${sh(join(dir, 'wb'))} help`;
   const skill = [
     '---',
     `name: ${SKILL_NAME}`,
     "description: The user's notes in Wastebook, one endless page written like a journal (流水账), and its panel of the things they have to do or are waiting on. Use to read or search their notes, to-dos and journal, to review the notes into the panel (整理, 更新面板), or when they mention Wastebook. Never writes the notes.",
     '---',
     '',
-    `Run \`${sh(join(dir, 'wb'))} help\` first: it says how to read the notes, how to review them into the panel, and the rules to keep.`,
+    `Run \`${run}\`${windows ? ' in Git Bash,' : ''} first: it says how to read the notes, how to review them into the panel, and the rules to keep.`,
     '',
   ].join('\n');
-  return { 'SKILL.md': skill, wb };
+  return { 'SKILL.md': skill, wb, ...(windows ? { 'wb.cmd': wbCmd } : {}) };
 }
 
 // Paths as the settings show them: your home folder as ~.
-const tilde = (path: string): string => (path.startsWith(homedir() + '/') ? '~' + path.slice(homedir().length) : path);
+const tilde = (path: string): string => (path.startsWith(homedir() + sep) ? '~' + path.slice(homedir().length) : path);
 
 /** What the agent's link (~/.claude/skills/wastebook) is now, as the settings show it. */
 export function skillStatus(src: SkillSource): SkillStatus {
@@ -115,17 +133,15 @@ export function skillStatus(src: SkillSource): SkillStatus {
   } catch {
     return { link: shown, state: 'none' };
   }
-  let wb: string;
-  let md: string;
+  const mine = skillFiles(src);
+  const there: Record<string, string> = {};
   try {
-    wb = readFileSync(join(to, 'wb'), 'utf8');
-    md = readFileSync(join(to, 'SKILL.md'), 'utf8');
+    for (const name of Object.keys(mine)) there[name] = readFileSync(join(to, name), 'utf8');
   } catch {
     return { link: shown, state: 'other', to }; // points at something that is not (or no longer) a Wastebook skill
   }
-  const field = (name: string): string | undefined => new RegExp(`^# ${name}: (.*)$`, 'm').exec(wb)?.[1];
-  const mine = skillFiles(src);
-  const current = to === skillDir(src) && wb === mine.wb && md === mine['SKILL.md'];
+  const field = (name: string): string | undefined => new RegExp(`^# ${name}: (.*)$`, 'm').exec(there.wb!)?.[1];
+  const current = to === skillDir(src) && Object.entries(mine).every(([name, body]) => there[name] === body);
   const found: SkillStatus = { link: shown, state: current ? 'this' : 'other', to };
   for (const name of ['db', 'app', 'version'] as const) {
     const v = field(name);
@@ -153,7 +169,12 @@ export function installSkill(src: SkillSource): SkillStatus {
   mkdirSync(src.skills, { recursive: true });
   const tmp = join(src.skills, `.${SKILL_NAME}.${process.pid}.tmp`);
   rmSync(tmp, { force: true });
-  symlinkSync(dir, tmp);
+  // A junction on Windows: a link to a folder there needs an administrator. It
+  // cannot be renamed over another either, so the old link goes first (only
+  // ever a link: 'taken' has returned above).
+  const windows = process.platform === 'win32';
+  symlinkSync(dir, tmp, windows ? 'junction' : null);
+  if (windows && skillStatus(src).state !== 'none') unlinkSync(linkPath(src));
   renameSync(tmp, linkPath(src));
   return skillStatus(src);
 }

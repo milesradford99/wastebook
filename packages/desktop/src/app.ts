@@ -425,6 +425,7 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
     if (!win) return;
     if (process.platform === 'darwin') app.show(); // undoes ⌘H, without making the app the active one
     win.showInactive();
+    if (process.platform !== 'darwin') win.moveTop(); // there showInactive leaves a window that is covered where it is
   };
   const nudgeOpts = opts.nudges ?? {};
   const nudges = nudgeOpts === false ? null : startNudges(store, {
@@ -461,6 +462,8 @@ export async function openWindow(dbPath: string, opts: OpenOptions = {}): Promis
     // make the window active (macOS's default).
     acceptFirstMouse: true,
     title: 'Wastebook',
+    // The .app holds its own icon on macOS; elsewhere the window carries it.
+    ...(process.platform === 'darwin' ? {} : { icon: here('../icon/icon.png') }),
     // Step 18c: no title bar of the system's on macOS; the page draws its own
     // top bar, with the window's buttons in it (index.html, .topbar).
     ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 13 } } : {}),

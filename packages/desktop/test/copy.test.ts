@@ -5,8 +5,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const src = new URL('../src/', import.meta.url).pathname;
+const src = fileURLToPath(new URL('../src/', import.meta.url));
 const files = [
   ...readdirSync(join(src, 'renderer')).filter((f) => /\.(ts|css|html)$/.test(f)).map((f) => join(src, 'renderer', f)),
   ...['app.ts', 'images.ts', 'main.ts', 'page.ts', 'words.ts'].map((f) => join(src, f)),

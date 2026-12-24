@@ -269,7 +269,14 @@ const en: Words = {
   dataAt: (path) => `Notes: ${path}`,
 };
 
-export const WORDS: Record<Lang, Words> = { zh, en };
+/** Keys as they are written on this system: ⌘⇧P on a Mac, Ctrl+Shift+P elsewhere. */
+export const keysFor = (words: string, mac: boolean): string =>
+  (mac ? words : words.replaceAll('⌘', 'Ctrl+').replaceAll('⇧', 'Shift+').replaceAll('⌥', 'Alt+').replaceAll('↩', 'Enter'));
+const spelled = (words: Words, mac: boolean): Words =>
+  Object.fromEntries(Object.entries(words).map(([k, v]) => [k, typeof v === 'string' ? keysFor(v, mac) : v])) as Words;
+/** The words in both languages, as this system writes its keys. */
+export const wordsFor = (mac: boolean): Record<Lang, Words> => ({ zh: spelled(zh, mac), en: spelled(en, mac) });
+export const WORDS: Record<Lang, Words> = wordsFor(true);
 
 /** The language for a computer whose languages these are, first first ('zh-Hans-SG', 'en-SG'): Chinese if it is Chinese, else English. */
 export const langOf = (languages: readonly string[]): Lang => (/^zh\b/i.test(languages[0] ?? '') ? 'zh' : 'en');

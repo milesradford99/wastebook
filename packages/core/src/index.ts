@@ -3,6 +3,7 @@
 export const CORE_VERSION: string = '0.0.0';
 
 export { uuidv7 } from './ids.ts';
+export { dataFolder, cacheFolder } from './home.ts';
 export { text, plainText, normalize, hasMarks, refsOf, linkOk, BLOCK_ID, MAX_LINK, ContentError, MARKS, type Content, type Run, type Mark } from './content.ts';
 export { Store, SCHEMA_VERSION, REF_COUNTS_SQL, PANEL_ITEMS_SQL, PANEL_BLOCKS_SQL, ConflictError, CycleError, NotFoundError, NewerDatabaseError, MigrationError, type StoreOptions, type Block, type AddOptions, type Place, type OutlineRow, type Op, type BlockPatch, type BlockChange, type SpacePatch, type Version, type PanelItem } from './store.ts';
 export { checkKind, KindError, KINDS, ANSWERS, FIXED_KINDS, HEADING_LEVELS, IMAGE_FILE, IMAGE_MAX_SIDE, HABIT_TIMES_MAX, HABIT_SECONDS_MIN, HABIT_SECONDS_MAX, HABIT_AMOUNT_MAX, HABIT_BY, PLAN_TIME, PLAN_SPAN, type Kind, type Props, type Answer, type HabitBy } from './kind.ts';

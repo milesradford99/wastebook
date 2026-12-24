@@ -3,7 +3,7 @@
 // npm run package: Wastebook.app (package.ts), the version you keep your
 // data in (step 18b).
 import { app, dialog } from 'electron';
-import { MigrationError, NewerDatabaseError } from '@wastebook/core';
+import { cacheFolder, dataFolder, MigrationError, NewerDatabaseError } from '@wastebook/core';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openWindow } from './app.ts';
@@ -11,18 +11,20 @@ import { parseDevUrl } from './dev-url.ts';
 import { nudgeTimesFrom } from './nudges.ts';
 import { w } from './lang.ts';
 
-// Where the data is. The packaged app keeps it where macOS apps keep theirs,
-// ~/Library/Application Support/Wastebook/wastebook.db, and every later
+// Where the data is. The packaged app keeps it where the system's apps keep
+// theirs (core's dataFolder: on macOS
+// ~/Library/Application Support/Wastebook/wastebook.db), and every later
 // version opens the same file and upgrades it in place (a copy first, in
 // backups/ next to it). From the repo it is .local/dev.db, so building and
 // trying never touches the data you keep. WASTEBOOK_DB overrides both.
-const dataDir = app.isPackaged ? join(app.getPath('appData'), 'Wastebook') : fileURLToPath(new URL('../../../.local/', import.meta.url));
+const kept = process.platform === 'darwin' ? join(app.getPath('appData'), 'Wastebook') : dataFolder(); // the same folder on macOS: asked as every version since 0.18.0 has
+const dataDir = app.isPackaged ? kept : fileURLToPath(new URL('../../../.local/', import.meta.url));
 const dbPath = process.env.WASTEBOOK_DB ?? join(dataDir, app.isPackaged ? 'wastebook.db' : 'dev.db');
 const backups = join(dirname(dbPath), 'backups'); // next to the database it copies
 
-// Chromium's own files (caches, GPU state) go to ~/Library/Caches/Wastebook,
-// so the data folder holds only the data and its copies.
-if (app.isPackaged) app.setPath('userData', join(app.getPath('home'), 'Library', 'Caches', 'Wastebook'));
+// Chromium's own files (caches, GPU state) go to the system's place for
+// caches (on macOS ~/Library/Caches/Wastebook), so the data folder holds only the data and its copies.
+if (app.isPackaged) app.setPath('userData', cacheFolder());
 
 // The packaged app runs once: a second copy would hold its own idea of what
 // is saved, and the two would refuse each other's saves. Opening it again
