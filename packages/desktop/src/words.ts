@@ -38,7 +38,7 @@ const zh = {
   deleted: '已删除',
   open: '展开', close: '收起',
   quoted: (t: string): string => `「${t}」`,
-  listOf: (parts: string[]): string => parts.join('；'),
+  listOf: (parts: string[]): string => parts.join('；'), comma: '，',
 
   // Kinds, answers, marks.
   item: '事项', later: '晚点', todo: '待办', habit: '习惯', plan: '计划',
@@ -167,7 +167,7 @@ const en: Words = {
   deleted: 'Deleted',
   open: 'Expand', close: 'Collapse',
   quoted: (t) => `“${t}”`,
-  listOf: (parts) => parts.join('; '),
+  listOf: (parts) => parts.join('; '), comma: ', ',
 
   item: 'Item', later: 'Later', todo: 'To-do', habit: 'Habit', plan: 'Plan',
   answers: answersEn,

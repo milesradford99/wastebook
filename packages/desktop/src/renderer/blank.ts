@@ -9,16 +9,20 @@
 import type { Editor } from '@tiptap/core';
 import { TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { dayOf } from './clock.ts';
+import { awayIn } from './day-heads.ts';
 
 /** The caret in an empty block at the end of the page: a new one, unless the page already ends with one. */
 export function blockAtEnd(state: EditorState, now = Date.now()): Transaction {
   const { doc, schema, tr } = state;
-  const last = doc.lastChild!;
+  // Step 53: the last line there is to see: logs put away may follow it.
+  const away = new Set(awayIn(state));
+  let end = doc.content.size, last = doc.lastChild!;
+  while (away.has(end - last.nodeSize) && end > last.nodeSize) { end -= last.nodeSize; last = doc.resolve(end).nodeBefore!; }
   const at = last.attrs.createdAt as number | null;
   const blank = last.type.name === 'block' && last.childCount === 1 && last.firstChild!.content.size === 0
     && last.attrs.blockType === null && !last.attrs.collapsed
     && (at === null || dayOf(at) === dayOf(now)); // one saved on an earlier day would date what is written in it to that day
-  const end = doc.content.size;
+  if (!blank) end = doc.content.size;
   if (!blank) tr.insert(end, schema.nodes.block!.create(null, schema.nodes.line!.create()));
   return tr.setSelection(TextSelection.create(tr.doc, (blank ? end - last.nodeSize : end) + 2)).scrollIntoView();
 }

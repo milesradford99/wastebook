@@ -143,7 +143,7 @@ function drag(view: EditorView, src0: number, x0: number, y0: number): void {
     if (src === null) return;
     let best: HTMLElement | null = null;
     let gap = Infinity;
-    for (const l of view.dom.querySelectorAll<HTMLElement>('.block:not(.stub) > .line')) {
+    for (const l of view.dom.querySelectorAll<HTMLElement>('.block:not(.stub, .away) > .line')) {
       const b = l.getBoundingClientRect();
       const d = y < b.top ? b.top - y : y > b.bottom ? y - b.bottom : 0;
       if (d < gap) { gap = d; best = l; }

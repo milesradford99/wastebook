@@ -393,9 +393,11 @@ test('the panel\'s edge dragged up or down: the path hangs from it, for the row 
   store.close();
   // In the middle of the page, so the page has room to stay where it is (at its end, a shorter top let the browser scroll it, and the path followed the scroll).
   for (const to of [250, 520]) {
-    const seen = await open(db, [{ peek: true }, { scrollTo: 900 }, { grip: to }]);
+    const seen = await open(db, [{ peek: true }, { scrollTo: 900 }, { grip: to }, { peek: true }]) as Seen & { panels: { cut: string[] }[] };
     assert.equal(seen.panels[0]!.open, true, 'the panel is shown');
-    assert.ok(Math.abs(seen.topEdge - to) <= 2, `its edge went where it was dragged (${seen.topEdge}, to ${to}; it was at ${seen.panels[0]!.topBottom})`);
+    // Step 53: let go, it rests on the last whole row above where it was let go: never a row more, no row cut.
+    assert.ok(seen.topEdge <= to + 2 && to - seen.topEdge < LINE, `its edge went where it was dragged, back to a whole row (${seen.topEdge}, to ${to}; it was at ${seen.panels[0]!.topBottom})`);
+    assert.deepEqual(seen.panels[1]!.cut, [], 'no row cut by it');
     assert.equal(seen.pathTop, seen.topEdge, `dragged to ${to}: the path starts at the edge`);
     assert.deepEqual(seen.path.map((c) => c.text), ['项目 A', '第二层'], 'and is for the row under it');
     assert.match(seen.topRow ?? '', /^第 \d+ 条$/);
@@ -1332,6 +1334,41 @@ test('step 53: every line of the page is one height, whatever is on it: a tag, a
   assert.deepEqual(seen.reads, [[true, true, true], [0], 255, [752, 'block'], [751, 'none']]);
 });
 
+test('step 53: a habit done with nothing written about it is a number by its day\'s header; writing goes on as if its line were not there; a press shows them, and puts them away again', { skip }, async () => {
+  const { db, store } = scratch();
+  const h = store.add(text('喝水'), { kind: 'habit', props: { times: 3 }, now: at(3, 9, 0) });
+  const log = (d: number, m: number, words?: string) => { markHabit(store, h.id, { by: 'self', now: at(d, 10, m), ...(words ? { words } : {}) }); };
+  store.add(text('四号一'), { now: at(4, 10, 0) }); log(4, 1); store.add(text('四号二'), { now: at(4, 10, 2) }); log(4, 3); log(4, 4);
+  store.add(text('五号一'), { now: at(5, 10, 0) }); log(5, 1); log(5, 2, '水凉了'); store.add(text('五号二'), { now: at(5, 10, 3) }); log(5, 4);
+  store.close();
+  const rows = `[...document.querySelectorAll('.block')].map((b) => { const l = b.querySelector(':scope > .line'), c = l.cloneNode(true); c.querySelectorAll('[contenteditable=false]').forEach((x) => x.remove()); return (b.parentElement.closest('.block') ? '>' : '') + (c.textContent || (l.querySelector('.hlog') ? (l.getBoundingClientRect().height ? '✓' : '') : '_')); }).filter(Boolean).join(' ')`;
+  const caret = `(() => { const l = getSelection().anchorNode, e = (l.nodeType === 1 ? l : l.parentElement).closest('.line'), c = e.cloneNode(true); c.querySelectorAll('[contenteditable=false]').forEach((x) => x.remove()); return c.textContent; })()`;
+  const ticks = `[...document.querySelectorAll('h2')].map((x) => (x.querySelector('.ticks')?.textContent ?? '0')).join(' ')`;
+  const line = (n: number) => [{ caret: n, at: 'end' as const }];
+  const seen = await open(db, [
+    { read: caret }, { read: rows }, { read: ticks },
+    // Up through the whole page a line at a time, and down again.
+    ...Array.from({ length: 4 }, () => [{ key: 'Up' }, { read: caret }]).flat(), ...Array.from({ length: 4 }, () => [{ key: 'Down' }, { read: caret }]).flat(),
+    // → at a line's end, ← back.
+    ...line(2), { key: 'Right' }, { read: caret }, { key: 'Left' }, { read: caret },
+    // A new line at the end of 四号's last; Backspace takes it away, the caret back where it was.
+    ...line(2), { key: 'Enter' }, { type: '新' }, { read: rows }, { key: 'Backspace' }, { key: 'Backspace' }, { read: rows }, { read: caret },
+    // Tab: under the line above, not under a log; and back.
+    ...line(2), { key: 'Tab' }, { read: rows }, { key: 'Tab', shift: true }, { read: rows }, { wait: 700 },
+    // 四号's ✓: shown in their places, then put away.
+    { tap: 'h2 .ticks', k: 0 }, { read: rows }, { read: ticks }, { read: caret }, { tap: 'h2 .ticks', k: 0 }, { read: rows }, { read: ticks },
+  ]) as Seen & { reads: string[] };
+  const all = '喝水 四号一 四号二 五号一 水凉了 五号二';
+  assert.deepEqual(seen.reads.splice(0, 3), ['五号二', all, '0 3 2'], 'the caret on the last line there is to see; what the headers count');
+  assert.deepEqual(seen.reads.splice(0, 8), ['水凉了', '五号一', '四号二', '四号一', '四号二', '五号一', '水凉了', '五号二'], '↑ and ↓ a line at a time');
+  assert.deepEqual(seen.reads.splice(0, 2), ['五号一', '四号二'], '→ and ← from one line to the next');
+  assert.deepEqual(seen.reads.splice(0, 3), ['喝水 四号一 四号二 新 五号一 水凉了 五号二', all, '四号二'], 'Enter, and Backspace back');
+  assert.deepEqual(seen.reads.splice(0, 2), ['喝水 四号一 >四号二 五号一 水凉了 五号二', all], 'Tab, ⇧Tab');
+  assert.deepEqual(seen.reads, ['喝水 四号一 四号二 ✓ ✓ ✓ 五号一 水凉了 五号二', '0 3 2', '四号二', all, '0 3 2'], 'pressed: 四号\'s three (under 四号二, where Tab put the first), the caret where it was; pressed again: away');
+  assert.equal(seen.db.filter((l) => l.startsWith('{did')).length, 6, 'none lost');
+  assert.deepEqual(seen.logs.filter((l) => /^(error|warning)/.test(l)), []);
+});
+
 // ----- Step 18d: the skill for agents -----
 
 test('settings: 安装 links the skill for agents to this app and this database; its wb, run by the app\'s own executable, reads that database and writes nothing', { skip }, async () => {
@@ -1919,35 +1956,38 @@ test('step 40: a habit shows its settings; set, changed and taken back from the 
   store.close();
   const shots = process.env.WASTEBOOK_SHOTS;
   const seen = await open(db, [
-    { habitsSeen: true },
+    { habitsSeen: true }, { tap: 'h2 .ticks', k: 1 }, { habitsSeen: true },
     { rightClick: '倒完水，提肛 30 次' }, { pickMenu: '设成微习惯…' }, { habitForm: { times: '2', amount: '30' } }, // a choice, then the box
     { habitsSeen: true },
     { rightClick: '倒完水，提肛 30 次' }, { pickMenu: '微习惯…' }, { habitForm: { seconds: '5' } }, // 其他…: not a length a habit takes, nothing changes
     { rightClick: '倒完水，提肛 30 次' }, { pickMenu: '微习惯…' }, { habitForm: { seconds: '90', paused: true } }, // 其他…: one it takes
     { rightClick: '下午和财务对了数' }, { pickMenu: '设成微习惯…' }, { habitForm: { off: true } },
     { rightClick: '眼睛有点干' }, // a record: no menu
-    { caret: 3, at: 'end' }, { key: 'Tab' }, { wait: 700 }, // Tab in a record: it stays at the top level
+    { caret: 2, at: 'end' }, { key: 'Tab' }, { wait: 700 }, // Tab in a record: it stays at the top level
     { habitsSeen: true },
     ...(shots ? [{ shot: join(shots, '40-page-light.png'), theme: 'light' }, { shot: join(shots, '40-page-dark.png'), theme: 'dark' },
       { rightClick: '远眺 20 秒' }, { pickMenu: '微习惯…' }, { shot: join(shots, '40-light.png'), theme: 'light' }, { shot: join(shots, '40-dark.png'), theme: 'dark' }, { habitForm: { escape: true } }] : []),
   ]);
   type Row = { text: string; kind: string | null; tag: string | null; count: string | null; dots: string; time: string | null; log: string | null; top: number; left: number; h: number; depth: number; unsaved: boolean; bullet: 'dot' | 'tick' | null };
-  type View = { form: boolean; caretIn: boolean; rows: Row[] };
+  type View = { form: boolean; caretIn: boolean; rows: Row[]; ticks: string[] };
   type Group = { question: string; choices: string[]; chosen: string | null; box: string | null };
   type Form = { name: string; sum: string; times: Group; seconds: Group; amount: { question: string; value: string; none: string | null }; pause: string; off: string; focus: string | null; inView: boolean; underLine: boolean | null; underRow: boolean | null };
   const x = seen as unknown as { menus: ({ entries: string[] } | null)[]; forms: Form[]; habitViews: View[]; db: string[]; logs: string[] };
-  const [first, after, last] = x.habitViews;
+  const [first, opened, after, last] = x.habitViews;
   const row = (v: View, t: string, kind = 'habit_log') => v.rows.find((r) => r.text === t && r.kind === kind)!;
   const habit = row(first!, '远眺 20 秒', 'habit');
-  assert.deepEqual([habit.dots, habit.count], ['●●○○', '今天 2/4 · 每天 4 次 · 每次 20 秒'], 'today\'s two, yesterday\'s not; then what it is set to');
+  assert.equal(habit.count, '每天 4 次，每次 20 秒', 'after its words, what it is set to');
   assert.equal(habit.tag, 'habit-tag:习惯', 'tagged as an item is');
-  assert.deepEqual(first!.rows.filter((r) => r.kind !== 'habit').map((r) => r.tag), [null, null, null, null, null], 'no tag on anything else here: records have their ✓');
+  assert.deepEqual(first!.rows.filter((r) => r.kind !== 'habit').map((r) => r.tag), [null, null, null], 'no tag on anything else here: records have their ✓');
   const logs = first!.rows.filter((r) => r.kind === 'habit_log');
-  assert.deepEqual(logs.map((l) => [l.log, l.text]), [['远眺 20 秒', ''], ['远眺 20 秒 · ', '眼睛有点干'], ['远眺 20 秒 · 做了 2', '']], 'its habit, how many, then its own words');
-  assert.deepEqual(logs.map((l) => l.bullet), ['tick', 'tick', 'tick'], 'a ✓ where the bullet would be');
+  assert.deepEqual(logs.map((l) => [l.log, l.text]), [['远眺 20 秒 · ', '眼睛有点干']], 'its habit, then its own words; the two with none are no line of the page (step 53)');
+  assert.deepEqual(first!.ticks.map((t) => t.split(' ')[1]), ['0', '1', '1'], 'but counted by their days\' headers');
+  const shown = opened!.rows.filter((r) => r.kind === 'habit_log');
+  assert.deepEqual(shown.map((l) => [l.log, l.text]), [['远眺 20 秒 · ', '眼睛有点干'], ['远眺 20 秒 · 做了 2', '']], 'today\'s ✓ pressed: in its place, its habit and how many');
+  assert.deepEqual(shown.map((l) => l.bullet), ['tick', 'tick'], 'a ✓ where the bullet would be');
   assert.ok(logs.every((l) => l.time !== null && /\d\d:\d\d/.test(l.time)), 'its time on the right, as any block\'s');
-  assert.ok(logs[2]!.top >= logs[1]!.top + 24 && logs[2]!.left === logs[1]!.left, 'each record its own line');
-  assert.deepEqual(logs.map((l) => l.h), [LINE, LINE, LINE], 'a record\'s line is a line');
+  assert.ok(shown[1]!.top >= shown[0]!.top + 24 && shown[1]!.left === shown[0]!.left, 'each record its own line');
+  assert.deepEqual(shown.map((l) => l.h), [LINE, LINE], 'a record\'s line is a line');
   assert.deepEqual(x.menus.slice(0, 5).map((m) => m?.entries ?? null), [ // (a sixth, for the pictures)
     ['另起事项', '设成微习惯…'], ['另起事项', '微习惯…'], ['另起事项', '微习惯…'], ['另起事项', '设成微习惯…'], null,
   ], 'on a block: 设成微习惯…; on a habit: 微习惯…; on a record: nothing');
@@ -1961,16 +2001,15 @@ test('step 40: a habit shows its settings; set, changed and taken back from the 
     amount: { question: '每次做多少', value: '', none: '不记' },
     pause: '暂停提醒=false', off: '不再是微习惯', focus: 'form', inView: true, underLine: true, underRow: null,
   }, 'it opens on 3 a day, under the habit\'s line, ready for Esc or Enter');
-  assert.deepEqual([x.forms[1]!.sum, x.forms[1]!.times.chosen, x.forms[1]!.amount], ['每天 2 次 · 每次做 30', '2', { question: '每次做多少', value: '30', none: null }]);
+  assert.deepEqual([x.forms[1]!.sum, x.forms[1]!.times.chosen, x.forms[1]!.amount], ['每天 2 次，每次做 30', '2', { question: '每次做多少', value: '30', none: null }]);
   assert.deepEqual([x.forms[2]!.seconds.chosen, x.forms[2]!.seconds.box], ['不计时', null], '5 seconds was never taken');
   const changed = row(after!, '倒完水，提肛 30 次', 'habit');
-  assert.deepEqual([changed.dots, changed.count], ['○○', '今天 0/2 · 每天 2 次 · 每次做 30']);
+  assert.equal(changed.count, '每天 2 次，每次做 30');
   assert.deepEqual([after!.form, after!.caretIn], [false, true], 'Enter closes it; the caret is back on the page');
   const paused = row(last!, '倒完水，提肛 30 次', 'habit');
-  assert.deepEqual([paused.dots, paused.count], ['', '已暂停 · 每天 2 次 · 每次 1 分 30 秒 · 每次做 30'], 'paused: no count for today');
-  assert.equal(paused.tag, 'habit-tag paused:习惯', 'paused: its tag grey');
+  assert.equal(paused.count, '已暂停，每天 2 次，每次 1 分 30 秒，每次做 30');
   assert.equal(row(last!, '下午和财务对了数', null as unknown as string)?.tag ?? null, null, '不再是微习惯: no tag left');
-  assert.deepEqual(last!.rows.filter((r) => r.kind === 'habit_log').map((r) => [r.depth, r.unsaved]), [[0, false], [0, false], [0, false]], 'Tab in a record did nothing: still at the top level, nothing left unsaved');
+  assert.deepEqual(last!.rows.filter((r) => r.kind === 'habit_log').map((r) => [r.depth, r.unsaved]), [[0, false], [0, false]], 'Tab in a record did nothing: still at the top level, nothing left unsaved');
   assert.deepEqual(x.db, ['{habit 4, 20s} 远眺 20 秒', '{habit 2, 90s, 30, paused} 倒完水，提肛 30 次', '{did} ', '{did} 眼睛有点干', '{did} ', '下午和财务对了数'],
     'each change saved; 5 seconds never written; 不再是微习惯 made it text again');
   assert.deepEqual(x.logs.filter((l) => /^(error|warning)/.test(l)), []);
@@ -2028,16 +2067,16 @@ test('step 40b: the panel\'s 习惯 section lists every habit, paused last; a ri
   assert.ok(!page0.some((r) => r.text === '远眺 20 秒'), 'the habit set long ago is not on the page');
   const top = page0.find((r) => r.text === '下午和财务对了数')!;
   assert.ok(start!.rows.every((r) => Math.abs(r.textLeft - top.left) <= 1), `its words start where the page's do (${start!.rows.map((r) => r.textLeft)} vs ${top.left})`);
-  assert.deepEqual([x.forms[0]!.name, x.forms[0]!.sum, x.forms[0]!.focus, x.forms[0]!.inView, x.forms[0]!.underLine, x.forms[0]!.underRow], ['远眺 20 秒', '每天 4 次 · 每次 20 秒', 'form', true, null, true], 'its form opens under its row, though not on the page');
+  assert.deepEqual([x.forms[0]!.name, x.forms[0]!.sum, x.forms[0]!.focus, x.forms[0]!.inView, x.forms[0]!.underLine, x.forms[0]!.underRow], ['远眺 20 秒', '每天 4 次，每次 20 秒', 'form', true, null, true], 'its form opens under its row, though not on the page');
   assert.deepEqual(words(changed!)[0], ['远眺 20 秒', 33, '2/6'], 'changed, and the panel shows it at once');
   assert.equal(changed!.head, '习惯 3/8');
   assert.ok(!x.habitViews[1]!.rows.some((r) => r.text === '远眺 20 秒'), 'still not on the page: nothing was loaded to change it');
   assert.deepEqual(words(unpaused!).map((r) => r[0]), ['远眺 20 秒', '倒完水，提肛', '站起来走一圈'], 'not paused: as written among the others');
   assert.deepEqual(words(unpaused!)[1], ['倒完水，提肛', 0, ''], 'once a day: the ring says it, no 0/1 (step 53)');
   const there = x.habitViews[2]!.rows.find((r) => r.text === '远眺 20 秒' && r.kind === 'habit');
-  assert.equal(there?.count, '今天 2/6 · 每天 6 次 · 每次 20 秒', 'scrolled to: on the page, as main wrote it');
+  assert.equal(there?.count, '每天 6 次，每次 20 秒', 'scrolled to: on the page, as main wrote it');
   const mirrored = x.habitViews[3]!.rows.find((r) => r.text === '远眺 20 秒' && r.kind === 'habit')!;
-  assert.deepEqual([mirrored.count, mirrored.unsaved], ['今天 2/6 · 每天 6 次 · 每次 20 秒 · 每次做 10', false], 'changed from the panel while on the page: shown there at once, nothing left to save');
+  assert.deepEqual([mirrored.count, mirrored.unsaved], ['每天 6 次，每次 20 秒，每次做 10', false], 'changed from the panel while on the page: shown there at once, nothing left to save');
   assert.deepEqual([folded!.head, folded!.expanded, folded!.title, folded!.boxH], ['习惯 3/9', 'false', '展开', 0], 'folded: its line only');
   assert.ok(Math.abs(folded!.paneH - (unpaused!.paneH - unpaused!.boxH)) <= 1, `and the panel as tall as what it holds: shorter by the rows folded away (${unpaused!.paneH} - ${unpaused!.boxH} → ${folded!.paneH})`);
   const frames = x.habitFolds[0]!;
@@ -2094,7 +2133,7 @@ test('step 41: the habit bar: a press on a habit (on the panel, or after its wor
   type Bar = { habit: string; name: string; tag: string | null; when: string; timer: string | null; gone: number | null; week: string; dayNames: string; today: string | null; running: boolean; up: boolean; hasFocus: boolean; amount: string | null; words: string; placeholder: string; buttons: string[]; bottom: number; height: number; left: number; right: number; win: { w: number; h: number }; lineH: number; nameLeft: number; pageLeft: number | null; weeksRight: number; pageRight: number | null; lineLeft: number; lineRight: number; lineFont: string; pageFont: string | null; doneRight: number; goLeft: number | null; buttonHeights: number[]; amountMid: number | null; wordsMid: number; foot: string; caretBottom: number | null; barTop: number; focus: string | null; railBottom: number | null };
   type Row = { text: string; kind: string | null; log: string | null; count: string | null; depth: number; unsaved: boolean };
   type PRow = { words: string; end: string };
-  const x = seen as unknown as { habitBars: (Bar | null)[]; habitViews: { rows: Row[] }[]; panelHabits: { head: string; rows: PRow[] }[]; db: string[]; logs: string[] };
+  const x = seen as unknown as { habitBars: (Bar | null)[]; habitViews: { rows: Row[]; ticks: string[] }[]; panelHabits: { head: string; rows: PRow[] }[]; db: string[]; logs: string[] };
   const [up, written, , tapped, , gone, water1, , closed, , bad, other] = x.habitBars;
   assert.ok(up, 'a press on its row on the panel brings it up');
   assert.deepEqual([up!.name, up!.tag, up!.timer, up!.gone, up!.amount, up!.words, up!.placeholder, up!.buttons], ['远眺 20 秒', null, '开始 · 20 秒', 0, null, '', '', ['开始 · 20 秒', '这次不做', '做了']], 'its name, no tag, the timer waiting to be pressed (no count box: it has no usual count), an empty box for the words, two buttons');
@@ -2132,18 +2171,18 @@ test('step 41: the habit bar: a press on a habit (on the panel, or after its wor
   assert.deepEqual([water1!.name, water1!.amount, water1!.timer, water1!.when.replace(/^\d\d:\d\d/, '')], ['倒完水，提肛 30 次', '30', null, ' · 今天第 1 次'], 'its usual count in the box; no timer');
   assert.equal(water1!.amountMid, water1!.wordsMid, 'the count sits in the log\'s line, on its words\' middle');
   const page2 = x.habitViews[1]!.rows;
-  assert.deepEqual([page2.at(-1)!.kind, page2.at(-1)!.log, page2.at(-1)!.text], ['habit_log', '倒完水，提肛 30 次 · 做了 25', ''], 'Enter in the box: 做了, with the count typed');
-  assert.equal(page2.find((r) => r.kind === 'habit' && r.text === '倒完水，提肛 30 次')!.count, '今天 1/3 · 每天 3 次 · 每次做 30', 'its count on the page at once');
+  assert.deepEqual([page2.length, page2.at(-1)!.text], [page1.length, '眼睛有点干'], 'Enter in the box: 做了, with the count typed: with no words, no line of the page (step 53)');
+  const ticks = x.habitViews.map((v) => Number(v.ticks.at(-1)!.split(' ')[1]));
+  assert.equal(ticks[1], ticks[0]! + 1, 'but one more by today\'s header, at once');
   assert.equal(closed, null, 'Escape lets it go');
   assert.deepEqual(bad && [bad.name, bad.amount], ['倒完水，提肛 30 次', '三十'], 'a count it cannot take: still up, as typed');
   assert.deepEqual([other!.name, other!.habit], ['远眺 20 秒', look.id], 'another habit pressed: its bar in place of the first');
   const page3 = x.habitViews[2]!.rows;
-  const logs = (rows: Row[]) => rows.filter((r) => r.kind === 'habit_log').length;
-  assert.equal(logs(page3), logs(page1) + 1, 'after the first 做了, only the second wrote anything');
+  assert.deepEqual([page3.length, x.habitViews[2]!.ticks], [page2.length, x.habitViews[1]!.ticks], 'after the first 做了, only the second wrote anything');
   assert.deepEqual(x.db.filter((l) => l.startsWith('{did')), ['{did} ', '{did} ', '{did} ', '{did} 眼睛有点干', '{did} ', '{did} '], 'the three written before, and the three 做了, in the notes');
   const page4 = x.habitViews[3]!.rows;
-  assert.deepEqual(page4.slice(-3).map((r) => [r.kind, r.text, r.depth]), [['habit_log', '', 0], [null, '刚写完这句', 0], ['habit_log', '', 0]], 'Enter after a log with no words of its own: a new line under it, not words in the log (found at step 41); the new log under the line just typed');
-  assert.deepEqual(x.db.slice(-2), ['刚写完这句', '{did} '], 'and so in the notes');
+  assert.deepEqual(page4.slice(-2).map((r) => [r.kind, r.text, r.depth]), [['habit_log', '眼睛有点干', 0], [null, '刚写完这句', 0]], 'Enter after a log: a new line, not words in the log (found at step 41)');
+  assert.deepEqual(x.db.slice(-4), ['{did} 眼睛有点干', '{did} ', '刚写完这句', '{did} '], 'and in the notes under the log put away there, the new log under it');
   void water;
   // Step 42 (at acceptance): the timer.
   const [idle, ran, held, back, still] = x.habitBars.slice(13) as Bar[];
@@ -2326,9 +2365,9 @@ test('the language: notes that were there stay Chinese; English loads the page a
   ]) as Seen & { reads: unknown[][]; settingsFile: { language: string } };
   const [zh, en, box, bear, wide] = seen.reads;
   assert.deepEqual([zh![0], zh![1], zh![3]], ['zh-CN', '设置', '日期']);
-  assert.match(String(zh![2]), /今天 0\/3/);
+  assert.equal(zh![2], '每天 3 次');
   assert.deepEqual([en![0], en![1], en![3]], ['en', 'Settings', 'Dates']);
-  assert.match(String(en![2]), /Today 0\/3 · 3× a day/);
+  assert.equal(en![2], '3× a day');
   assert.deepEqual(box!.slice(0, 2), [false, 'true'], 'the settings open again where they were pressed');
   assert.match(String(box![2]), /^Appearance,Language,Theme,Time zone,Agent skill/);
   assert.match(String(box![3]), /^Habits 0\/3/);

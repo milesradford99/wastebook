@@ -350,6 +350,25 @@ h2 .near {
   color: var(--now-ink);
   letter-spacing: 0.02em;
 }
+h2 .near.past { color: var(--muted); } /* step 53: only today has a colour */
+/* The day's logs with nothing written about them (step 53, day-heads.ts): ✓ 3, ending where the times end; a press shows them. */
+h2 .ticks {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  margin-left: auto;
+  font: 400 12px/1.3 var(--font);
+  letter-spacing: 0;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+h2 .ticks::before { content: ''; width: 7px; height: 3.5px; box-sizing: content-box; border: solid var(--done); border-width: 0 0 1.5px 1.5px; transform: translateY(-2px) rotate(-45deg); }
+h2 .ticks::after { content: ''; position: absolute; inset: -5px -8px; } /* a little more to press */
+h2 .ticks:hover, h2 .ticks[aria-expanded="true"] { color: var(--ink); }
+/* A log put away: in its place, with no height, so what measures lines finds it between the two it is between. Hidden, not only cut: the caret never stops in it. */
+.block.away, .block.away > .line { height: 0; min-height: 0; padding-top: 0; padding-bottom: 0; overflow: hidden; visibility: hidden; }
 [data-theme="notes"] h2 { margin-top: 26px; }
 [data-theme="notes"] h2 .near { color: var(--muted); }
 [data-theme="logseq"] h2 { margin: 36px 0 10px; }
@@ -445,24 +464,23 @@ h2 .near {
 
 /* Step 19: an item block and a response, each with a tag at the start of its
    line (a decoration, kinds.ts tagOf): 事项, or what was answered. Small and
-   inline, so the line keeps its height. */
+   inline, so the line keeps its height. Step 53: one shape and one grey,
+   whatever it says, so a tag never stands out more than the words. */
 .tag {
   display: inline-block;
   margin-right: 0.45em;
   padding: 0 0.45em;
-  border-radius: var(--radius);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--muted);
   font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
   line-height: 18px;
   vertical-align: 1px;
   user-select: none;
   white-space: nowrap;
 }
-.item-tag { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 500; }
-.answer { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); }
-/* Step 40: a habit's tag, green as its done dots; grey while paused, as an answer's. */
-.habit-tag { background: color-mix(in srgb, var(--done) 14%, transparent); color: var(--done); font-weight: 500; }
-.plan-tag { background: color-mix(in srgb, var(--warn) 13%, transparent); color: var(--warn); font-weight: 500; font-variant-numeric: tabular-nums; } /* step 48: a slot block, the colour of the timeline's now line */
-.habit-tag.paused { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); font-weight: 400; }
 /* A response taken back (step 23): struck through, its tag and its words, a step lighter. The tag is
    an inline box, which a line's own line-through does not reach. */
 .block[data-withdrawn] > .line, .block[data-withdrawn] > .line .tag {
@@ -677,42 +695,32 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .line a { color: var(--link); text-decoration: underline; text-decoration-color: var(--link-line); text-underline-offset: 2px; cursor: text; }
 body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 
-/* A reference to another block (refs.ts): a soft tinted chip with a small
-   arrow, in the accent colour, so it reads as part of the sentence and as
-   something you can follow, unlike a link (underlined) or your own words.
-   It wraps like text (box-decoration-break), so a long one stays one chip
-   per line. A click goes there. Step 25b (asked for after using 0.18.3): at
-   most ten characters of the block (refs.ts, clipWords), a size smaller than
-   the words round it, its ground and colour quieter, so it does not stand
-   out more than what is written. */
+/* A reference to another block (refs.ts): a small arrow and at most ten
+   characters of the block (step 25b, clipWords), in the words' own ink and
+   size on a quiet underline (step 53: a tinted chip before, one more shape
+   and colour on the line). A click goes there. */
 .line .ref {
-  padding: 0.04em 0.35em 0.04em 0.25em;
   margin: 0 0.08em;
-  border-radius: 5px;
-  font-size: 13px;
-  line-height: 20px; /* less than the line's 24: a smaller size on the same baseline with the line's own made the row 1px taller (step 53) */
-  background: color-mix(in srgb, var(--accent) 6%, transparent);
-  color: color-mix(in srgb, var(--accent) 65%, var(--muted));
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--ink) 32%, transparent);
+  text-underline-offset: 3px;
   cursor: pointer;
   white-space: pre-wrap;
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
-  transition: background-color var(--quick), color var(--quick);
+  transition: text-decoration-color var(--quick);
 }
 .line .ref::before {
   content: '↗';
-  display: inline-block;
+  display: inline-block; /* the underline is the words', not the arrow's */
   margin-right: 0.22em;
-  font-size: 0.8em;
-  font-weight: 600;
-  opacity: 0.65;
-  transform: translateY(-0.04em);
+  font-size: 12px;
+  line-height: 20px; /* less than the line's 24, or the row is taller */
+  opacity: 0.8;
 }
-.line .ref:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
-.line .ref:hover::before { opacity: 1; }
+.line .ref:hover { text-decoration-color: var(--ink); }
 .line .ref.empty { font-style: italic; }
 /* A block deleted since: its last words, struck, in grey. */
-.line .ref.gone { background: color-mix(in srgb, var(--muted) 12%, transparent); color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); }
+.line .ref.gone { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); }
 .line .ref.gone::before { content: '⊘'; text-decoration: none; }
 
 /* How many blocks refer to this one: a small chip left of the time. */
@@ -1446,36 +1454,32 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
    item holds, a small mark at the line's right end, before its time, as the
    number of blocks that refer to it is: a flag, and how many times the item
    was followed up. Nearest the time; that number, when there too, left of it.
-   Fixed width, so the number beside it knows where to stand. */
+   Step 53: no ground of its own and as narrow as what it says, so the words
+   beside it wrap no sooner than they must; as grey as a time. */
 .block > .imark {
   position: absolute;
-  right: calc(3.3em + var(--tx));
+  right: calc(3.3em + 6px + var(--tx));
   top: calc((var(--lh) - 18px) / 2);
   z-index: 1;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
   gap: 2px;
-  width: 34px;
   height: 18px;
-  box-sizing: border-box;
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--accent) 9%, transparent);
-  color: color-mix(in srgb, var(--accent) 75%, var(--muted));
+  color: var(--muted);
   font-size: 12px;
-  font-weight: 600;
   line-height: 18px;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   user-select: none;
-  transition: background-color var(--quick), color var(--quick);
+  transition: color var(--quick);
 }
+.block > .imark::after { content: ''; position: absolute; inset: -3px -6px; } /* a little more to press */
 .block > .imark svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.block > .imark.closed { background: color-mix(in srgb, var(--muted) 10%, transparent); color: var(--muted); } /* done or dropped: grey, as the panel's closed tags */
-.block > .imark:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
-.block:has(> .imark) > .cited { right: calc(3.3em + 38px + var(--tx)); }
-.block:has(> .imark) > .line { padding-right: calc(3.5em + 40px + var(--tx)); }
-.block:has(> .imark):has(> .cited) > .line { padding-right: calc(5.5em + 40px + var(--tx)); }
+.block > .imark.closed { opacity: 0.8; } /* done or dropped */
+.block > .imark:hover { color: var(--ink); opacity: 1; }
+.block:has(> .imark) > .cited { right: calc(3.3em + 34px + var(--tx)); }
+.block:has(> .imark) > .line { padding-right: calc(3.5em + 26px + var(--tx)); }
+.block:has(> .imark):has(> .cited) > .line { padding-right: calc(5.5em + 34px + var(--tx)); }
 
 /* The way forward (step 25b): an item block's line is pressed to go to its
    item (follow.ts), so it shows the hand, as a reference does. When the
@@ -1486,8 +1490,7 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
 .block[data-kind="item"] > .line { cursor: pointer; }
 .follow-menu.item-card { width: 340px; padding: 10px 12px 8px; font-size: 13px; line-height: 22px; }
 .item-card .head-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.item-card .ctag { flex: none; padding: 0 0.45em; border-radius: var(--radius); background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); font-size: 12px; font-weight: 600; line-height: 18px; }
-.item-card .ctag.open { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.item-card .ctag { flex: none; margin: 0; vertical-align: 0; }
 .item-card .ctitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink); }
 .item-card .quote { margin: 4px 0 0; padding: 0 0 0 9px; border-left: 2px solid var(--rule); color: var(--muted); line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .item-card .thread { position: relative; margin-top: 6px; }
@@ -1528,12 +1531,8 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
 .pane .title.untitled { color: var(--muted); font-weight: 400; } /* step 25: started by the user, not titled yet: the words it started from */
 
 /* Step 40: micro-habits (habits.ts). After a habit's words, what it is set
-   to, so it reads without opening the form: today's count as dots, then the
-   same in words and its settings, small and muted, like a time. */
-.hcount { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; font-size: 13px; line-height: 20px; color: var(--muted); font-variant-numeric: tabular-nums; user-select: none; }
-.hdots { display: inline-flex; gap: 3px; }
-.hdots > span { width: 7px; height: 7px; box-sizing: border-box; border-radius: 50%; border: 1px solid var(--muted); }
-.hdots > span.on { background: var(--done); border-color: var(--done); }
+   to, so it reads without opening the form: small and muted, like a time. */
+.hcount { margin-left: 8px; font-size: 13px; line-height: 20px; color: var(--muted); font-variant-numeric: tabular-nums; user-select: none; cursor: pointer; }
 /* One time a habit was done: a line of its own, muted;
    a ✓ where the bullet would be; its time on the right as any block's. */
 .block[data-kind="habit_log"] > .line { color: var(--muted); }
@@ -1640,7 +1639,7 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
 .habit-bar .name.empty { color: var(--muted); font-weight: 400; }
 .habit-bar .l2 { grid-area: l2; min-width: 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .habit-bar .week { grid-area: week; align-self: stretch; display: flex; margin: 0 -5px 0 24px; } /* 日's glyph, not its column, ends where the page's times and 做了 end */
-/* This week, each day a column under its name; its circles as the page's count dots (.hdots). */
+/* This week, each day a column under its name; its circles. */
 .habit-bar .day { display: grid; grid-template-rows: 24px 22px; justify-items: center; align-items: center; width: 22px; }
 .habit-bar .dn { font-size: 12px; line-height: 24px; color: var(--muted); }
 .habit-bar .day.today .dn { color: var(--ink); font-weight: 600; }

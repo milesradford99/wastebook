@@ -1,10 +1,10 @@
 // The editor's schema and keys. One document; every block is a node that
 // holds its line of text and then the blocks under it (ADR 0002).
 import { Editor, Extension, Node } from '@tiptap/core';
+import { joinTextblockBackward } from '@tiptap/pm/commands';
 import { history, redo, undo } from '@tiptap/pm/history';
-import { Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state';
+import { Plugin, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
-import type { Node as PMNode } from '@tiptap/pm/model';
 import { parseType, type DocJSON } from './doc.ts';
 import type { BlockType } from '../rows.ts';
 import { Link, Marks } from './marks.ts';
@@ -14,11 +14,11 @@ import { BlockKinds, clearTypeAtStart, clearTypeWhenEmpty, setType, typeAfterEnt
 import { keepEdges } from './load.ts';
 import { Dragging } from './drag.ts';
 import { FoldToggles, foldHere, indentOpening, keepFolded, outdentOpening, outdentWhenEmpty, unfoldHere } from './fold.ts';
-import { moveDown, moveUp } from './outline.ts';
+import { indent, moveDown, moveUp } from './outline.ts';
 import { selectMore } from './select.ts';
 import { PasteText } from './paste.ts';
-import { dayLabel, dayOf, timeOf, whenOf } from './clock.ts';
-import { mainline } from '../days.ts';
+import { Days } from './day-heads.ts';
+import { across, LogsAway } from './logs.ts';
 import { Images } from './images.ts';
 import { foot } from './foot.ts';
 
@@ -166,13 +166,14 @@ const Block = Node.create({
       // Indent, outdent, move past a sibling (outline.ts). Always handled:
       // Tab is never passed on to the browser. Under a folded block, or on
       // one with blocks after it, Tab and Shift+Tab unfold it first (fold.ts).
-      Tab: () => indentOpening(this.editor.state, this.editor.view.dispatch, this.editor.view),
+      // Step 53: past the logs put away between (logs.ts), as if they were not there.
+      Tab: () => across(this.editor, 'up', indent) || indentOpening(this.editor.state, this.editor.view.dispatch, this.editor.view),
       'Shift-Tab': () => outdentOpening(this.editor.state, this.editor.view.dispatch, this.editor.view),
       // Fold, unfold (fold.ts).
       'Mod-ArrowUp': () => foldHere(this.editor.state, this.editor.view.dispatch, this.editor.view),
       'Mod-ArrowDown': () => unfoldHere(this.editor.state, this.editor.view.dispatch, this.editor.view),
-      'Alt-Shift-ArrowUp': () => moveUp(this.editor.state, this.editor.view.dispatch),
-      'Alt-Shift-ArrowDown': () => moveDown(this.editor.state, this.editor.view.dispatch),
+      'Alt-Shift-ArrowUp': () => across(this.editor, 'up', moveUp) || moveUp(this.editor.state, this.editor.view.dispatch),
+      'Alt-Shift-ArrowDown': () => across(this.editor, 'down', moveDown) || moveDown(this.editor.state, this.editor.view.dispatch),
       // A bit more each time: the line, its block, the block around it (select.ts).
       'Mod-a': () => selectMore(this.editor.state, this.editor.view.dispatch),
       // At the start of a heading, to-do or quote: plain text again (kinds.ts).
@@ -181,7 +182,7 @@ const Block = Node.create({
         if (clearTypeAtStart(this.editor.state, this.editor.view.dispatch)) return true;
         const { $from, empty } = this.editor.state.selection;
         if (!empty || $from.parentOffset !== 0 || $from.pos <= 2) return false;
-        return this.editor.commands.joinTextblockBackward();
+        return across(this.editor, 'join-up', joinTextblockBackward) || this.editor.commands.joinTextblockBackward();
       },
     };
   },
@@ -233,86 +234,8 @@ const History = Extension.create({
   }),
 });
 
-// When each block was written, in the zone the user set (step 18c): a date
-// header above the first top-level block of each day, and each block's time
-// at its right (data-time, drawn by page.css). Headers follow the page's line
-// of days (`mainline`, days.ts: found in 0.18.3, a line written today in the
-// middle of yesterday split yesterday in two): only top-level blocks on that
-// line start a day. A block written on another day than the one it sits
-// under (off the line, or a child written later than its parent's day) shows
-// that day by its time (`whenOf`: 今天 09:05, 12月9日), and is marked
-// `data-dated` for the room it takes. Both are decorations, never saved,
-// worked out again when the page changes or the zone does (a transaction
-// with this key's meta: `redrawTimes`).
-export const daysKey = new PluginKey<DecorationSet>('days');
-
-function days(state: EditorState): DecorationSet {
-  const decos: Decoration[] = [];
-  const now = Date.now();
-  const tops: { node: PMNode; offset: number; day: string | null }[] = [];
-  state.doc.forEach((node: PMNode, offset: number) => {
-    const at = node.attrs.createdAt as number | null;
-    tops.push({ node, offset, day: at === null ? null : dayOf(at) });
-  });
-  const on = mainline(tops.map((t) => t.day));
-  const under = new Map<number, string>(); // each top-level block's position: the day it sits under ('' above the first)
-  let day = '';
-  tops.forEach(({ node, offset, day: d }, i) => {
-    if (on[i] && d !== day) {
-      day = d!;
-      const at = node.attrs.createdAt as number;
-      const { date, near } = dayLabel(at, now);
-      const key = `${day} ${near ?? ''}`;
-      const shown = day;
-      decos.push(Decoration.widget(offset, () => {
-        const h = document.createElement('h2');
-        h.contentEditable = 'false';
-        h.dataset.day = shown; // YYYY-MM-DD, for tests and anyone reading the page
-        const s = document.createElement('span');
-        s.className = 'date';
-        s.textContent = date;
-        h.append(s);
-        if (near) { const n = document.createElement('span'); n.className = 'near'; n.textContent = near; h.append(n); }
-        return h;
-      }, { side: -1, key }));
-    }
-    under.set(offset, day);
-  });
-  let section = '';
-  state.doc.descendants((node, pos, parent) => {
-    if (node.type.name === 'line') return false;
-    if (parent === state.doc) section = under.get(pos) ?? '';
-    const at = node.attrs.createdAt as number | null;
-    if (node.type.name === 'block' && at !== null) {
-      const own = dayOf(at) === section;
-      decos.push(Decoration.node(pos, pos + node.nodeSize, own ? { 'data-time': timeOf(at) } : { 'data-time': whenOf(at, now), 'data-dated': '' }));
-    }
-    return true;
-  });
-  return DecorationSet.create(state.doc, decos);
-}
-
-const Days = Extension.create({
-  name: 'dayHeaders',
-  addProseMirrorPlugins: () => [
-    new Plugin({
-      key: daysKey,
-      state: {
-        init: (_, state) => days(state),
-        apply: (tr, set, _old, state) => (tr.docChanged || tr.getMeta(daysKey) ? days(state) : set),
-      },
-      props: { decorations: (state) => daysKey.getState(state) },
-    }),
-  ],
-});
-
-/** Draw every day header and time again (the zone changed): no change to the document, not in undo history, nothing to save. */
-export const redrawTimes = (editor: Editor): void => {
-  editor.view.dispatch(editor.state.tr.setMeta(daysKey, true).setMeta('addToHistory', false));
-};
-
 /** The editor's schema and behaviour, without a window: tests build the schema from this with `getSchema`. */
-export const extensions = [Doc, Text, Line, Block, Stub, Images, PasteText, EditingBlock, History, Days, FoldToggles, Dragging, BlockKinds, ...Marks, Link, BlockRef, RefSearch, SlashMenu, Cited];
+export const extensions = [Doc, Text, Line, Block, Stub, Images, PasteText, EditingBlock, History, Days, LogsAway, FoldToggles, Dragging, BlockKinds, ...Marks, Link, BlockRef, RefSearch, SlashMenu, Cited];
 
 const topEdge = (): number => document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 38;
 

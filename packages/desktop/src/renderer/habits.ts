@@ -7,12 +7,13 @@
 // with the block's rev, a conflict if it changed elsewhere meanwhile.
 //
 // After a habit's words, what it is set to, in words, so it can be read
-// without opening the form (the user, 2026-12-14): today's count as dots and
-// `今天 2/4`, then `每天 4 次 · 每次 20 秒 · 每次做 30` (a decoration, never
-// saved). One time a habit was done (a habit log, made by the bar from step
+// without opening the form (the user, 2026-12-14): `每天 4 次，每次 20 秒`, a
+// decoration, never saved. (Until step 53 today's count stood before it: the
+// panel's ring and the day's header say it.) One time a habit was done (a habit log, made by the bar from step
 // 41) is a line of its own: a ✓ where the bullet would be, `远眺 20 秒 · 做了
 // 30 · ` then its own words (which stay editable), its time on the right like
-// any block's.
+// any block's; with no words of its own, only a
+// number by its day's header (step 53, day-heads.ts).
 //
 // Step 40b: the same form opens from a habit's row on the panel, where the
 // habit may not be on the page: there each change is written by main (main.ts).
@@ -25,12 +26,12 @@ import { ReplaceStep } from '@tiptap/pm/transform';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { HABIT_LIMITS, type BlockType, type HabitInfo, type HabitType } from '../rows.ts';
-import { durationWords, habitWords, logWords, settingsWords } from './habit-words.ts';
+import { durationWords, logWords, settingsWords } from './habit-words.ts';
 import { setType } from './kinds.ts';
 import { LOADING } from './load.ts';
 import { W } from './lang.ts';
 
-export { durationWords, habitWords, logWords, MAX_DOTS, settingsWords } from './habit-words.ts';
+export { durationWords, logWords, settingsWords } from './habit-words.ts';
 
 /** What this needs from the page (main.ts); step 41: `bar` opens the habit bar for a habit (habit-bar.ts). */
 export const habits: { api: { habits(ids: string[]): Promise<HabitInfo[]> } | null; bar: ((id: string) => void) | null } = { api: null, bar: null };
@@ -50,28 +51,15 @@ function decorate(doc: PMNode, info: State): DecorationSet {
     const t = node.attrs.blockType as BlockType | null;
     const line = node.firstChild!;
     if (t?.kind === 'habit') {
-      const id = node.attrs.blockId as string | null;
-      const { dots, words } = habitWords(t, id ? info.get(id)?.done ?? 0 : 0);
+      const words = settingsWords(t);
       // At the end of the line's words (after the caret's place there).
       decos.push(Decoration.widget(pos + 2 + line.content.size, () => {
         const el = document.createElement('span');
-        el.className = `hcount${t.paused ? ' paused' : ''}`;
+        el.className = 'hcount';
         el.contentEditable = 'false';
-        if (dots) {
-          const row = document.createElement('span');
-          row.className = 'hdots';
-          for (let i = 0; i < dots.of; i++) {
-            const d = document.createElement('span');
-            if (i < dots.done) d.className = 'on';
-            row.append(d);
-          }
-          el.append(row);
-        }
-        const w = document.createElement('span');
-        w.textContent = words;
-        el.append(w);
+        el.textContent = words;
         return el;
-      }, { side: 1, key: `hcount-${dots?.done ?? ''}-${words}`, ignoreSelection: true, marks: [] }));
+      }, { side: 1, key: `hcount-${words}`, ignoreSelection: true, marks: [] }));
     } else if (t?.kind === 'habit_log') {
       const words = logWords(info.get(t.habit)?.name, t.amount, line.content.size > 0);
       if (!words) return true;
@@ -131,7 +119,7 @@ export const Habits = Extension.create({
         decorations: (state) => key.getState(state)?.decos ?? null,
         handleDOMEvents: {
           // Step 41 (ADR 0006 decision 4): a press on what follows a habit's
-          // words (today's dots and its settings) opens the bar, as a press on
+          // words (its settings) opens the bar, as a press on
           // its row on the panel does; taken before the editor puts the caret
           // there. Only a plain left press, on a habit already saved.
           mousedown: (_view, e) => {
@@ -149,7 +137,7 @@ export const Habits = Extension.create({
   ],
 });
 
-/** This transaction carries the habits' names and today's counts, as main gave them (outside undo). */
+/** This transaction carries the habits' names, as main gave them (outside undo). */
 export const withHabitInfo = (tr: Transaction, rows: HabitInfo[]): Transaction =>
   tr.setMeta(key, new Map(rows.map((r) => [r.id, r]))).setMeta('addToHistory', false);
 
@@ -173,7 +161,7 @@ function habitIds(doc: PMNode): string[] {
   return [...ids].slice(0, 1000);
 }
 
-/** Read the habits' names and counts now, after each save and load (`saved`: autosave's meta), when the window comes back, and each minute. */
+/** Read the habits' names now, after each save and load (`saved`: autosave's meta), and when the window comes back. */
 export function startHabits(editor: Editor, saved: string): { check(): void } {
   view = editor.view;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -186,14 +174,13 @@ export function startHabits(editor: Editor, saved: string): { check(): void } {
     void (ids.length ? api.habits(ids) : Promise.resolve([] as HabitInfo[])).then((rows) => {
       if (n !== asked || editor.isDestroyed) return; // a newer read is on its way
       const now = key.getState(editor.state)?.info;
-      if (now && now.size === rows.length && rows.every((r) => { const o = now.get(r.id); return o?.name === r.name && o.done === r.done; })) return; // nothing new: no redraw
+      if (now && now.size === rows.length && rows.every((r) => { const o = now.get(r.id); return o?.name === r.name; })) return; // nothing new: no redraw
       editor.view.dispatch(withHabitInfo(editor.state.tr, rows));
     });
   };
   const soon = () => { clearTimeout(timer); timer = setTimeout(read, 200); };
   editor.on('transaction', ({ transaction }) => { if (transaction.getMeta(saved) || transaction.getMeta(LOADING)) soon(); });
-  window.addEventListener('focus', soon); // a count changed by wb meanwhile
-  setInterval(soon, 60_000); // a new day while the window sits open (redrawn only if a count changed)
+  window.addEventListener('focus', soon); // a habit renamed elsewhere meanwhile
   read();
   return { check: soon };
 }

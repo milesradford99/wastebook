@@ -56,8 +56,8 @@ export type PlanSlotType = { kind: 'plan_slot'; day: string; slot?: string; plan
  */
 export const HABIT_LIMITS = { times: [1, 20], seconds: [10, 3600], amount: [1, 9999] } as const;
 
-/** A habit as the page shows it (step 40): its name, and how many times it was done today (in the notes' zone). */
-export type HabitInfo = { id: string; name: string; done: number };
+/** A habit as the page's logs name it (step 40). */
+export type HabitInfo = { id: string; name: string };
 
 /**
  * An image (step 18c): a block of its own, its words the caption. `file` is

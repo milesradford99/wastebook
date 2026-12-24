@@ -10,29 +10,14 @@ export function durationWords(seconds: number): string {
   return W.duration(Math.floor(seconds / 60), seconds % 60);
 }
 
-/** A habit's settings in words, as its line and the form's top show them: `每天 4 次 · 每次 20 秒 · 每次做 30`, `已暂停` first when paused. */
+/** A habit's settings in words, as its line and the form's top show them: `每天 4 次，每次 20 秒，每次做 30`, `已暂停` first when paused. */
 export function settingsWords(t: HabitType): string {
   return [
     t.paused ? W.paused : null,
     W.timesADay(t.times),
     t.seconds !== undefined ? W.eachFor(durationWords(t.seconds)) : null,
     t.amount !== undefined ? W.eachAmount(t.amount) : null,
-  ].filter(Boolean).join(' · ');
-}
-
-/** The most times a day drawn as dots; above it, only the numbers. */
-export const MAX_DOTS = 8;
-
-/**
- * What follows a habit's words: today's count as dots (null: none drawn; when
- * paused, or more than MAX_DOTS a day) and in words, then its settings.
- */
-export function habitWords(t: HabitType, done: number): { dots: { done: number; of: number } | null; words: string } {
-  if (t.paused) return { dots: null, words: settingsWords(t) };
-  return {
-    dots: t.times <= MAX_DOTS ? { done: Math.min(done, t.times), of: t.times } : null,
-    words: `${W.todayCount(done, t.times)} · ${settingsWords(t)}`,
-  };
+  ].filter(Boolean).join(W.comma);
 }
 
 /** What a log's line starts with, before its own words: its habit's name and how many were done. Its time is on the right, as any block's. */

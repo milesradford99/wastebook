@@ -263,10 +263,10 @@ app.whenReady().then(async () => {
       fontSize: getComputedStyle(document.body).fontSize,
       headers: [...document.querySelectorAll('h2')].map((h) => h.textContent),
       days: [...document.querySelectorAll('h2')].map((h) => h.dataset.day),
-      times: [...document.querySelectorAll('.block:not(.stub)')].map((b) => b.dataset.time || ''),
+      times: [...document.querySelectorAll('.block:not(.stub, .away)')].map((b) => b.dataset.time || ''),
       // Found in 0.18.3: a time with its day (data-dated) is wider. How far the line's words keep clear of the time, for each block.
       timeRoom: (() => { const c = document.createElement('canvas').getContext('2d');
-        return [...document.querySelectorAll('.block:not(.stub)')].filter((b) => b.dataset.time).map((b) => {
+        return [...document.querySelectorAll('.block:not(.stub, .away)')].filter((b) => b.dataset.time).map((b) => {
           const after = getComputedStyle(b, '::after'); c.font = after.fontSize + ' ' + after.fontFamily;
           const line = b.querySelector(':scope > .line'), l = line.getBoundingClientRect(), r = b.getBoundingClientRect();
           return { time: b.dataset.time, dated: b.hasAttribute('data-dated'), clear: Math.round((r.right - c.measureText(b.dataset.time).width) - (l.right - parseFloat(getComputedStyle(line).paddingRight))) }; }); })(),
@@ -430,7 +430,7 @@ app.whenReady().then(async () => {
     }
     if ('itemLine' in a || 'pickCard' in a || 'imark' in a || 'rightClick' in a || 'pickMenu' in a) {
       // A row by its words: all its line's text, or its own (step 40: without the count at a habit's end).
-      const rowOf = (words: string) => `[...document.querySelectorAll('.block:not(.stub)')].find((b) => { const l = b.querySelector(':scope > .line'); const c = l.cloneNode(true); c.querySelectorAll('[contenteditable=false]').forEach((x) => x.remove()); return l.textContent === ${JSON.stringify(words)} || c.textContent === ${JSON.stringify(words)}; })`;
+      const rowOf = (words: string) => `[...document.querySelectorAll('.block:not(.stub, .away)')].find((b) => { const l = b.querySelector(':scope > .line'); const c = l.cloneNode(true); c.querySelectorAll('[contenteditable=false]').forEach((x) => x.remove()); return l.textContent === ${JSON.stringify(words)} || c.textContent === ${JSON.stringify(words)}; })`;
       const target = 'itemLine' in a ? `${rowOf(a.itemLine)}?.querySelector(':scope > .line')`
         : 'pickCard' in a ? `[...document.querySelectorAll('.item-card .brow, .item-card .into, .item-card .act')].find((i) => (i.querySelector('.words')?.textContent ?? i.textContent) === ${JSON.stringify(a.pickCard)})`
         : 'imark' in a ? `${rowOf(a.imark)}?.querySelector(':scope > .imark')`
@@ -467,7 +467,7 @@ app.whenReady().then(async () => {
         const group = (n) => { const g = f.querySelector('.opts[data-name=' + n + ']'); const box = g.querySelector('.other-box');
           return { question: g.previousElementSibling.textContent, choices: [...g.querySelectorAll('.opt')].map((b) => b.textContent), chosen: g.querySelector('.opt[aria-checked=true]')?.textContent ?? null,
             box: shown(box) ? g.querySelector('input').value + ' ' + box.querySelector('.unit').textContent : null }; };
-        const line = [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => { const c = l.cloneNode(true); c.querySelectorAll('[contenteditable=false]').forEach((x) => x.remove()); return c.textContent === f.querySelector('.name').textContent; });
+        const line = [...document.querySelectorAll('.block:not(.stub, .away) > .line')].find((l) => { const c = l.cloneNode(true); c.querySelectorAll('[contenteditable=false]').forEach((x) => x.remove()); return c.textContent === f.querySelector('.name').textContent; });
         const a = f.querySelector('.amount'); const r = f.getBoundingClientRect();
         return { name: f.querySelector('.name').textContent, sum: f.querySelector('.sum').textContent, times: group('times'), seconds: group('seconds'),
           amount: { question: a.previousElementSibling.textContent, value: a.querySelector('input').value, none: shown(a.querySelector('.unit')) ? a.querySelector('.unit').textContent : null },
@@ -576,7 +576,7 @@ app.whenReady().then(async () => {
       // The count's spot, and whether something (the panel) is over it. How much
       // the panel covers depends on the window's inner height, which differs by
       // platform (Linux has a menu bar), so a covered count is scrolled to first.
-      const find = (scroll: boolean) => js(`(() => { const l = [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => { const c = l.cloneNode(true); c.querySelectorAll('[contenteditable=false]').forEach((x) => x.remove()); return c.textContent === ${JSON.stringify(a.hcount)} && l.querySelector('.hcount'); });
+      const find = (scroll: boolean) => js(`(() => { const l = [...document.querySelectorAll('.block:not(.stub, .away) > .line')].find((l) => { const c = l.cloneNode(true); c.querySelectorAll('[contenteditable=false]').forEach((x) => x.remove()); return c.textContent === ${JSON.stringify(a.hcount)} && l.querySelector('.hcount'); });
         if (!l) throw new Error('no habit on the page says that'); const h = l.querySelector('.hcount'); if (${scroll}) h.scrollIntoView({ block: 'center' });
         const r = h.getBoundingClientRect(); const x = Math.round(r.left + 12), y = Math.round(r.top + r.height / 2); const top = document.elementFromPoint(x, y);
         return { x, y, over: top && !h.contains(top) ? top.tagName + '.' + top.className : null }; })()`);
@@ -611,7 +611,7 @@ app.whenReady().then(async () => {
       habitBars.push(await js(`(() => { const b = document.querySelector('.habit-bar'); if (!b) return null;
         const r = b.getBoundingClientRect(); const name = b.querySelector('.name').getBoundingClientRect();
         const ink = (e) => { const g = document.createRange(); g.selectNodeContents(e); return g.getBoundingClientRect(); };
-        const top = [...document.querySelectorAll('.block:not(.stub)')].find((x) => !x.parentElement.closest('.block'));
+        const top = [...document.querySelectorAll('.block:not(.stub, .away)')].find((x) => !x.parentElement.closest('.block'));
         const wl = top ? top.querySelector(':scope > .line').getBoundingClientRect().left : null;
         const sel = getSelection(); const caretLine = sel?.anchorNode && document.activeElement?.closest('.ProseMirror') ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement).closest('.line') : null;
         const ae = document.activeElement;
@@ -675,9 +675,9 @@ app.whenReady().then(async () => {
       continue;
     }
     if ('habitsSeen' in a) {
-      habitViews.push(await js(`(() => ({ form: !!document.querySelector('.habit-form'), caretIn: getSelection()?.anchorNode?.parentElement?.closest('.ProseMirror') ? true : false,
-        rows: [...document.querySelectorAll('.block:not(.stub)')].map((b) => { const l = b.querySelector(':scope > .line'); const c = l.cloneNode(true); c.querySelectorAll('[contenteditable=false]').forEach((x) => x.remove());
-          const r = l.getBoundingClientRect(); return { text: c.textContent, kind: b.dataset.kind ?? null, tag: l.querySelector('.tag') ? [...l.querySelector('.tag').classList].filter((c) => c !== 'tag' && !c.startsWith('ProseMirror')).join(' ') + ':' + l.querySelector('.tag').textContent : null, count: l.querySelector('.hcount')?.textContent ?? null, dots: [...l.querySelectorAll('.hdots > span')].map((d) => (d.classList.contains('on') ? '●' : '○')).join(''), time: getComputedStyle(b, '::after').display === 'none' ? null : getComputedStyle(b, '::after').content, log: l.querySelector('.hlog')?.textContent ?? null,
+      habitViews.push(await js(`(() => ({ ticks: [...document.querySelectorAll('h2')].map((x) => x.dataset.day + ' ' + (x.querySelector('.ticks')?.textContent ?? 0)), form: !!document.querySelector('.habit-form'), caretIn: getSelection()?.anchorNode?.parentElement?.closest('.ProseMirror') ? true : false,
+        rows: [...document.querySelectorAll('.block:not(.stub, .away)')].map((b) => { const l = b.querySelector(':scope > .line'); const c = l.cloneNode(true); c.querySelectorAll('[contenteditable=false]').forEach((x) => x.remove());
+          const r = l.getBoundingClientRect(); return { text: c.textContent, kind: b.dataset.kind ?? null, tag: l.querySelector('.tag') ? [...l.querySelector('.tag').classList].filter((c) => c !== 'tag' && !c.startsWith('ProseMirror')).join(' ') + ':' + l.querySelector('.tag').textContent : null, count: l.querySelector('.hcount')?.textContent ?? null, time: getComputedStyle(b, '::after').display === 'none' ? null : getComputedStyle(b, '::after').content, log: l.querySelector('.hlog')?.textContent ?? null,
             top: Math.round(r.top), left: Math.round(r.left), h: Math.round(r.height), depth: (() => { let d = 0; for (let e = b.parentElement?.closest('.block'); e; e = e.parentElement?.closest('.block')) d++; return d; })(), unsaved: b.classList.contains('unsaved'), bullet: getComputedStyle(b, '::before').display !== 'none' ? (getComputedStyle(b, '::before').transform === 'none' ? 'dot' : 'tick') : null }; }) }))()`));
       continue;
     }
@@ -699,7 +699,7 @@ app.whenReady().then(async () => {
         const b = [...r.querySelectorAll('.act')].find((x) => x.dataset.answer === ${JSON.stringify(act)});
         const c = b && b.getBoundingClientRect();
         const last = [...r.querySelectorAll('.act')].filter(shown).at(-1); const g = document.createRange(); if (last) g.selectNodeContents(last);
-        const top = [...document.querySelectorAll('.block:not(.stub)')].find((x) => !x.parentElement.closest('.block'));
+        const top = [...document.querySelectorAll('.block:not(.stub, .away)')].find((x) => !x.parentElement.closest('.block'));
         return { acts: [...r.querySelectorAll('.act')].filter(shown).map((x) => x.textContent), side: shown(r.querySelector('.side')), h: Math.round(r.getBoundingClientRect().height),
           wordsRight: last ? Math.round(g.getBoundingClientRect().right) : null, pageTimeRight: top ? Math.round(top.getBoundingClientRect().right) : null,
           at: shown(b) ? { x: Math.round(c.left + c.width / 2), y: Math.round(c.top + c.height / 2) } : null }; })()`);
@@ -744,7 +744,7 @@ app.whenReady().then(async () => {
           if (by === 'blur') {
             // A press on the page's last line in sight, below the panel.
             const p = await js(`(() => { const top = document.querySelector('.topbar').getBoundingClientRect().bottom;
-              const r = [...document.querySelectorAll('.block:not(.stub) > .line')].map((l) => l.getBoundingClientRect()).filter((b) => b.top > top && b.bottom < innerHeight).at(-1);
+              const r = [...document.querySelectorAll('.block:not(.stub, .away) > .line')].map((l) => l.getBoundingClientRect()).filter((b) => b.top > top && b.bottom < innerHeight).at(-1);
               return { x: Math.round(r.left + 40), y: Math.round(r.top + r.height / 2) }; })()`);
             await press(p);
           } else await key('Return');
@@ -778,8 +778,8 @@ app.whenReady().then(async () => {
           return { x: Math.round((x - tag.x) * 10) / 10, dotsX: Math.max(...dots.map((d) => Math.abs(d.x - tag.x))), top: Math.round((top - tag.bottom) * 10) / 10, bottom: Math.round((bottom - last.y) * 10) / 10,
             ...(fm ? { fold: { dx: Math.round((fm.x - tag.x) * 10) / 10, dy: Math.round((fm.y - (dots[0].y + dots[1].y) / 2) * 10) / 10, clear: (() => { const [d0, d1] = seenDots.map((d) => d.getBoundingClientRect()), r = f.getBoundingClientRect(); return r.top >= d0.bottom && r.bottom <= d1.top; })() } } : {}) };
         });
-        const top = [...document.querySelectorAll('.block:not(.stub)')].find((b) => !b.parentElement.closest('.block'));
-        const first = [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => l.getBoundingClientRect().bottom > document.querySelector('.topbar').getBoundingClientRect().bottom);
+        const top = [...document.querySelectorAll('.block:not(.stub, .away)')].find((b) => !b.parentElement.closest('.block'));
+        const first = [...document.querySelectorAll('.block:not(.stub, .away) > .line')].find((l) => l.getBoundingClientRect().bottom > document.querySelector('.topbar').getBoundingClientRect().bottom);
         return {
           button: !button || button.hidden ? '' : [...button.querySelectorAll('.part')].map((x) => [...x.children].map((y) => y.textContent).join(' ')).join(' '),
           buttonBox: !button || button.hidden ? null : box(button),
@@ -799,7 +799,7 @@ app.whenReady().then(async () => {
           paneBox: pane.hidden ? null : box(pane),
           tail: (() => { const r = [...pane.querySelectorAll('.row')].pop(); return pane.hidden || !r ? null : Math.round((pane.getBoundingClientRect().bottom - r.getBoundingClientRect().bottom) * 10) / 10; })(), // under its last row, to its bottom edge (asked for after trying 0.18.3: as tall as what it holds)
           scrolls: (() => { const l = pane.querySelector('.list'); return !pane.hidden && l.scrollHeight > l.clientHeight + 1; })(),
-          cut: (() => { const at = pane.querySelector('.list').getBoundingClientRect().bottom; return pane.hidden ? [] : [...pane.querySelectorAll('.row, .quote')].filter((r) => { const b = r.getBoundingClientRect(); return b.height && !r.closest('.more:not(.open), .srows:not(.open)') && b.top < at - 1 && b.bottom > at + 1; }).map((r) => r.textContent); })(), // step 53: lines its edge cuts through
+          cut: (() => { const at = pane.querySelector('.list').getBoundingClientRect().bottom; return pane.hidden ? [] : [...pane.querySelectorAll('.row, .quote')].filter((r) => { const b = r.getBoundingClientRect(); if (!b.height || r.closest('.more:not(.open), .srows:not(.open)')) return false; const st = getComputedStyle(r), air = (parseFloat(st.lineHeight) - parseFloat(st.fontSize)) / 2; return b.top + air < at && b.bottom - air > at; }).map((r) => r.textContent); })(), // step 53: lines whose letters its edge cuts through (a line is taller than its letters by air, above and below)
           rows: [...pane.querySelectorAll('.row')].filter((r) => !r.closest('.more:not(.open)')).map((r) => (r.classList.contains('gone') ? '~~' : '') + line(r)), // step 25b: not those folded away
           aboves: [...pane.querySelectorAll('.above')].length, // step 25b: none
           quotes: [...pane.querySelectorAll('.quote')].map((q) => q.textContent), // step 25b: where each item stands, under its title
@@ -892,7 +892,7 @@ app.whenReady().then(async () => {
       // once loading is done, where that same line is now.
       const first = await js(`(() => {
         window.scrollTo(0, ${a.scrollTo});
-        const line = [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => l.getBoundingClientRect().bottom > 0);
+        const line = [...document.querySelectorAll('.block:not(.stub, .away) > .line')].find((l) => l.getBoundingClientRect().bottom > 0);
         return { id: line.parentElement.dataset.blockId, before: line.getBoundingClientRect().top };
       })()`);
       await settled();
@@ -905,7 +905,7 @@ app.whenReady().then(async () => {
       for (let i = 0; i < a.times; i++) {
         const first = await js(`(() => {
           window.scrollBy(0, ${a.stepDown});
-          const line = [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => l.getBoundingClientRect().bottom > 0);
+          const line = [...document.querySelectorAll('.block:not(.stub, .away) > .line')].find((l) => l.getBoundingClientRect().bottom > 0);
           return line ? { id: line.parentElement.dataset.blockId, before: line.getBoundingClientRect().top } : null;
         })()`);
         await settled();
@@ -925,7 +925,7 @@ app.whenReady().then(async () => {
       for (; rounds < 400; rounds++) {
         const first = await js(`(() => {
           window.scrollTo(0, ${a.edge === 'top' ? 0 : 'document.documentElement.scrollHeight'});
-          const line = [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => l.getBoundingClientRect().bottom > 0);
+          const line = [...document.querySelectorAll('.block:not(.stub, .away) > .line')].find((l) => l.getBoundingClientRect().bottom > 0);
           return line ? { id: line.parentElement.dataset.blockId, before: line.getBoundingClientRect().top } : null;
         })()`);
         await settled();
@@ -937,7 +937,7 @@ app.whenReady().then(async () => {
         const done = await js(`document.body.dataset.${flag} === '1' && Math.abs(window.scrollY - ${a.edge === 'top' ? 0 : 'Math.max(0, document.documentElement.scrollHeight - window.innerHeight)'}) < 2`);
         if (done) break;
       }
-      const ends = await js(`(() => { const l = [...document.querySelectorAll('.block:not(.stub) > .line')]; return { first: l[0]?.textContent ?? '', last: l.at(-1)?.textContent ?? '' }; })()`);
+      const ends = await js(`(() => { const l = [...document.querySelectorAll('.block:not(.stub, .away) > .line')]; return { first: l[0]?.textContent ?? '', last: l.at(-1)?.textContent ?? '' }; })()`);
       edges.push({ edge: a.edge, rounds, ...ends });
       continue;
     }
@@ -957,7 +957,7 @@ app.whenReady().then(async () => {
           // The page shows from below the window's top bar (step 18c), and below the path when it has anything.
           const below = Math.max(pathEl.getBoundingClientRect().bottom, document.querySelector('.topbar').getBoundingClientRect().bottom);
           // The first row with half a pixel showing, as path.ts takes it (lines can sit a fraction of a pixel off).
-          const line = [...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => l.getBoundingClientRect().bottom > below + 0.5);
+          const line = [...document.querySelectorAll('.block:not(.stub, .away) > .line')].find((l) => l.getBoundingClientRect().bottom > below + 0.5);
           const around = [];
           for (let b = line?.parentElement.parentElement.closest('.block'); b; b = b.parentElement.closest('.block')) around.unshift(b.querySelector(':scope > .line').textContent);
           const path = [...pathEl.querySelectorAll('.crumb')].map((c) => c.textContent);
@@ -1041,7 +1041,7 @@ app.whenReady().then(async () => {
     }
     if ('pressBullet' in a) {
       const p = await js(`(() => {
-        const b = document.querySelectorAll('.block:not(.stub)')[${a.pressBullet}];
+        const b = document.querySelectorAll('.block:not(.stub, .away)')[${a.pressBullet}];
         const r = b.querySelector(':scope > .line').getBoundingClientRect();
         return { x: Math.round(r.left - 0.75 * parseFloat(getComputedStyle(b).fontSize)), y: Math.round(r.top + 0.8 * parseFloat(getComputedStyle(b).fontSize)) }; // the bullet's centre
       })()`);
@@ -1052,9 +1052,9 @@ app.whenReady().then(async () => {
     }
     if ('drag' in a) {
       const d = a.drag;
-      const ids = await js(`[...document.querySelectorAll('.block:not(.stub)')].map((b) => b.dataset.blockId)`);
+      const ids = await js(`[...document.querySelectorAll('.block:not(.stub, .away)')].map((b) => b.dataset.blockId)`);
       const handle = await js(`(() => {
-        const b = document.querySelectorAll('.block:not(.stub)')[${d.from}];
+        const b = document.querySelectorAll('.block:not(.stub, .away)')[${d.from}];
         const line = b.querySelector(':scope > .line');
         line.scrollIntoView({ block: 'center' });
         const r = line.getBoundingClientRect();
@@ -1073,7 +1073,7 @@ app.whenReady().then(async () => {
       const target = await js(`(() => {
         const to = ${JSON.stringify(d.to)};
         const b = typeof to === 'string'
-          ? [...document.querySelectorAll('.block:not(.stub)')].find((x) => x.querySelector(':scope > .line').textContent === to)
+          ? [...document.querySelectorAll('.block:not(.stub, .away)')].find((x) => x.querySelector(':scope > .line').textContent === to)
           : document.querySelector('[data-block-id="' + ${JSON.stringify(ids)}[to] + '"]');
         if (!b) throw new Error('drag target ' + to + ' is not on the page');
         const r = b.querySelector(':scope > .line').getBoundingClientRect();
@@ -1099,7 +1099,7 @@ app.whenReady().then(async () => {
       // The triangle shows only while the pointer is on the line: move there
       // first, then onto the triangle (left of the bullet), then click.
       const at = await js(`(() => {
-        const b = document.querySelectorAll('.block:not(.stub)')[${a.toggle}];
+        const b = document.querySelectorAll('.block:not(.stub, .away)')[${a.toggle}];
         b.querySelector(':scope > .line').scrollIntoView({ block: 'center' });
         const l = b.querySelector(':scope > .line').getBoundingClientRect();
         const t = b.querySelector(':scope > .toggle');
@@ -1120,7 +1120,7 @@ app.whenReady().then(async () => {
       const { row, from, to } = a.selectText;
       // The window points of characters `from` and `to` of the row's line (marks split its text into several nodes).
       const p = await js(`(() => {
-        const line = document.querySelectorAll('.block:not(.stub)')[${row}].querySelector(':scope > .line');
+        const line = document.querySelectorAll('.block:not(.stub, .away)')[${row}].querySelector(':scope > .line');
         line.scrollIntoView({ block: 'center' });
         const point = (i) => {
           const w = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
@@ -1187,7 +1187,7 @@ app.whenReady().then(async () => {
     }
     if ('rowTop' in a) {
       await js(`(() => {
-        const line = [...document.querySelectorAll('.block:not(.stub)')].at(${a.rowTop.row}).querySelector(':scope > .line'); // -1: the last
+        const line = [...document.querySelectorAll('.block:not(.stub, .away)')].at(${a.rowTop.row}).querySelector(':scope > .line'); // -1: the last
         window.scrollBy(0, line.getBoundingClientRect().top - ${a.rowTop.y});
         // Chromium sends scroll events on animation frames, which a hidden
         // window may not run (Linux): send the one a person's scroll would.
@@ -1199,7 +1199,7 @@ app.whenReady().then(async () => {
     }
     if ('check' in a) {
       const at = await js(`(() => {
-        const b = document.querySelectorAll('.block:not(.stub)')[${a.check}];
+        const b = document.querySelectorAll('.block:not(.stub, .away)')[${a.check}];
         b.querySelector(':scope > .line').scrollIntoView({ block: 'center' });
         const c = b.querySelector(':scope > .check');
         if (!c) throw new Error('no to-do box on row ${a.check}');
@@ -1220,7 +1220,7 @@ app.whenReady().then(async () => {
         : { row: null, sel: '.picker:not([hidden]) .item', k: a.pick };
       const at = await js(`(() => {
         const want = ${JSON.stringify(find)};
-        const rows = [...document.querySelectorAll('.block:not(.stub)')];
+        const rows = [...document.querySelectorAll('.block:not(.stub, .away)')];
         const b = want.row === null ? document : typeof want.row === 'number' ? rows[want.row] : rows.find((x) => x.querySelector(':scope > .line').textContent === want.row);
         if (!b) throw new Error('no row ' + want.row);
         const scope = want.row === null || want.sel.startsWith(':scope') ? b : b.querySelector(':scope > .line');
@@ -1258,7 +1258,7 @@ app.whenReady().then(async () => {
       // start of the page, right after the first day header (a click, Home
       // or the left arrow all get there, because the editor handles them).
       const { x, y } = await js(`(() => {
-        const line = [...document.querySelectorAll('.block:not(.stub)')].at(${a.caret}).querySelector(':scope > .line');
+        const line = [...document.querySelectorAll('.block:not(.stub, .away)')].at(${a.caret}).querySelector(':scope > .line');
         line.scrollIntoView({ block: 'center' });
         const r = line.getBoundingClientRect();
         return { x: Math.round(r.left + 1), y: Math.round(r.top + r.height / 2) };
@@ -1269,7 +1269,7 @@ app.whenReady().then(async () => {
       // The caret goes exactly where asked, or the run fails: a caret the page
       // refused would send the next keys somewhere else, silently.
       await js(`(() => {
-        const line = [...document.querySelectorAll('.block:not(.stub)')].at(${a.caret}).querySelector(':scope > .line');
+        const line = [...document.querySelectorAll('.block:not(.stub, .away)')].at(${a.caret}).querySelector(':scope > .line');
         // The first text you can type into: not a tag drawn in the line (step 19).
         const textNode = document.createTreeWalker(line, NodeFilter.SHOW_TEXT, { acceptNode: (n) => n.parentElement.closest('[contenteditable=false]') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT }).nextNode();
         const at = ${JSON.stringify(a.at)};
@@ -1317,7 +1317,7 @@ app.whenReady().then(async () => {
   // Step 24: a line's words without the item tags drawn at its end (follow.ts): those are read apart (ends).
   const seen = await js(`(() => { const lt = (l) => l ? l.textContent : l; return ({
     days: [...document.querySelectorAll('h2')].map((h) => h.dataset.day), // YYYY-MM-DD; the header reads 12月5日 周六 (step 18c)
-    rows: [...document.querySelectorAll('.block:not(.stub)')].map((b) => {
+    rows: [...document.querySelectorAll('.block:not(.stub, .away)')].map((b) => {
       let depth = 0;
       for (let p = b.parentElement; p; p = p.parentElement) if (p.classList.contains('block')) depth++;
       const struck = (e) => e && getComputedStyle(e).textDecorationLine.includes('line-through');
@@ -1328,14 +1328,14 @@ app.whenReady().then(async () => {
     }),
     stubs: [...document.querySelectorAll('.stub')].map((b) => b.dataset.blockId),
     // Each row's line with its marks as Markdown would write them (step 16d), read from the tags the page draws.
-    marked: [...document.querySelectorAll('.block:not(.stub) > .line')].map((line) => {
+    marked: [...document.querySelectorAll('.block:not(.stub, .away) > .line')].map((line) => {
       const wrap = { STRONG: '**', EM: '*', S: '~~', CODE: '\u0060' };
       const walk = (n) => n.nodeType === 3 ? n.textContent : [...n.childNodes].map(walk).join('');
       const out = (n) => n.nodeType === 3 ? n.textContent : (wrap[n.tagName] ?? '') + [...n.childNodes].map(out).join('') + (wrap[n.tagName] ?? '');
       return [...line.childNodes].map(out).join('');
     }),
     // Each row's kind as Markdown would start it (step 16c), from what the page draws: the block's data-kind, and the box in front of a to-do.
-    types: [...document.querySelectorAll('.block:not(.stub)')].map((b) => {
+    types: [...document.querySelectorAll('.block:not(.stub, .away)')].map((b) => {
       const k = b.dataset.kind;
       if (k === 'heading') return '#'.repeat(Number(b.dataset.level)) + ' ';
       if (k === 'todo') return b.querySelector(':scope > .check')?.getAttribute('aria-checked') === 'true' ? '[x] ' : '[ ] ';
@@ -1343,12 +1343,12 @@ app.whenReady().then(async () => {
       return k === 'quote' ? '> ' : '';
     }),
     // Each row's line height in px (step 19: a tag in front must not make a line taller).
-    lineHeights: [...document.querySelectorAll('.block:not(.stub) > .line')].map((l) => Math.round(l.getBoundingClientRect().height)),
+    lineHeights: [...document.querySelectorAll('.block:not(.stub, .away) > .line')].map((l) => Math.round(l.getBoundingClientRect().height)),
     editing: [...document.querySelectorAll('.line.editing')].map((l) => lt(l)), // the lines drawn as being edited
     // Where each row's line starts, in em, from where a top-level line starts:
     // every level is 1.5em further in (drag.ts draws its drop line by that).
     indents: (() => {
-      const lines = [...document.querySelectorAll('.block:not(.stub) > .line')];
+      const lines = [...document.querySelectorAll('.block:not(.stub, .away) > .line')];
       const em = parseFloat(getComputedStyle(document.querySelector('.ProseMirror')).fontSize);
       const top = lines.find((l) => !l.parentElement.parentElement.closest('.block'));
       return top ? lines.map((l) => Math.round(((l.getBoundingClientRect().left - top.getBoundingClientRect().left) / em) * 100) / 100) : [];
@@ -1359,7 +1359,7 @@ app.whenReady().then(async () => {
     }),
     // Every bullet on the page: what it is (folded; open: holds blocks; leaf)
     // and whether it has a ring (folded, or the pointer is on it).
-    bullets: [...document.querySelectorAll('.block:not(.stub)')].map((b) => ({
+    bullets: [...document.querySelectorAll('.block:not(.stub, .away)')].map((b) => ({
       text: lt(b.querySelector(':scope > .line')),
       kind: b.hasAttribute('data-folded') ? 'folded' : b.querySelector(':scope > .block') ? 'open' : 'leaf',
       ring: getComputedStyle(b, '::before').boxShadow !== 'none',
@@ -1378,14 +1378,14 @@ app.whenReady().then(async () => {
     topEdge: document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0,
     // The first line whose bottom is below the path: the row you are reading at the top of the window.
     topRow: (() => { const y = document.querySelector('.path')?.getBoundingClientRect().bottom ?? 0;
-      return lt([...document.querySelectorAll('.block:not(.stub) > .line')].find((l) => l.getBoundingClientRect().bottom > y)) ?? null; })(),
+      return lt([...document.querySelectorAll('.block:not(.stub, .away) > .line')].find((l) => l.getBoundingClientRect().bottom > y)) ?? null; })(),
     images: document.querySelectorAll('img').length,
     // Step 17: per row, the words each reference shows (struck: '~~' around
     // them), the address of each link, and how many blocks refer to it; the
     // box that is open, if any: its items' words, or its hint.
-    refs: [...document.querySelectorAll('.block:not(.stub) > .line')].map((l) => [...l.querySelectorAll('.ref')].map((r) => (r.classList.contains('gone') ? '~~' + r.textContent + '~~' : r.textContent))),
-    links: [...document.querySelectorAll('.block:not(.stub) > .line')].map((l) => [...l.querySelectorAll('a')].map((x) => x.getAttribute('href'))),
-    cited: [...document.querySelectorAll('.block:not(.stub)')].map((b) => b.querySelector(':scope > .cited')?.textContent ?? ''),
+    refs: [...document.querySelectorAll('.block:not(.stub, .away) > .line')].map((l) => [...l.querySelectorAll('.ref')].map((r) => (r.classList.contains('gone') ? '~~' + r.textContent + '~~' : r.textContent))),
+    links: [...document.querySelectorAll('.block:not(.stub, .away) > .line')].map((l) => [...l.querySelectorAll('a')].map((x) => x.getAttribute('href'))),
+    cited: [...document.querySelectorAll('.block:not(.stub, .away)')].map((b) => b.querySelector(':scope > .cited')?.textContent ?? ''),
     picker: (() => { const p = document.querySelector('.picker:not([hidden])'); return p ? [...p.querySelectorAll('.words, .hint')].map((x) => x.textContent) : null; })(),
     // The / menu, if open: its items' names and which one is chosen.
     slash: (() => { const m = document.querySelector('.picker.slash:not([hidden])'); if (!m) return null;
@@ -1408,7 +1408,7 @@ app.whenReady().then(async () => {
     // Step 24: each block's item mark (the way back: second round, at the
     // line's right end; whether the words keep clear of it); an item block's
     // second line, which step 25b took away (noted, if one is there).
-    ends: [...document.querySelectorAll('.block:not(.stub)')].flatMap((b) => {
+    ends: [...document.querySelectorAll('.block:not(.stub, .away)')].flatMap((b) => {
       const line = b.querySelector(':scope > .line');
       const m = b.querySelector(':scope > .imark');
       const story = b.querySelector(':scope > .story');
