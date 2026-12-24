@@ -192,6 +192,9 @@ const accel = (parts: string[], key: string): string => [...parts, key].filter(B
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+// The slides are tested frame by frame, so they run whatever this computer's
+// own setting is (Windows Server, CI's Windows, has animations off).
+app.commandLine.appendSwitch('force-prefers-no-reduced-motion');
 // No top-level await: Electron fires 'ready' only after this module has loaded.
 // Anything that throws ends the run at once with the reason, instead of
 // leaving the window open until the test's timeout.

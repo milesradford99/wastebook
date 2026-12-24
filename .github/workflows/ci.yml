@@ -56,7 +56,7 @@ jobs:
           ELECTRON_DISABLE_SANDBOX: '1'
 
   # The same tests on Windows, whose paths, links and keys are its own. The
-  # runner has a screen.
+  # runner has a screen, but 768 high: too short for the window the tests open.
   windows:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -71,4 +71,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - if: always()
-        run: npm run test:window
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          npm run test:window
