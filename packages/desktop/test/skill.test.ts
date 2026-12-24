@@ -2,14 +2,15 @@
 // ~/.claude (and the other agents') and the real data are never touched.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store, text } from '@wastebook/core';
-import { appOf, installSkill, parseAgent, skillFolders, skillStatus, type SkillSource } from '../src/skill.ts';
+import { appOf, installSkill, parseAgent, skillFiles, skillFolders, skillStatus, type SkillSource } from '../src/skill.ts';
 import { AGENTS } from '../src/rows.ts';
+import { GIT_BASH, runWb } from './run-wb.ts';
 
 const wbSource = fileURLToPath(new URL('../../cli/src/main.ts', import.meta.url));
 
@@ -19,12 +20,12 @@ function setup(dbDir = 'data'): SkillSource & { root: string } {
   // Node stands in for the app's executable run as Node: wb is the repo's.
   return { root, skills: join(root, 'claude', 'skills'), db: join(root, dbDir, 'wastebook.db'), runtime: process.execPath, wb: wbSource, app: '/Applications/Wastebook.app', version: '0.18.3' };
 }
-const noDb = () => {
-  const env = { ...process.env };
-  delete env.WASTEBOOK_DB; // the skill's wb says which database, not whoever calls it
-  return env;
+const windows = process.platform === 'win32';
+const run = (src: SkillSource, ...args: string[]): string => {
+  const r = runWb(join(src.skills, 'wastebook'), args);
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout;
 };
-const run = (src: SkillSource, ...args: string[]) => execFileSync(join(src.skills, 'wastebook', 'wb'), args, { encoding: 'utf8', env: noDb() });
 
 test('installing writes the skill next to the database and links it where agents look; its wb works on that database', () => {
   const src = setup("Application Support/it's mine"); // a space and a quote in the path
@@ -37,8 +38,11 @@ test('installing writes the skill next to the database and links it where agents
   assert.equal(readlinkSync(link), join(src.root, "Application Support/it's mine", 'skill'));
   const md = readFileSync(join(link, 'SKILL.md'), 'utf8');
   assert.match(md, /^---\nname: wastebook\ndescription: .+\n---\n/);
-  assert.match(md, /Run `'.*\/Application Support\/it'\\''s mine\/skill\/wb' help` first/, 'the path quoted for the shell');
-  assert.ok(statSync(join(link, 'wb')).mode & 0o100, 'wb can be run');
+  if (windows) assert.match(md, /Run `& ".*\\Application Support\\it's mine\\skill\\wb\.cmd" help` in PowerShell, or `'.*\\Application Support\\it'\\''s mine\\skill\\wb' help` in Git Bash, first/, 'the path quoted for each shell');
+  else {
+    assert.match(md, /Run `'.*\/Application Support\/it'\\''s mine\/skill\/wb' help` first/, 'the path quoted for the shell');
+    assert.ok(statSync(join(link, 'wb')).mode & 0o100, 'wb can be run');
+  }
 
   const help = run(src, 'help');
   assert.match(help, new RegExp(`Database: ${src.db.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
@@ -48,7 +52,11 @@ test('installing writes the skill next to the database and links it where agents
   store.close();
   assert.match(run(src, 'tail'), /你写的一句/, 'it reads the database next to the skill');
   const log = run(src, 'log');
-  const add = spawnSync(join(src.skills, 'wastebook', 'wb'), ['add', 'agent 想写的'], { encoding: 'utf8', env: noDb() });
+  if (windows && existsSync(GIT_BASH)) {
+    const bash = spawnSync(GIT_BASH, ['-c', '"$0" tail', join(link, 'wb')], { encoding: 'utf8' });
+    assert.match(bash.stdout, /你写的一句/, `in Git Bash too: ${bash.stderr}`);
+  }
+  const add = runWb(link, ['add', 'agent 想写的']);
   assert.deepEqual([add.status, /refused, wb only reads here/.test(add.stderr)], [2, true], 'and only reads');
   assert.equal(run(src, 'log'), log, 'nothing was written');
 });
@@ -92,12 +100,12 @@ test('a link to something gone is replaced', () => {
 test('each agent has a folder of skills of its own; $CLAUDE_CONFIG_DIR and $CODEX_HOME move theirs; a name that is not an agent is refused', () => {
   const at = skillFolders({}, '/home/me');
   assert.deepEqual(at, {
-    claude: '/home/me/.claude/skills', codex: '/home/me/.codex/skills',
-    antigravity: '/home/me/.gemini/config/skills', workbuddy: '/home/me/.workbuddy/skills',
+    claude: normalize('/home/me/.claude/skills'), codex: normalize('/home/me/.codex/skills'),
+    antigravity: normalize('/home/me/.gemini/config/skills'), workbuddy: normalize('/home/me/.workbuddy/skills'),
   });
   assert.deepEqual(Object.keys(at), AGENTS.map((a) => a.id));
   const moved = skillFolders({ CLAUDE_CONFIG_DIR: '/c', CODEX_HOME: '/x' }, '/home/me');
-  assert.deepEqual([moved.claude, moved.codex], ['/c/skills', '/x/skills']);
+  assert.deepEqual([moved.claude, moved.codex], ['/c/skills', '/x/skills'].map(normalize));
   assert.equal(parseAgent('codex'), 'codex');
   for (const bad of ['../x', 'Codex', undefined, null, 1]) assert.throws(() => parseAgent(bad));
 });
@@ -118,4 +126,15 @@ test('the app shown is the .app the executable sits in', () => {
   assert.equal(appOf('/Applications/Wastebook.app/Contents/MacOS/Wastebook'), '/Applications/Wastebook.app');
   assert.equal(appOf('/repo/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'), '/repo/node_modules/electron/dist/Electron.app');
   assert.equal(appOf('/usr/local/bin/node'), '/usr/local/bin/node');
+});
+
+test('on Windows there is a wb.cmd too: its paths as they are, a % doubled, only reading; none elsewhere', () => {
+  const src = { ...setup(), runtime: 'D:\\100% 我的\\Wastebook.exe', wb: 'D:\\wb.mjs' };
+  const files = skillFiles(src, 'win32');
+  assert.deepEqual(Object.keys(files), ['SKILL.md', 'wb', 'wb.cmd']);
+  assert.match(files['wb.cmd']!, /\r\n"D:\\100%% 我的\\Wastebook\.exe" "D:\\wb\.mjs" %\*\r\n$/);
+  assert.match(files['wb.cmd']!, /^@echo off\r\nchcp 65001 >nul\r\n/, 'read as UTF-8 before any path');
+  assert.match(files['wb.cmd']!, /set WASTEBOOK_READONLY=1/);
+  assert.match(files['SKILL.md'], /wb\.cmd" help` in PowerShell/);
+  assert.deepEqual(Object.keys(skillFiles(src, 'darwin')), ['SKILL.md', 'wb']);
 });

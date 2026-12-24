@@ -7,7 +7,7 @@
 **A journal for yourself. Thoughts, moments and half-finished questions all go on one page;<br>AI finds the things to do among them, in your own words.**
 
 [![CI](https://github.com/milesradford99/wastebook/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/milesradford99/wastebook/actions/workflows/ci.yml)
-![macOS](https://img.shields.io/badge/macOS-only-lightgrey?style=flat)
+![macOS, Windows, Linux](https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-lightgrey?style=flat)
 [![AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue?style=flat)](LICENSE)
 ![Node.js 24+](https://img.shields.io/badge/Node.js-24%2B-5FA04E?style=flat&logo=nodedotjs&logoColor=white)
 
@@ -110,19 +110,30 @@ It works without an agent: writing, search, references, to-dos and small habits 
 
 ## Install
 
-Requires a Mac with Apple silicon.
+Download the one for your system from [Releases](https://github.com/milesradford99/wastebook/releases/latest):
 
-1. Download `Wastebook-…-mac-arm64.zip` from [Releases](https://github.com/milesradford99/wastebook/releases/latest), unzip it, and drag `Wastebook.app` into Applications.
-2. The first time you open it, macOS says it can't verify the app: this project has no paid Apple developer account, so the app isn't notarized. Click **Done**.
-3. Open **System Settings → Privacy & Security**, scroll down to Wastebook, and click **Open Anyway**. You only do this once.
+| System | Download | Install |
+|---|---|---|
+| Mac, Apple silicon | `Wastebook-…-mac-arm64.zip` | Unzip, drag `Wastebook.app` into Applications |
+| Mac, Intel | `Wastebook-…-mac-x64.zip` | The same |
+| Windows 10, 11 (64-bit) | `Wastebook-…-win-x64.zip` | Extract all of it to a folder that stays put, open `Wastebook.exe` in it |
+| Ubuntu, Debian (64-bit) | `Wastebook-…-linux-x64.deb` | `sudo apt install ./Wastebook-…-linux-x64.deb` |
+| Other Linux (64-bit) | `Wastebook-…-linux-x64.tar.gz` | Extract, run `wastebook` in it |
 
-To check the download first, compare this with the SHA-256 on the release page:
+The first time, macOS and Windows stop it, because this project has no paid developer certificate. You allow it once:
+
+- **macOS**: click **Done**, then **System Settings → Privacy & Security**, scroll down to Wastebook, and click **Open Anyway**.
+- **Windows**: at “Windows protected your PC”, click **More info → Run anyway**.
+
+Each file has a `.sha256` beside it to check the download against:
 
 ```bash
-shasum -a 256 ~/Downloads/Wastebook-*-mac-arm64.zip
+shasum -a 256 ~/Downloads/Wastebook-*-mac-*.zip
 ```
 
-**From source** (Intel Macs, or if you'd rather not open an app that isn't notarized), with [Node.js](https://nodejs.org/) 24+:
+On Windows use `Get-FileHash`, on Linux `sha256sum`.
+
+**From source** (if you'd rather not open an app that isn't signed), with [Node.js](https://nodejs.org/) 24+; it makes the version for the system you are on:
 
 ```bash
 git clone https://github.com/milesradford99/wastebook.git
@@ -131,20 +142,20 @@ npm install
 npm run package
 ```
 
-Then drag `packages/desktop/dist/Wastebook.app` into Applications. To try it without packaging, run `npm run demo`: it opens sample notes in a temporary database.
+The app is in `packages/desktop/dist/`. To try it without packaging, run `npm run demo`: it opens sample notes in a temporary database.
 
-To connect an agent (Claude Code, Codex, Antigravity or WorkBuddy), open Settings (`⌘,`), pick it under **Agent skill** and click **Install**. Then ask that agent to “tidy up my Wastebook notes”.
+To connect an agent (Claude Code, Codex, Antigravity or WorkBuddy), open Settings (`⌘,`, or `Ctrl+,` on Windows and Linux), pick it under **Agent skill** and click **Install**. Then ask that agent to “tidy up my Wastebook notes”.
 
 > [!IMPORTANT]
 > During a review, the agent sends the notes it reads to its model. Without an agent, your notes never leave your machine.
 >
 > Text you paste from elsewhere is read too, and may carry instructions meant for an AI. Wastebook refuses note edits from the agent, but can't control what else that agent is allowed to do.
 
-Your data lives in `~/Library/Application Support/Wastebook/`. To back up, quit the app and copy that folder. It is not encrypted, so consider turning on FileVault. Keep it out of iCloud Drive and other cloud-synced folders to avoid SQLite corruption.
+Your data lives in one folder: `~/Library/Application Support/Wastebook/` on macOS, `%APPDATA%\Wastebook\` on Windows, `~/.local/share/Wastebook/` on Linux. To back up, quit the app and copy that folder. It is not encrypted, so consider turning on FileVault or BitLocker. Keep it out of iCloud Drive, OneDrive and other cloud-synced folders to avoid SQLite corruption.
 
 ## Status
 
-v0.19.0 — used daily by the author, still early. macOS only; no sync or mobile app yet. [Issues](https://github.com/milesradford99/wastebook/issues) are welcome in English or Chinese; please report security problems [privately](SECURITY.md).
+v0.20.0 — used daily by the author on a Mac, still early. The Windows and Linux versions are new: tried on CI's machines, not yet lived in by anyone. No sync or mobile app yet. [Issues](https://github.com/milesradford99/wastebook/issues) are welcome in English or Chinese; please report security problems [privately](SECURITY.md).
 
 ## License
 

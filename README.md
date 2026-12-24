@@ -7,7 +7,7 @@
 **一本写给自己的流水账。想法、见闻、没想完的问题，都往一页里写；<br>夹在里面的事，AI 从你的原话里替你理出来。**
 
 [![CI](https://github.com/milesradford99/wastebook/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/milesradford99/wastebook/actions/workflows/ci.yml)
-![macOS](https://img.shields.io/badge/macOS-only-lightgrey?style=flat)
+![macOS、Windows、Linux](https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-lightgrey?style=flat)
 [![AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue?style=flat)](LICENSE)
 ![Node.js 24+](https://img.shields.io/badge/Node.js-24%2B-5FA04E?style=flat&logo=nodedotjs&logoColor=white)
 
@@ -116,23 +116,32 @@ flowchart LR
 
 ## 安装
 
-需要 Apple 芯片的 Mac。
+从 [Releases](https://github.com/milesradford99/wastebook/releases/latest) 下载自己系统的那个：
 
-1. 从 [Releases](https://github.com/milesradford99/wastebook/releases/latest) 下载 `Wastebook-…-mac-arm64.zip`，解压后把 `Wastebook.app` 拖进“应用程序”。
-2. 第一次打开，macOS 会说无法验证它，因为这个项目没有付费的 Apple 开发者账号，App 没有经过 Apple 公证。先点“完成”。
-3. 打开“系统设置 → 隐私与安全性”，往下找到 Wastebook，点“仍要打开”。只需要这一次。
+| 系统 | 下载 | 怎么装 |
+|---|---|---|
+| Mac，Apple 芯片 | `Wastebook-…-mac-arm64.zip` | 解压，把 `Wastebook.app` 拖进“应用程序” |
+| Mac，Intel 芯片 | `Wastebook-…-mac-x64.zip` | 同上 |
+| Windows 10、11（64 位） | `Wastebook-…-win-x64.zip` | 全部解压到一个固定的文件夹，打开里面的 `Wastebook.exe` |
+| Ubuntu、Debian（64 位） | `Wastebook-…-linux-x64.deb` | `sudo apt install ./Wastebook-…-linux-x64.deb` |
+| 其他 Linux（64 位） | `Wastebook-…-linux-x64.tar.gz` | 解压，运行里面的 `wastebook` |
 
-想先核对下载的文件：
+第一次打开时，macOS 和 Windows 会拦一下，因为这个项目没有付费的开发者证书。只需要放行一次：
+
+- **macOS**：先点“完成”，再打开“系统设置 → 隐私与安全性”，往下找到 Wastebook，点“仍要打开”。
+- **Windows**：出现“Windows 已保护你的电脑”时，点“更多信息 → 仍要运行”。
+
+每个文件旁边都有一个 `.sha256`，想先核对的话，算出来的应该和它一致：
 
 ```bash
-shasum -a 256 ~/Downloads/Wastebook-*-mac-arm64.zip
+shasum -a 256 ~/Downloads/Wastebook-*-mac-*.zip
 ```
 
-结果应该和 Releases 页面上的 SHA-256 一致。
+Windows 上用 `Get-FileHash`，Linux 上用 `sha256sum`。
 
 ### 从源码打包
 
-不想放行没公证的 App，或者用 Intel 芯片的 Mac，可以自己打包。需要 [Node.js](https://nodejs.org/) 24 及以上版本：
+不想放行没签名的 App，可以自己打包。需要 [Node.js](https://nodejs.org/) 24 及以上版本，打出来的是你正在用的这个系统的版本：
 
 ```bash
 git clone https://github.com/milesradford99/wastebook.git
@@ -141,7 +150,7 @@ npm install
 npm run package
 ```
 
-打包完成后，把 `packages/desktop/dist/Wastebook.app` 拖进“应用程序”即可。
+打包好的 App 在 `packages/desktop/dist/`。
 
 如果只想先体验一下，不想打包：
 
@@ -153,7 +162,7 @@ npm run demo
 
 ### 接入 agent
 
-支持 Claude Code、Codex、Antigravity 和 WorkBuddy。在应用里打开设置（`⌘,`），在“Agent 技能”一栏选一个，点击“安装”。之后在那个 agent 里直接说“整理一下”就能触发整理。
+支持 Claude Code、Codex、Antigravity 和 WorkBuddy。在应用里打开设置（`⌘,`，Windows 和 Linux 上是 `Ctrl+,`），在“Agent 技能”一栏选一个，点击“安装”。之后在那个 agent 里直接说“整理一下”就能触发整理。
 
 > [!IMPORTANT]
 > 整理时，agent 会把读到的笔记内容发送给它所调用的模型。如果不接入任何 agent，你的笔记不会离开本机。
@@ -162,12 +171,19 @@ npm run demo
 
 ## 数据与备份
 
-- 所有数据都在 `~/Library/Application Support/Wastebook/` 下：`wastebook.db` 存文字，`files/` 存图片。
+- `wastebook.db` 存文字，`files/` 存图片，都在一个文件夹里：
+
+  | 系统 | 文件夹 |
+  |---|---|
+  | macOS | `~/Library/Application Support/Wastebook/` |
+  | Windows | `%APPDATA%\Wastebook\` |
+  | Linux | `~/.local/share/Wastebook/` |
+
 - **升级**：新版本支持原地升级，升级前会自动备份到 `backups/`，迁移失败会完整回滚。
 - **手动备份**：先退出应用，再复制整个 `Wastebook/` 目录。
 - **导出**：菜单栏 File → 导出…，得到一个文件夹，一天一个 Markdown 文件，图片也在里面。
-- **没有加密**：建议开启 macOS 的“文件保险箱”。
-- **不要放进 iCloud 或网盘同步**：SQLite 写入期间被云盘同步容易导致数据库损坏。
+- **没有加密**：建议开启系统的磁盘加密（macOS 的“文件保险箱”，Windows 的 BitLocker）。
+- **不要放进 iCloud、OneDrive 或网盘同步**：SQLite 写入期间被云盘同步容易导致数据库损坏。
 
 ## 适不适合你
 
@@ -177,11 +193,10 @@ npm run demo
 
 - 想搭建结构化的知识库或笔记体系：[Obsidian](https://obsidian.md)、[Logseq](https://logseq.com) 更合适。
 - 需要在手机或多台设备间使用：目前还没有同步功能。
-- 使用 Windows 或 Linux：目前只有 macOS 版。
 
 ## 当前进度
 
-目前版本是 0.19.0，作者每天都在用，但整体还处于早期阶段。
+目前版本是 0.20.0，作者每天都在 Mac 上用，但整体还处于早期阶段。Windows 和 Linux 版刚有，在自动测试的机器上验过，还没有人长期用过，遇到问题请[提 issue](https://github.com/milesradford99/wastebook/issues/new/choose)。
 
 - **已完成**：编辑器、搜索、块引用、图片、主题；面板与表态；微习惯与到点提醒；一天的计划；导出与永久删除；中英文界面；供 AI 调用的命令行工具 `wb`。
 - **还没有，也没有时间表**：应用自己整理（现在要你开口）、多设备同步、手机版、录音。

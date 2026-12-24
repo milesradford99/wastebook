@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { answerNudge, lastNudges, markHabit, nudge, openNudge, Store, text } from '@wastebook/core';
 import { answerBar, doneHabit } from '../src/habits.ts';
-import { displaySleep, nextAt, nudgeTimesFrom, pickHabit, startNudges, NUDGE_TIMES } from '../src/nudges.ts';
+import { displaySleep, IDLE_AWAY, nextAt, nudgeTimesFrom, pickHabit, screenAway, startNudges, NUDGE_TIMES } from '../src/nudges.ts';
 
 const T = Date.UTC(2026, 11, 16, 3, 2); // Wednesday 2026-12-16, 11:02 in Shanghai
 const DAY = 86_400_000;
@@ -173,4 +173,9 @@ test('which habit, with a plan today: none the plan takes along while it is foll
   assert.equal(pickHabit(store, at(13)), water.id, '写代码 ended 12:00, nothing said by 13:00: nudged again');
   sayOnPlan(store, { day: '2026-12-16', slot: slots[0]!.slot, words: '写完了' }, at(13, 5));
   assert.equal(pickHabit(store, at(13, 10)), null, 'a word on it: quiet again');
+});
+
+test('off macOS nobody is there once locked, or after ten minutes without a key or the mouse', async () => {
+  const at = (state: string, seconds: number) => screenAway({ state: () => state, seconds: () => seconds }, 'win32');
+  assert.deepEqual([await at('locked', 0), await at('active', 0), await at('idle', IDLE_AWAY - 1), await at('idle', IDLE_AWAY)], [true, false, false, true]);
 });

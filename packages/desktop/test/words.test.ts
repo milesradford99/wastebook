@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { langOf, WORDS } from '../src/words.ts';
+import { keysFor, langOf, wordsFor, WORDS } from '../src/words.ts';
 
 const src = fileURLToPath(new URL('../src/', import.meta.url));
 const HAN = /\p{Script=Han}/u;
@@ -45,4 +45,12 @@ test('the English words hold no Chinese, and every word that takes something say
 
 test('the computer\'s language: Chinese of any kind is Chinese, the rest English', () => {
   assert.deepEqual([['zh-Hans-SG'], ['zh'], ['zh-TW', 'en'], ['en-SG', 'zh-Hans-SG'], ['fr-FR'], []].map(langOf), ['zh', 'zh', 'zh', 'en', 'en', 'en']);
+});
+
+test('keys are written as the system writes them', () => {
+  assert.equal(keysFor('置顶（⌘⇧P）', true), '置顶（⌘⇧P）');
+  assert.equal(keysFor('置顶（⌘⇧P）', false), '置顶（Ctrl+Shift+P）');
+  assert.equal(keysFor('标为做完（⌘↩）', false), '标为做完（Ctrl+Enter）');
+  assert.doesNotMatch(JSON.stringify(wordsFor(false)), /[⌘⇧⌥]/, 'no Mac key left off a Mac');
+  assert.deepEqual(JSON.stringify(wordsFor(true)), JSON.stringify(WORDS));
 });

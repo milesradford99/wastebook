@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store, handIn, handInPlan, lastLseq, plainText, text, uuidv7, respond, comment, markHabit, type HandIn } from '@wastebook/core';
+import { runWb } from './run-wb.ts';
 
 // These open the real Electron window on a scratch database and act on it
 // like a person: real key events, real typed text. Electron needs a screen:
@@ -1347,11 +1348,9 @@ test('settings: 安装 links the skill for agents to this app and this database;
   assert.deepEqual(back!.skill, after!.skill, 'Claude Code\'s is as it was');
   for (const other of ['antigravity', 'workbuddy']) assert.ok(!existsSync(join(dirname(db), other)), `${other}: not asked for, nothing put there`);
   // The agent's side: the wb the skill names, run as Claude Code would run it.
-  const wb = join(skills, 'wastebook', 'wb');
-  const env = { ...process.env };
-  delete env.WASTEBOOK_DB;
-  assert.match(execFileSync(wb, ['tail'], { encoding: 'utf8', env }), /窗口里写的/);
-  assert.throws(() => execFileSync(wb, ['add', 'agent 写的'], { encoding: 'utf8', env, stdio: 'pipe' }), (e: { status: number }) => e.status === 2);
+  const skill = join(skills, 'wastebook');
+  assert.match(runWb(skill, ['tail']).stdout, /窗口里写的/);
+  assert.equal(runWb(skill, ['add', 'agent 写的']).status, 2);
   const s = new Store(db);
   assert.deepEqual(s.tail(10).map((b) => b.content.runs[0]?.t), ['窗口里写的'], 'read only');
   s.close();

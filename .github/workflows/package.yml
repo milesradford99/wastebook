@@ -86,6 +86,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb fonts-noto-cjk ./packages/desktop/dist/Wastebook-*-linux-x64.deb
           xvfb-run -a -s "-screen 0 1600x1200x24" node scripts/try-package.ts /opt/Wastebook/wastebook /opt/Wastebook/resources/app/wb.mjs packages/desktop/dist/linux.png
+      # The .tar.gz, unpacked by hand, as on a Linux that lets programs make
+      # namespaces (this runner's Ubuntu does not until told to).
+      - run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          export HOME="$(mktemp -d)"
+          tar xzf packages/desktop/dist/Wastebook-*-linux-x64.tar.gz -C "$HOME"
+          xvfb-run -a -s "-screen 0 1600x1200x24" node scripts/try-package.ts "$HOME/Wastebook/wastebook" "$HOME/Wastebook/resources/app/wb.mjs" packages/desktop/dist/linux-targz.png
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

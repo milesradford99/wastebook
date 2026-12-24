@@ -2,6 +2,19 @@
 
 按时间倒序排列。所有版本均兼容上一个版本的数据。
 
+## 0.20.0 · 2026-12-24
+
+Windows、Linux 和 Intel 芯片的 Mac 也能用了。
+
+- 五种下载：Mac 的 Apple 芯片和 Intel 两种，Windows 64 位，Linux 的 `.deb` 和 `.tar.gz`。都没有付费证书的签名，第一次打开 macOS 和 Windows 会拦一下，README 里写了怎么放行。
+- Windows 和 Linux 上，提示里的快捷键写成 `Ctrl`、`Shift`。
+- 给 agent 装的技能在 Windows 上多带一个 `wb.cmd`，cmd、PowerShell 和 Git Bash 都能用。
+- Windows 和 Linux 上还不行的：HEIC 图片要先自己转成 JPEG；十分钟没动键盘鼠标就当你不在，不提醒微习惯。
+- 换了新的底座：Electron 45.8.2。
+- 数据版本还是 16，Mac 上的数据位置没变，和 0.19.0 可以来回换。
+
+**In English:** Wastebook now runs on Windows, Linux and Intel Macs as well. Nothing is signed with a paid certificate, so macOS and Windows ask you to allow it once (see the README). HEIC pictures still need converting first on Windows and Linux. The data is as it was in 0.19.0.
+
 ## 0.19.0 · 2026-12-23
 
 第一个可以直接下载的版本（Apple 芯片的 Mac）。没有经过 Apple 公证，第一次打开要在“系统设置 → 隐私与安全性”里点“仍要打开”。

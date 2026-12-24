@@ -4,6 +4,8 @@
 
 ## 写
 
+> 快捷键按 Mac 写。Windows 和 Linux 上，`⌘` 是 `Ctrl`，`⇧` 是 `Shift`。
+
 打开后直接定位到页面底部，可以直接开始写。回车或点击最后一行下面的空白处新建一块，每块右侧显示创建时间，按天自动分组。
 
 ### 行首语法
@@ -141,7 +143,7 @@ export WASTEBOOK_DB="$HOME/Library/Application Support/Wastebook/wastebook.db"
 npm run -s wb -- tail
 ```
 
-如果不设置 `WASTEBOOK_DB`，默认读写的是仓库里的开发库 `.local/dev.db`。
+Windows 上是 `%APPDATA%\Wastebook\wastebook.db`，Linux 上是 `~/.local/share/Wastebook/wastebook.db`。如果不设置 `WASTEBOOK_DB`，默认读写的是仓库里的开发库 `.local/dev.db`。
 
 | 命令 | 说明 |
 |---|---|
@@ -160,5 +162,7 @@ npm run -s wb -- tail
 **打不开，提示数据库由更新的版本写入。** 请换回对应的最新版本。旧版不会读写新版数据库，以防损坏数据。
 
 **某一块标着“未存”。** 这说明该块同时在别处（比如终端里的 `wb`）被修改过，为了防止静默覆盖，应用拒绝了写入。把你新写的内容复制出来，重新打开应用后再粘贴修改即可。
+
+**HEIC 图片放不进来。** iPhone 拍的 HEIC 只有 Mac 版能转，Windows 和 Linux 上请先转成 JPEG。
 
 **误删的内容还能找回吗？** 可以，见[删掉的东西](#删掉的东西)。永久删除过的不行。

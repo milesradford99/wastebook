@@ -52,6 +52,7 @@ const ID = 'io.github.milesradford99.wastebook';
 const HOME = 'https://github.com/milesradford99/wastebook';
 const out = join(desktop, 'dist');
 const files = mkdtempSync(join(tmpdir(), 'wb-package-')); // the app's own files, the same on every system
+chmodSync(files, 0o755); // a temporary folder is its owner's alone, and Linux's cp keeps that: installed as root's, nobody else could read the app
 
 // The page.
 await build({ configFile: join(desktop, 'vite.config.ts'), logLevel: 'warn' });

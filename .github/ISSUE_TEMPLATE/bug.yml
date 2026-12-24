@@ -25,7 +25,7 @@ body:
     id: version
     attributes:
       label: 版本 · Version
-      description: Wastebook 和 macOS 版本 · Wastebook and macOS versions
-      placeholder: Wastebook 0.18.5, macOS 26
+      description: Wastebook 和系统的版本 · Wastebook and system versions
+      placeholder: Wastebook 0.20.0, macOS 26 / Windows 11 / Ubuntu 24.04
     validations:
       required: true

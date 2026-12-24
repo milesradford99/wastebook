@@ -202,10 +202,10 @@ app.whenReady().then(async () => {
   // Skills go next to the test's database (step 18d): never the real ~/.claude or another agent's.
   const skillsOf = (agent: string): string => join(dirname(process.env.WASTEBOOK_DB!), agent, 'skills');
   const skills = { claude: skillsOf('claude'), codex: skillsOf('codex'), antigravity: skillsOf('antigravity'), workbuddy: skillsOf('workbuddy') };
-  // Hidden on macOS. On Linux the tests run on a virtual screen (xvfb-run), where
-  // a hidden window gets no animation frames: requestAnimationFrame never fires,
-  // so the path bar, dragging and the panel never update. Shown there, nobody sees it.
-  const win = await openWindow(process.env.WASTEBOOK_DB!, { show: process.platform === 'linux', devUrl: parseDevUrl(process.env.WASTEBOOK_DEV_URL), openExternal: (u) => { opened.push(u); }, skills, panelEvery: 50, confirmErase: async (n) => { askedErase.push(n); return true; }, exportTo: async () => dirname(process.env.WASTEBOOK_DB!), backups: join(dirname(process.env.WASTEBOOK_DB!), 'backups'), lateSaves: Number(process.env.WASTEBOOK_LATE_SAVES ?? 0),
+  // Hidden on macOS. On Linux (a virtual screen, xvfb-run) and on Windows a
+  // hidden window gets no animation frames: requestAnimationFrame never fires,
+  // so the path bar, dragging and the panel never update. Shown there: on CI nobody sees it.
+  const win = await openWindow(process.env.WASTEBOOK_DB!, { show: process.platform !== 'darwin', devUrl: parseDevUrl(process.env.WASTEBOOK_DEV_URL), openExternal: (u) => { opened.push(u); }, skills, panelEvery: 50, confirmErase: async (n) => { askedErase.push(n); return true; }, exportTo: async () => dirname(process.env.WASTEBOOK_DB!), backups: join(dirname(process.env.WASTEBOOK_DB!), 'backups'), lateSaves: Number(process.env.WASTEBOOK_LATE_SAVES ?? 0),
     // Step 42: no reminders unless the test asks, with its times; the window is never raised, only counted.
     nudges: process.env.WASTEBOOK_NUDGES ? { ...(JSON.parse(process.env.WASTEBOOK_NUDGES) as object), away: () => false, raise: () => { raised++; } } : false });
   const wc = win.webContents;

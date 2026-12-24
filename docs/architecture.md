@@ -6,7 +6,7 @@
 
 ```mermaid
 flowchart TB
-  subgraph app["Wastebook.app（Electron）"]
+  subgraph app["Wastebook（Electron）"]
     page["渲染进程<br/>Tiptap，沙箱隔离"] <-->|"preload：固定接口"| main["主进程"]
   end
   agent["Claude Code"] -->|"读笔记、提交面板"| wb["wb 命令行"]
