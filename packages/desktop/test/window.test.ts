@@ -1544,7 +1544,7 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.equal(hidden!.topBottom, hidden!.barBottom, 'the page starts under the bar again');
   // It pushes the page (decided at step 23's third round): the page's part moves with its edge, as far as the page lets it.
   const pane = reviewed!.topBottom - 38, lowest = reviewed!.height - 24 - 24; // the lowest the caret's line goes: 24px of room under it (CARET_ROOM, measured to the caret's glyphs, a few px inside the line)
-  type Frame = { topBottom: number; topH: string; caretTop: number | null; rowsTop: number | null; gap: number };
+  type Frame = { topBottom: number; topH: string; caretTop: number | null; rowsTop: number | null; gap: number; part: number | null };
   const [goes, comes] = (seen as unknown as { slides: Frame[][] }).slides;
   const spread = (xs: number[]) => Math.max(...xs) - Math.min(...xs);
   // Hidden with the page at its end: it comes up as far as the room under its last line lets it (that room grows as the page's part does).
@@ -1565,9 +1565,9 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
     // Found in 0.18.3: a spring went past its place, and the panel (one height while it slides) left a gap under the bar where the page showed.
     assert.ok(frames.every((f) => f.gap <= 0.5), `${name}: nothing between the bar and the panel's top, ever (${frames.map((f) => Math.round(f.gap))})`);
   }
-  // Not at one speed: half the way in the first part of the time.
-  const half = comes!.findIndex((f) => f.topBottom - 38 >= pane / 2);
-  assert.ok(half >= 0 && half < comes!.length / 3, `showing: half the way in the first third of its frames (${comes!.map((f) => Math.round(f.topBottom))})`);
+  // Not at one speed: half the way in the first third of the time. By the slide's own clock, not by counting frames: a slow machine (CI's Windows) drops some.
+  const late = comes!.filter((f) => f.part !== null && f.part >= 1 / 3);
+  assert.ok(late.length > 0 && late.every((f) => f.topBottom - 38 >= pane / 2), `showing: half the way in the first third of its time (${comes!.map((f) => `${f.part?.toFixed(2)}: ${Math.round(f.topBottom)}`)})`);
   assert.equal(again!.focused, true, 'pressing it leaves the caret in the editor');
 
   assert.equal(dragged!.topBottom, 300, 'its bottom edge, dragged, sets its height');

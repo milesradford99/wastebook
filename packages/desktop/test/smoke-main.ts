@@ -211,6 +211,8 @@ app.whenReady().then(async () => {
   const win = await openWindow(process.env.WASTEBOOK_DB!, { show: process.platform !== 'darwin', devUrl: parseDevUrl(process.env.WASTEBOOK_DEV_URL), openExternal: (u) => { opened.push(u); }, skills, panelEvery: 50, confirmErase: async (n) => { askedErase.push(n); return true; }, exportTo: async () => dirname(process.env.WASTEBOOK_DB!), backups: join(dirname(process.env.WASTEBOOK_DB!), 'backups'), lateSaves: Number(process.env.WASTEBOOK_LATE_SAVES ?? 0),
     // Step 42: no reminders unless the test asks, with its times; the window is never raised, only counted.
     nudges: process.env.WASTEBOOK_NUDGES ? { ...(JSON.parse(process.env.WASTEBOOK_NUDGES) as object), away: () => false, raise: () => { raised++; } } : false });
+  // The window's 900 counts the title bar and the menu bar on Windows; the tests' places are the page's own.
+  if (process.platform === 'win32') win.setContentSize(760, 900);
   const wc = win.webContents;
   const url = wc.getURL();
   let reloads = 0;
@@ -234,7 +236,7 @@ app.whenReady().then(async () => {
     for (let quiet = 0; quiet < 2; quiet++) { await sleep(50); if (await js(`document.body.dataset.loading === '1' || !!document.querySelector('.pane.sliding')`)) quiet = -1; }
   };
   const folds: { first: number; last: number; edge: number }[][] = []; // step 25b: per panelFold, every frame
-  const slides: { topBottom: number; topH: string; caretTop: number | null; rowsTop: number | null; gap: number }[][] = []; // step 23's third round: per strip action with frames
+  const slides: { topBottom: number; topH: string; caretTop: number | null; rowsTop: number | null; gap: number; part: number | null }[][] = []; // step 23's third round: per strip action with frames
   // Step 18c: what the page shows of the settings, as of a `look` action.
   const looks: unknown[] = [];
   const regions: unknown[] = [];
@@ -384,16 +386,16 @@ app.whenReady().then(async () => {
         continue;
       }
       if ('strip' in a && a.frames) {
-        const frames: { topBottom: number; topH: string; caretTop: number | null; rowsTop: number | null; gap: number }[] = [];
+        const frames: { topBottom: number; topH: string; caretTop: number | null; rowsTop: number | null; gap: number; part: number | null }[] = []; // part: how much of the slide's time has gone, 0 to 1
         const t = Date.now();
         while (Date.now() - t < 2000) {
           const f = await js(`(() => { const n = getSelection()?.anchorNode; const l = (n?.nodeType === 1 ? n : n?.parentElement)?.closest('.line'); const r = l ? l.getBoundingClientRect() : null;
             const rows = document.querySelector('.pane .rows');
-            return { sliding: !!document.querySelector('.pane.sliding'), topBottom: Math.max(document.querySelector('.topbar > .bar').getBoundingClientRect().bottom, document.querySelector('.pane.sliding')?.getBoundingClientRect().bottom ?? document.querySelector('.topbar').getBoundingClientRect().bottom), // the edge as seen (while it slides the panel is moved, not resized)
+            return { sliding: !!document.querySelector('.pane.sliding'), part: document.querySelector('.pane.sliding')?.getAnimations()[0]?.effect.getComputedTiming().progress ?? null, topBottom: Math.max(document.querySelector('.topbar > .bar').getBoundingClientRect().bottom, document.querySelector('.pane.sliding')?.getBoundingClientRect().bottom ?? document.querySelector('.topbar').getBoundingClientRect().bottom), // the edge as seen (while it slides the panel is moved, not resized)
               topH: getComputedStyle(document.documentElement).getPropertyValue('--top-h'), caretTop: r && r.height ? r.top : null, rowsTop: rows && !document.querySelector('.pane').hidden ? rows.getBoundingClientRect().top : null,
               gap: document.querySelector('.pane.sliding') ? document.querySelector('.pane.sliding').getBoundingClientRect().top - document.querySelector('.topbar > .bar').getBoundingClientRect().bottom : 0 }; })()`); // found in 0.18.3: between the bar and the panel's top, where the page showed
           if (!f.sliding && frames.length) break;
-          if (f.sliding) frames.push({ topBottom: f.topBottom, topH: f.topH, caretTop: f.caretTop, rowsTop: f.rowsTop, gap: f.gap });
+          if (f.sliding) frames.push({ topBottom: f.topBottom, topH: f.topH, caretTop: f.caretTop, rowsTop: f.rowsTop, gap: f.gap, part: f.part });
           await sleep(8);
         }
         slides.push(frames);
