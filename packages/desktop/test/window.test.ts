@@ -1491,10 +1491,10 @@ test('step 22: the panel grows out of the top bar, half the window, the page bel
   assert.deepEqual((before as unknown as Top).sections, ['todos'], 'step 40b: no items, no 事项 section');
   assert.match((reviewed as unknown as Top).review ?? '', /^刚刚整理过，之后改过 1 处$/, 'how long ago the review was, how many blocks changed since (asked for after trying 0.18.3)');
   assert.ok(Math.abs((reviewed as unknown as Top).reviewOff!) <= 1, `step 40b (the user chose it): at the right end of 事项's line, ending where the times end (${(reviewed as unknown as Top).reviewOff})`);
-  type Line = { name: string; head: string; button: boolean; lineLeft: number; dayLeft: number | null; review: string | null; firstRowGap: number | null };
+  type Line = { name: string; head: string; button: boolean; lineLeft: number; pageLeft: number | null; rowLeft: number | null; review: string | null; firstRowGap: number | null };
   const lines = (seen as unknown as { panelSections: Line[][] }).panelSections[0]!;
   assert.deepEqual(lines.map((l) => [l.name, l.head, l.button, l.review !== null, l.firstRowGap]), [['items', '事项 2', true, true, 0], ['todos', '待办 1', true, false, 0]], 'step 40b: 事项, then 待办, each led by its line; the review\'s words on 事项\'s');
-  for (const l of lines) assert.ok(Math.abs(l.lineLeft - l.dayLeft!) <= 1, `${l.name}: its words start where a day's header does on the page (step 53: ${l.lineLeft} vs ${l.dayLeft})`);
+  for (const l of lines) assert.ok(l.pageLeft !== null && l.rowLeft !== null && Math.abs(l.lineLeft - l.pageLeft) <= 1 && Math.abs(l.lineLeft - l.rowLeft) <= 1, `${l.name}: its words start where the page's and its rows' do (step 53: ${l.lineLeft} vs ${l.pageLeft}, ${l.rowLeft})`);
   assert.deepEqual(regions[0], regions[1], 'shown: the same regions as hidden');
   assert.deepEqual(regions[2], regions[1], 'shown again: the same');
   assert.deepEqual(regions[1]!.filter((x) => x.region === 'drag').map((x) => x.el), ['div.bar'], 'the bar is what drags the window');
@@ -2051,7 +2051,7 @@ test('step 40b: the panel\'s 习惯 section lists every habit, paused last; a ri
   type Section = { first: boolean; head: string; expanded: string; title: string; boxH: number; paneH: number; hidden: boolean; after: string | null; rows: PRow[] };
   type Row = { text: string; kind: string | null; count: string | null; dots: string; left: number; depth: number; unsaved: boolean };
   type Form = { name: string; sum: string; focus: string | null; inView: boolean; underLine: boolean | null; underRow: boolean | null };
-  type Line = { name: string; head: string; button: boolean; expanded: string | null; open: boolean; boxH: number; lineLeft: number; dayLeft: number | null; lineH: number; review: string | null; reviewRight: number | null; sideRight: number | null; firstRowGap: number | null };
+  type Line = { name: string; head: string; button: boolean; expanded: string | null; open: boolean; boxH: number; lineLeft: number; pageLeft: number | null; rowLeft: number | null; lineH: number; review: string | null; reviewRight: number | null; sideRight: number | null; firstRowGap: number | null };
   const x = seen as unknown as { panelHabits: Section[]; panelSections: Line[][]; habitViews: { rows: Row[] }[]; forms: Form[]; habitFolds: { head: number; edge: number; next: number | null }[][]; settingsFile: { panelFolded?: string[] } | null; db: string[]; logs: string[] };
   const [start, changed, unpaused, folded, twice] = x.panelHabits;
   const words = (s: Section) => s.rows.map((r) => [r.words, Math.round(r.ring * 100), r.end]);
@@ -2061,10 +2061,10 @@ test('step 40b: the panel\'s 习惯 section lists every habit, paused last; a ri
   assert.notEqual(start!.rows[2]!.wordsColor, start!.rows[0]!.wordsColor, 'paused: grey');
   assert.deepEqual(start!.rows.map((r) => r.says), ['今天 2/4', '今天 1/2', null], 'the ring, read out');
   assert.deepEqual(start!.rows.map((r) => [r.markShown, r.hoverShown]), [[true, true], [true, true], [true, true]], 'the box that folds them does not cut their marks, or the ground under the pointer (found in the screenshot)');
-  // Asked for after trying it: each section led by its line, 待办 too; step 53: at the page's left edge.
+  // Asked for after trying it: each section led by its line, 待办 too; step 53: its words where the page's start.
   const [lines, linesAfter] = x.panelSections;
   assert.deepEqual(lines!.map((l) => [l.name, l.head, l.button, l.expanded, l.lineH, l.firstRowGap]), [['habits', '习惯 3/6', true, 'true', LINE, 0], ['todos', '待办 1', true, 'true', LINE, 0]], 'a line each, a row high, its first row right under it');
-  for (const l of lines!) assert.ok(Math.abs(l.lineLeft - l.dayLeft!) <= 1, `${l.name}: its words start where a day's header does (${l.lineLeft} vs ${l.dayLeft})`);
+  for (const l of lines!) assert.ok(l.pageLeft !== null && l.rowLeft !== null && Math.abs(l.lineLeft - l.pageLeft) <= 1 && Math.abs(l.lineLeft - l.rowLeft) <= 1, `${l.name}: its words start where the page's and its rows' do (${l.lineLeft} vs ${l.pageLeft}, ${l.rowLeft})`);
   const page0 = x.habitViews[0]!.rows;
   assert.ok(!page0.some((r) => r.text === '远眺 20 秒'), 'the habit set long ago is not on the page');
   const top = page0.find((r) => r.text === '下午和财务对了数')!;

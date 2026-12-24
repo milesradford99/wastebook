@@ -530,12 +530,12 @@ app.whenReady().then(async () => {
       continue;
     }
     if ('panelSections' in a) {
-      // dayLeft: where the page's column starts, as a day's header does (step 53).
+      // pageLeft: where the page's words start; rowLeft: where the section's rows' do (step 53).
       panelSections.push(await js(`[...document.querySelectorAll('.pane .section')].map((g) => { const h = g.querySelector('.shead'), w = g.querySelector('.swords'), box = g.querySelector('.srows');
-        const page = document.querySelector('main h2'), side = g.querySelector('.srows .row .side'), said = g.querySelector('.sline .review');
+        const top = [...document.querySelectorAll('.block:not(.stub, .away)')].find((x) => !x.parentElement.closest('.block')), page = top?.querySelector(':scope > .line'), row = g.querySelector('.srows .row > .text'), side = g.querySelector('.srows .row .side'), said = g.querySelector('.sline .review');
         const ink = (e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); };
         return { name: g.dataset.section, head: w.textContent, button: h.getAttribute('role') === 'button', expanded: h.getAttribute('aria-expanded'), open: box.classList.contains('open'), boxH: Math.round(box.getBoundingClientRect().height),
-          lineLeft: Math.round(ink(w).left * 10) / 10, dayLeft: page ? Math.round(page.getBoundingClientRect().left * 10) / 10 : null, lineH: Math.round(g.querySelector('.sline').getBoundingClientRect().height),
+          lineLeft: Math.round(ink(w).left * 10) / 10, pageLeft: page ? Math.round(page.getBoundingClientRect().left * 10) / 10 : null, rowLeft: row ? Math.round(row.getBoundingClientRect().left * 10) / 10 : null, lineH: Math.round(g.querySelector('.sline').getBoundingClientRect().height),
           review: said?.textContent ?? null, reviewRight: said ? Math.round(ink(said).right * 10) / 10 : null, sideRight: side ? Math.round(side.getBoundingClientRect().right * 10) / 10 : null,
           firstRowGap: (() => { const r = g.querySelector('.srows .row'); return r && box.classList.contains('open') ? Math.round(r.getBoundingClientRect().top - g.querySelector('.sline').getBoundingClientRect().bottom) : null; })() }; })`));
       continue;
@@ -1427,8 +1427,9 @@ app.whenReady().then(async () => {
   const files = existsSync(join(dbDir, 'files')) ? readdirSync(join(dbDir, 'files')) : [];
   const settingsFile = existsSync(join(dbDir, 'settings.json')) ? JSON.parse(readFileSync(join(dbDir, 'settings.json'), 'utf8')) : null;
   const zone = (() => { const st = new Store(process.env.WASTEBOOK_DB!); try { return st.timeZone(); } finally { st.close(); } })();
-  console.log('SMOKE ' + JSON.stringify({ ...seen, reads, askedErase, regions, looks, panels, answered, menus, cards, forms, habitViews, habitBars, raised, nudges: nudgeRows(process.env.WASTEBOOK_DB!), panelHabits, panelSections, habitFolds, foldDots, folds, slides, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }));
-  app.quit();
+  // Quit only once it is all written: a pipe is written to later on macOS, and
+  // quitting at once cut a long line short when the reader was busy.
+  process.stdout.write('SMOKE ' + JSON.stringify({ ...seen, reads, askedErase, regions, looks, panels, answered, menus, cards, forms, habitViews, habitBars, raised, nudges: nudgeRows(process.env.WASTEBOOK_DB!), panelHabits, panelSections, habitFolds, foldDots, folds, slides, files, settingsFile, zone, opened, bars, focusedAtOpen, scrolls, lefts, sweep: { stops, misses }, maxBlocks, edges, url, urlAtEnd: wc.getURL(), reloads, logs, db: dbView(process.env.WASTEBOOK_DB!) }) + '\n', () => app.quit());
 }).catch((e: Error) => {
   console.error(`SMOKE-FAILED ${e.message}`);
   app.exit(1);

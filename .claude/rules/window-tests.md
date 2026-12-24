@@ -19,3 +19,5 @@ paths:
 - Each `open()` run gets its own database when runs must not see each other's saves.
 - Node tests set `WASTEBOOK_DB` to a temp file; never touch the user's data.
 - The panel's height follows what it holds, so a panel that changes slides the page: every action starts once no `.pane.sliding` is left. A press that scrolls its target into view first waits for that scroll's event (it comes on a later frame, and would close a menu the press opens).
+- The clipboard is one for the whole computer: tests that use it never run at the same time as each other (split runs keep them in one group).
+- The script quits only once its `SMOKE` line is all written (the write's callback), or a long one is cut short.

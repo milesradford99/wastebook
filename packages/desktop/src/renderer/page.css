@@ -1395,13 +1395,14 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .pane .fold svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .pane .fold:hover { color: var(--ink); }
 /* Step 40b: the panel's sections, 习惯, 事项, 待办. Each led by its line,
-   starting where the page's day headers start (step 53): its name, how many
-   (lighter), and a chevron, which fold and open it; 事项's carries the
-   review's words at its right end. Then its rows, no height while folded
+   starting where every other word does, the page's and its rows' (step 53:
+   only marks hang left of that edge): its name, how many (lighter), and a
+   chevron, which fold and open it; 事项's carries the review's words at its
+   right end. Then its rows, no height while folded
    (opened and closed in place, as an item's blocks). */
 .pane .section { margin-top: 18px; }
 .pane .section:first-child { margin-top: 6px; }
-.pane .sline { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.pane .sline { display: flex; align-items: center; gap: 16px; min-width: 0; padding-left: var(--tag-w); }
 .pane .shead { display: flex; flex: none; align-items: center; gap: 4px; color: var(--muted); font-size: 13px; font-weight: 500; line-height: 24px; font-variant-numeric: tabular-nums; user-select: none; }
 .pane .shead .c { font-weight: 400; }
 .pane .shead[role="button"] { cursor: pointer; }

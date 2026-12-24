@@ -52,7 +52,7 @@ What keeps its first frame cheap (`npm run perf` measures it; run it after chang
 
 - Its button ('事项 10  待办 2') is the first of the bar's buttons after 今天 (plan.md: the panel's other view, the day's timeline, in the same place), their height, on their line; hidden, with the panel, when there is nothing. It counts habits (`习惯 3`) only when it has nothing else to say.
 - Three sections, 习惯, 事项, 待办 (`section`, `PANEL_SECTIONS`), each led by its line (`.sline`): its words (`headWords`: what it holds, as the button counts it, so it tells folded) and a chevron.
-- Two edges only, the page's own (step 53): a section line's words start where a day's header does, a row's words where the page's text does, its mark in the middle of the bullets' column (`--tag-w`, the page's `--pad`). The window tests compare them with the page's.
+- One edge for words, the page's own (step 53): a section line's and a row's start where the page's text does; only marks hang left of it, in the middle of the bullets' column (`--tag-w`, the page's `--pad`). Never line words up with a day's header: 流水账 and 备忘录 centre it. The window tests compare them with the page's.
 - A press on it folds or opens the section in place (`sectionFold`, `grow`); which are folded is this computer's (`panelFolded`, a list of the three names). A line with nothing under it (事项 holding only the review's words) is not a button.
 - `reveal` opens a folded 事项 at once before it measures, and clears every other row's mark first.
 - The review's words, at the right end of 事项's line, ending where the times end: `35 分钟前整理过，之后改过 1 处` (`reviewWords`; n from core's `toAccount` since the newest version's `seen`, in `Panel.review`). Only its words are refreshed each minute. None before any review.
