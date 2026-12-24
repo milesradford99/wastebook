@@ -34,7 +34,7 @@
 | **能想起来** | [19 面板的数据](build-log/19-schema.md) · [20 交一版面板](build-log/20-review.md) · [21 只读新写的](build-log/21-review-bundle.md) · [22 面板](build-log/22-panel.md) · [23 回应](build-log/23-respond.md) · [24–25 评论和纠正](build-log/24-25-ties.md) · [25b 显示得紧一点](build-log/25b-shown.md) · [25c 空块留着](build-log/25c-empty-blocks.md) |
 | **微习惯** | [39 存法](build-log/39-habits-store.md) · [40 页面上](build-log/40-habits-page.md) · [40b 面板上](build-log/40b-habits-panel.md) · [41 底部横条](build-log/41-habit-bar.md) · [42 到点提醒](build-log/42-nudges.md) |
 | **一天的计划** | [44 存法](build-log/44-plan-store.md) · [45 交一版计划](build-log/45-plan-hand-in.md) · [46 给 agent 的上下文](build-log/46-plan-context.md) · [47 时间轴](build-log/47-timeline.md) · [48 写一句](build-log/48-say-on-plan.md) · [49 提醒静默](build-log/49-plan-quiet.md) |
-| **给别人用** | [50 永久删除和导出](build-log/50-erase-export.md) · [51 英文界面](build-log/51-english.md) |
+| **给别人用** | [50 永久删除和导出](build-log/50-erase-export.md) · [51 英文界面](build-log/51-english.md) · [52 所有平台](build-log/52-every-platform.md) |
 | **顺手** | [自动保存不停顿](build-log/async-save.md) · [外观统一](build-log/look-surfaces.md) · [面板不掉帧](build-log/perf-feel.md) · [测试减负](build-log/test-lean.md) · [改什么查什么](build-log/rules-trim.md) |
 
 ## 实验记录

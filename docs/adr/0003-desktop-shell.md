@@ -24,3 +24,5 @@ Mac 是"大脑"：本地 SQLite、操作日志、agent 调用都在 Mac 上跑�
 - 好处：一套语言；直接复用 dayofflow hub 的思路和代码；Agent SDK 原样可用。
 - 代价：安装包大（约 100MB 以上），内存占用高；签名和公证等到分发给别人时再处理。
 - **怎么撤回**：核心逻辑放在不依赖 Electron 的 `packages/core` 里，换外壳只需重写一层薄薄的壳。
+
+2026-12-24 补：同一套代码也打 Windows、Linux 和 Intel Mac 的包，外壳的选择不变（[第 52 步](../build-log/52-every-platform.md)）。
