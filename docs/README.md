@@ -8,6 +8,7 @@
 | 如何参与 | [参与说明](../CONTRIBUTING.md) |
 | 安全问题与已知边界 | [安全说明](../SECURITY.md) |
 | 产品定位、目标用户与边界 | [功能简报](design/brief.md) |
+| 第 53 步外观方案 | [外观方案](design/53-look.md) |
 | 长期方向 | [路线图](roadmap.md) |
 | 当前进度 | [里程碑](milestones.md) |
 
