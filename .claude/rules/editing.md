@@ -2,6 +2,8 @@
 paths:
   - "packages/desktop/src/renderer/editor.ts"
   - "packages/desktop/src/renderer/blank.ts"
+  - "packages/desktop/src/renderer/logs.ts"
+  - "packages/desktop/src/renderer/day-heads.ts"
   - "packages/desktop/src/renderer/outline.ts"
   - "packages/desktop/src/renderer/select.ts"
   - "packages/desktop/src/renderer/drag.ts"
@@ -16,14 +18,14 @@ paths:
 
 ## Indent, move, select
 
-- Tab / Shift+Tab / ⌥⇧↑ / ⌥⇧↓ are `indent`, `outdent`, `moveUp`, `moveDown` (outline.ts) on `selectedBlocks`. They always return true, so Tab never leaves the editor. Shift+Tab takes the blocks after it along as children, so nothing moves on screen. Tab under a folded block unfolds it first.
+- Tab / Shift+Tab / ⌥⇧↑ / ⌥⇧↓ are `indent`, `outdent`, `moveUp`, `moveDown` (outline.ts) on `selectedBlocks`. They always return true, so Tab never leaves the editor. Each key that reaches the line above or below (these, Backspace, Delete) goes through `across` (logs.ts) first: habit logs put away may lie between (page.md). Shift+Tab takes the blocks after it along as children, so nothing moves on screen. Tab under a folded block unfolds it first.
 - Indent and outdent move a closing token with one `ReplaceAroundStep` (`takeIn` / `letGo`); a move past a sibling re-inserts that sibling, never the selected blocks. Never use ProseMirror's `lift`: stubs are `isolating`.
 - ⌘A is `selectMore` (select.ts): the line's text, its block, the block around it, up to the top. Never the browser's select all.
 - Enter in an empty block under another is Shift+Tab (`outdentWhenEmpty`, fold.ts), after `clearTypeWhenEmpty`; at the top level it does nothing.
 
 ## The blank under the last line (blank.ts)
 
-- A click there puts the caret in a new top-level block at the page's end, or in the empty one already there (`blockAtEnd`; not one saved on an earlier day). Only a plain click that begins and ends on the blank: not a drag, not with a key held, not a press that closes a menu or lets go of a field, not while rows below are unloaded. Taken on `pointerdown`, because menus close on `mousedown`.
+- A click there puts the caret in a new top-level block at the page's end, or in the empty one already there, looking past logs put away (`blockAtEnd`; not one saved on an earlier day). Only a plain click that begins and ends on the blank: not a drag, not with a key held, not a press that closes a menu or lets go of a field, not while rows below are unloaded. Taken on `pointerdown`, because menus close on `mousedown`.
 
 ## Dragging (drag.ts)
 
@@ -42,7 +44,7 @@ paths:
 - On the page and the wire a kind is one value, `BlockType` (rows.ts; null = text), the `blockType` attribute of a block. `parseType` (doc.ts) is the page's one check; `typeOf` / `kindOf` (page.ts) convert to core's kind and props.
 - A marker typed at a line's start (`# `, `## `, `### `, `[] `, `[ ] `, `[x] `, `> `, `【】 `, `》 `) is an input rule: the marker leaves the text, the type is set with one attribute step. Only when the text before the caret is exactly the marker.
 - A fixed kind (`isFixed`: an image, an item block, a response, a habit log, a slot block) never changes by a marker, Backspace, Enter, ⌘Enter or the / menu (`keepFixed` refuses the step anyway). Item blocks and responses carry only `data-kind` in their HTML, so a copy pasted within the page is plain text. Their tag (`tagOf`: 事项, or the answer) is a widget inside the line, before the caret's place: test helpers that look for a line's text skip `[contenteditable=false]`.
-- A habit (step 40, habits.ts) is set, changed and taken back only from the block menu's 设成微习惯… / 微习惯…, which open one form: each valid field is one `setType` (an ordinary edit, in undo); `readForm` is the form's check, by core's ranges (1–20 times, 10–3600 seconds, 1–9999). Never by a marker or the / menu. Like a heading, Backspace at its start or Enter on its empty line makes it text. The form's choices (`TIMES_CHOICES`, `SECONDS_CHOICES`) must stay inside those ranges; its top and the habit's line say the settings with one function (`settingsWords`). A habit has the item's tag, 习惯 (`tagOf`; grey while paused). Its limits are `HABIT_LIMITS` (rows.ts), the page's one copy of core's, held to core's by a test: change both together. A copied habit pastes as plain text (its HTML carries only its kind). The form (`showForm`) edits a `HabitTarget`: on the page, through the editor (one undoable edit a change); from the panel (step 40b), through main. A habit log is fixed (`isFixed`), has no menu, and is a line of its own. Enter at its line's end, words or none, makes a new top-level block right under it (step 41, as at a response's end): most logs have no words, and the default does nothing on an empty top-level line, so what was typed next went into the log.
+- A habit (step 40, habits.ts) is set, changed and taken back only from the block menu's 设成微习惯… / 微习惯…, which open one form: each valid field is one `setType` (an ordinary edit, in undo); `readForm` is the form's check, by core's ranges (1–20 times, 10–3600 seconds, 1–9999). Never by a marker or the / menu. Like a heading, Backspace at its start or Enter on its empty line makes it text. The form's choices (`TIMES_CHOICES`, `SECONDS_CHOICES`) must stay inside those ranges; its top and the habit's line say the settings with one function (`settingsWords`). A habit has the item's tag, 习惯 (`tagOf`). Its limits are `HABIT_LIMITS` (rows.ts), the page's one copy of core's, held to core's by a test: change both together. A copied habit pastes as plain text (its HTML carries only its kind). The form (`showForm`) edits a `HabitTarget`: on the page, through the editor (one undoable edit a change); from the panel (step 40b), through main. A habit log is fixed (`isFixed`), has no menu, and is a line of its own. Enter at its line's end, words or none, makes a new top-level block right under it (step 41, as at a response's end): most logs have no words, and the default does nothing on an empty top-level line, so what was typed next went into the log.
 - `blockType` has `keepOnSplit: false`; Enter from a to-do makes an open to-do; Enter on an empty typed line, or Backspace at its start, makes it text. ⌘Enter makes a to-do or ticks it. Ticking the box is an ordinary edit. A heading changes only its own line's size.
 
 ## Marks (marks.ts)
