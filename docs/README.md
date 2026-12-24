@@ -8,6 +8,7 @@
 | 如何参与 | [参与说明](../CONTRIBUTING.md) |
 | 安全问题与已知边界 | [安全说明](../SECURITY.md) |
 | 产品定位、目标用户与边界 | [功能简报](design/brief.md) |
+| 第 53 步外观方案 | [外观方案](design/53-look.md) |
 | 长期方向 | [路线图](roadmap.md) |
 | 当前进度 | [里程碑](milestones.md) |
 
@@ -35,7 +36,7 @@
 | **微习惯** | [39 存法](build-log/39-habits-store.md) · [40 页面上](build-log/40-habits-page.md) · [40b 面板上](build-log/40b-habits-panel.md) · [41 底部横条](build-log/41-habit-bar.md) · [42 到点提醒](build-log/42-nudges.md) |
 | **一天的计划** | [44 存法](build-log/44-plan-store.md) · [45 交一版计划](build-log/45-plan-hand-in.md) · [46 给 agent 的上下文](build-log/46-plan-context.md) · [47 时间轴](build-log/47-timeline.md) · [48 写一句](build-log/48-say-on-plan.md) · [49 提醒静默](build-log/49-plan-quiet.md) |
 | **给别人用** | [50 永久删除和导出](build-log/50-erase-export.md) · [51 英文界面](build-log/51-english.md) · [52 所有平台](build-log/52-every-platform.md) |
-| **顺手** | [自动保存不停顿](build-log/async-save.md) · [外观统一](build-log/look-surfaces.md) · [面板不掉帧](build-log/perf-feel.md) · [测试减负](build-log/test-lean.md) · [改什么查什么](build-log/rules-trim.md) |
+| **顺手** | [自动保存不停顿](build-log/async-save.md) · [外观统一](build-log/look-surfaces.md) · [53 整体改外观](build-log/53-look.md) · [面板不掉帧](build-log/perf-feel.md) · [测试减负](build-log/test-lean.md) · [改什么查什么](build-log/rules-trim.md) |
 
 ## 实验记录
 

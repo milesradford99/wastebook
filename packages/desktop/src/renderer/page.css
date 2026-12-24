@@ -4,8 +4,8 @@
  * in light and dark. html[data-theme] picks one (chrome.ts, from the
  * settings); the settings' small samples use the same attribute. Light or
  * dark is the window's (the main process sets it; prefers-color-scheme
- * follows). Notion's is the default, and the base every other theme starts
- * from: a theme sets only what it changes.
+ * follows). Notion's is the base every other theme starts from: a theme sets
+ * only what it changes. The default is Wastebook's own (journal, step 53).
  *
  * Kept the same in every theme, because the page's geometry is measured from
  * it (drag.ts, path.ts, the window tests): a line is 24px tall, the column
@@ -37,7 +37,6 @@
   --on-done: #ffffff;         /* words on it (step 41: the bar's 做了) */
   --danger: #d44c47;          /* an action that takes something away (不再是微习惯) */
   --bar-bg: #ffffff;          /* boxes over the page: format bar, (( box, search, settings */
-  --chrome-bg: rgb(255 255 255 / 0.86); /* the top bar */
   --bullet: rgb(55 53 47 / 0.85);
   --bullet-size: 5px;
   --quote-bar: var(--ink);
@@ -49,12 +48,18 @@
   --font: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, "PingFang SC", "Microsoft YaHei", "Apple Color Emoji", Arial, sans-serif;
   --head-font: var(--font);
   --fs: 15px;
-  --day-size: 14px;
+  --day-size: 15px;
   --day-weight: 600;
   --day-ink: var(--ink);
   --day-align: left;
+  /* Step 53: what is under way (今天, the slot, the habit timer) in one colour, the theme's: its words, its ground (what is left), the darker part (what has gone by). */
+  --now-ink: color-mix(in srgb, var(--accent) 82%, var(--ink));
+  --now-bg: color-mix(in srgb, var(--accent) 7%, transparent);
+  --now-fill: color-mix(in srgb, var(--accent) 19%, transparent);
+  --now-muted: var(--muted);
+  --tag-ink: 6%;              /* how much of the ink is in a tag's ground */
   --day-rule: none;           /* look-surfaces (B, 2026-12-13): a day is told by its space, not a line under it */
-  --time-opacity: 0.45;
+  --time-opacity: 0.68;       /* times and dates, the page's faintest words: about 2.2 to 1 (step 53; 0.45 was 1.8) */
   --radius: 4px;
   --bar-h: 38px;              /* the window's top bar */
   --top-h: var(--bar-h);      /* the bar and the panel under it, when shown (step 22, panel.ts sets it): the page starts below */
@@ -129,7 +134,6 @@
   --editing: rgb(91 91 214 / 0.05);
   --note-bg: rgb(0 0 0 / 0.05);
   --code-ink: #c2410c;
-  --chrome-bg: rgb(241 241 240 / 0.86);
   --bullet: #b3b3b3;
   --check-radius: 5px;
   --check-line: #c4c4c4;
@@ -207,6 +211,40 @@
   --day-align: center;
   --radius: 6px;
 }
+/*
+ * Wastebook's own (step 53), from Apple Notes': the date small and centred,
+ * the system's face, one yellow. Its words are as dark as Notion's, not
+ * near black. The yellow only says now, on a ground so pale that the words
+ * on it read as the others do; green, done. test/journal.test.ts holds the
+ * contrasts chosen (docs/design/53-look.md).
+ */
+[data-theme="journal"] {
+  --ink: #37352f;
+  --muted: #8a8a8f;
+  --rule: #ecebe7;
+  --accent: #d89b00;
+  --link: var(--ink);
+  --link-line: rgb(216 155 0 / 0.55);
+  --selected: rgb(255 204 0 / 0.3);
+  --editing: rgb(255 204 0 / 0.08);
+  --note-bg: #f4f3ef;
+  --code-ink: var(--ink);
+  --bullet: color-mix(in srgb, var(--ink) 72%, transparent);
+  --check-radius: 50%;
+  --check-line: #c7c7cc;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+  --day-size: 12px;
+  --day-weight: 500;
+  --day-ink: var(--muted);
+  --day-align: center;
+  --now-ink: #a5843f;
+  --now-bg: #fcf7e9;
+  --now-fill: #f9f0d6;
+  --now-muted: #87837a;
+  --tag-ink: 5%;
+  --pane-bg: #fefcf8;
+  --radius: 6px;
+}
 @media (prefers-color-scheme: dark) {
   :root, [data-theme] {
     --bg: #191919;
@@ -233,7 +271,6 @@
     /* A lighter top edge and a dark ring: dark boxes are lifted by light, not shadow. */
     --lift-1: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0 0 1px rgb(0 0 0 / 0.5), 0 6px 18px -4px rgb(0 0 0 / 0.5);
     --lift-2: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 0 0 1px rgb(0 0 0 / 0.5), 0 24px 60px -10px rgb(0 0 0 / 0.6);
-    --chrome-bg: rgb(25 25 25 / 0.86);
     --bullet: rgb(255 255 255 / 0.75);
     --check-line: rgb(255 255 255 / 0.6);
     --pane-bg: color-mix(in oklch, var(--bg) 95%, color-mix(in oklch, white 50%, rgb(from var(--accent) r g b / 1)));
@@ -242,27 +279,33 @@
     --bullet: var(--accent); --code-ink: var(--accent);
     --bg: #1f2023; --ink: #d4d4d4; --muted: #8b8e92; --rule: #34363a; --accent: #e3605f;
     --selected: rgb(227 96 95 / 0.25); --editing: rgb(255 255 255 / 0.03); --note-bg: #2c2e32;
-    --chrome-bg: rgb(31 32 35 / 0.86); --check-line: #6a6d72; --head-ink: #e8e8e8;
+    --check-line: #6a6d72; --head-ink: #e8e8e8;
   }
   [data-theme="craft"] {
     --bg: #121212; --page-bg: #1e1e1e; --page-shadow: 0 0 0 1px rgb(255 255 255 / 0.05); --ink: #ececec; --muted: #8e8e8e;
     --rule: rgb(255 255 255 / 0.08); --accent: #8080f0; --link-line: rgb(128 128 240 / 0.35); --selected: rgb(128 128 240 / 0.25);
-    --note-bg: rgb(255 255 255 / 0.07); --code-ink: #fb923c; --chrome-bg: rgb(18 18 18 / 0.86); --bullet: #6b6b6b; --check-line: #5c5c5c;
+    --note-bg: rgb(255 255 255 / 0.07); --code-ink: #fb923c; --bullet: #6b6b6b; --check-line: #5c5c5c;
   }
   [data-theme="things"] {
     --bg: #1f2125; --ink: #e6e8eb; --muted: #8b9099; --rule: #33363b; --accent: #4a8fff; --link-line: rgb(74 143 255 / 0.35);
-    --selected: rgb(74 143 255 / 0.25); --note-bg: #2a2d32; --code-ink: #e6e8eb; --chrome-bg: rgb(31 33 37 / 0.86);
+    --selected: rgb(74 143 255 / 0.25); --note-bg: #2a2d32; --code-ink: #e6e8eb;
     --bullet: #5b6068; --check-line: #5b6068;
   }
   [data-theme="logseq"] {
     --bg: #002b36; --ink: #a4b5b6; --muted: #6b8a8f; --rule: #0e4553; --accent: #8ec2c2; --link-line: rgb(142 194 194 / 0.35);
     --selected: rgb(142 194 194 / 0.2); --editing: rgb(142 194 194 / 0.06); --ring: #0b4a5a; --ring-hover: #13627a;
-    --note-bg: #073642; --code-ink: #e0b671; --chrome-bg: rgb(0 43 54 / 0.88); --bullet: #8aa3a6; --quote-bar: #2a6170; --check-line: #5f8288;
+    --note-bg: #073642; --code-ink: #e0b671; --bullet: #8aa3a6; --quote-bar: #2a6170; --check-line: #5f8288;
+  }
+  [data-theme="journal"] {
+    --bg: #1e1e1e; --ink: #d6d6d4; --muted: #98989d; --rule: #38383a; --accent: #ffd60a; --on-accent: #1e1e1e;
+    --link-line: rgb(255 214 10 / 0.45); --selected: rgb(255 214 10 / 0.25); --editing: rgb(255 214 10 / 0.06); --note-bg: #2c2c2e;
+    --code-ink: var(--ink); --bullet: color-mix(in srgb, var(--ink) 72%, transparent); --check-line: #636366; --pane-bg: #252524;
+    --now-ink: #cbb676; --now-bg: rgb(255 215 120 / 0.045); --now-fill: rgb(255 215 120 / 0.1); --now-muted: #a09e97;
   }
   [data-theme="notes"] {
     --bg: #1e1e1e; --ink: #e5e5e7; --muted: #98989d; --rule: #38383a; --accent: #ffd60a; --on-accent: #1e1e1e; --link: #ffd60a;
     --link-line: rgb(255 214 10 / 0.4); --selected: rgb(255 214 10 / 0.25); --editing: rgb(255 214 10 / 0.06); --note-bg: #2c2c2e;
-    --code-ink: #e5e5e7; --chrome-bg: rgb(30 30 30 / 0.86); --bullet: var(--ink); --check-line: #636366; --check-on: #ffd60a;
+    --code-ink: #e5e5e7; --bullet: var(--ink); --check-line: #636366; --check-on: #ffd60a;
   }
 }
 body {
@@ -343,11 +386,35 @@ h2 {
   user-select: none;
 }
 h2 .near {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
-  color: var(--accent);
+  color: var(--now-ink);
   letter-spacing: 0.02em;
 }
+h2 .near.past { color: var(--muted); } /* step 53: only today has a colour */
+/* The day's logs with nothing written about them (step 53, day-heads.ts): ✓ 3, ending where the times end; a press shows them. */
+h2 .ticks {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  margin-left: auto;
+  font: 400 12px/1.3 var(--font);
+  letter-spacing: 0;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+h2 .ticks::before { content: ''; width: 7px; height: 3.5px; box-sizing: content-box; border: solid var(--done); border-width: 0 0 1.5px 1.5px; transform: translateY(-2px) rotate(-45deg); }
+h2 .ticks::after { content: ''; position: absolute; inset: -5px -8px; } /* a little more to press */
+h2 .ticks:hover, h2 .ticks[aria-expanded="true"] { color: var(--ink); }
+/* A log put away: in its place, with no height, so what measures lines finds it between the two it is between. Hidden, not only cut: the caret never stops in it. */
+.block.away, .block.away > .line { height: 0; min-height: 0; padding-top: 0; padding-bottom: 0; overflow: hidden; visibility: hidden; }
+/* Centred, the date small: what follows it as small, and the day's ✓ out of its way, at the right end. */
+[data-theme="journal"] h2, [data-theme="notes"] h2 { position: relative; }
+[data-theme="journal"] h2 .ticks, [data-theme="notes"] h2 .ticks { position: absolute; right: 0; bottom: 2px; }
+[data-theme="journal"] h2 { margin: 30px 0 10px; }
+[data-theme="journal"] h2 .near { font-size: 12px; }
 [data-theme="notes"] h2 { margin-top: 26px; }
 [data-theme="notes"] h2 .near { color: var(--muted); }
 [data-theme="logseq"] h2 { margin: 36px 0 10px; }
@@ -443,24 +510,23 @@ h2 .near {
 
 /* Step 19: an item block and a response, each with a tag at the start of its
    line (a decoration, kinds.ts tagOf): 事项, or what was answered. Small and
-   inline, so the line keeps its height. */
+   inline, so the line keeps its height. Step 53: one shape and one grey,
+   whatever it says, so a tag never stands out more than the words. */
 .tag {
   display: inline-block;
   margin-right: 0.45em;
   padding: 0 0.45em;
-  border-radius: var(--radius);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ink) var(--tag-ink), transparent);
+  color: var(--muted);
   font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
   line-height: 18px;
   vertical-align: 1px;
   user-select: none;
   white-space: nowrap;
 }
-.item-tag { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 500; }
-.answer { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); }
-/* Step 40: a habit's tag, green as its done dots; grey while paused, as an answer's. */
-.habit-tag { background: color-mix(in srgb, var(--done) 14%, transparent); color: var(--done); font-weight: 500; }
-.plan-tag { background: color-mix(in srgb, var(--warn) 13%, transparent); color: var(--warn); font-weight: 500; font-variant-numeric: tabular-nums; } /* step 48: a slot block, the colour of the timeline's now line */
-.habit-tag.paused { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); font-weight: 400; }
 /* A response taken back (step 23): struck through, its tag and its words, a step lighter. The tag is
    an inline box, which a line's own line-through does not reach. */
 .block[data-withdrawn] > .line, .block[data-withdrawn] > .line .tag {
@@ -675,41 +741,32 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .line a { color: var(--link); text-decoration: underline; text-decoration-color: var(--link-line); text-underline-offset: 2px; cursor: text; }
 body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 
-/* A reference to another block (refs.ts): a soft tinted chip with a small
-   arrow, in the accent colour, so it reads as part of the sentence and as
-   something you can follow, unlike a link (underlined) or your own words.
-   It wraps like text (box-decoration-break), so a long one stays one chip
-   per line. A click goes there. Step 25b (asked for after using 0.18.3): at
-   most ten characters of the block (refs.ts, clipWords), a size smaller than
-   the words round it, its ground and colour quieter, so it does not stand
-   out more than what is written. */
+/* A reference to another block (refs.ts): a small arrow and at most ten
+   characters of the block (step 25b, clipWords), in the words' own ink and
+   size on a quiet underline (step 53: a tinted chip before, one more shape
+   and colour on the line). A click goes there. */
 .line .ref {
-  padding: 0.04em 0.35em 0.04em 0.25em;
   margin: 0 0.08em;
-  border-radius: 5px;
-  font-size: 0.86em;
-  background: color-mix(in srgb, var(--accent) 6%, transparent);
-  color: color-mix(in srgb, var(--accent) 65%, var(--muted));
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--ink) 32%, transparent);
+  text-underline-offset: 3px;
   cursor: pointer;
   white-space: pre-wrap;
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
-  transition: background-color var(--quick), color var(--quick);
+  transition: text-decoration-color var(--quick);
 }
 .line .ref::before {
   content: '↗';
-  display: inline-block;
+  display: inline-block; /* the underline is the words', not the arrow's */
   margin-right: 0.22em;
-  font-size: 0.8em;
-  font-weight: 600;
-  opacity: 0.65;
-  transform: translateY(-0.04em);
+  font-size: 12px;
+  line-height: 20px; /* less than the line's 24, or the row is taller */
+  opacity: 0.8;
 }
-.line .ref:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
-.line .ref:hover::before { opacity: 1; }
+.line .ref:hover { text-decoration-color: var(--ink); }
 .line .ref.empty { font-style: italic; }
 /* A block deleted since: its last words, struck, in grey. */
-.line .ref.gone { background: color-mix(in srgb, var(--muted) 12%, transparent); color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); }
+.line .ref.gone { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); }
 .line .ref.gone::before { content: '⊘'; text-decoration: none; }
 
 /* How many blocks refer to this one: a small chip left of the time. */
@@ -724,7 +781,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   border-radius: 9px;
   background: color-mix(in srgb, var(--accent) 9%, transparent);
   color: color-mix(in srgb, var(--accent) 75%, var(--muted));
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 18px;
   text-align: center;
@@ -906,7 +963,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   user-select: none;
   /* Its size never follows what it holds: laying out the panel (shown, or
      measured while hidden) stops here and leaves the page alone. Not paint:
-     the hairline's 12px and the grip hang below it. */
+     the grip hangs below it. */
   contain: size layout style;
 }
 .topbar > .bar {
@@ -917,9 +974,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   align-items: center;
   justify-content: flex-end;
   padding: 0 10px 0 78px;
-  background: var(--chrome-bg);
-  -webkit-backdrop-filter: saturate(180%) blur(14px);
-  backdrop-filter: saturate(180%) blur(14px);
+  background: var(--bg); /* solid (step 53): see-through, the page's words under it were a grey shadow in it */
   border-bottom: 1px solid transparent;
   transition: border-color var(--quick), background-color var(--quick);
   -webkit-app-region: drag;
@@ -929,25 +984,10 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .topbar.scrolled > .bar { border-bottom-color: var(--rule); }
 .topbar.no-lights > .bar { padding-left: 10px; }
 /* With the panel under it, the bar and the panel are one region: the page never passes under them. */
-.topbar.with-pane > .bar { background: var(--pane-bg); border-bottom-color: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
-/* Second round of steps 24 and 25 (decided 2026-12-09): the one hairline is
-   the top region's bottom edge (the panel's, or the bar's once the page has
-   scrolled), and 12px of the page's own colour lie under it, the column's
-   width, so the lines scrolling up stop that far from it, as the first line
-   starts that far below it. Solid: a fade read as a shadow. */
-.topbar.scrolled:not(.with-pane) > .bar::after,
-.topbar.with-pane > .pane::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(100% + 1px);
-  height: 12px;
-  max-width: calc(680px + 2 * 24px);
-  margin: 0 auto;
-  background: var(--page-bg);
-  pointer-events: none;
-}
+.topbar.with-pane > .bar { background: var(--pane-bg); border-bottom-color: transparent; }
+/* The one hairline is the top region's bottom edge: the panel's, or the
+   bar's once the page has scrolled. The page goes under it (step 53: 12px of
+   the page's colour lay under it, and words were cut in mid-air there). */
 .topbar .tools { display: flex; gap: 2px; -webkit-app-region: no-drag; }
 .tool {
   width: 28px;
@@ -1006,7 +1046,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .segmented { display: inline-flex; padding: 2px; border-radius: var(--r-m); background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .segmented button { min-width: 84px; padding: 4px 12px; border: 0; border-radius: var(--r-s); background: none; color: var(--ink); font: inherit; font-size: 13px; }
 .segmented button[aria-checked="true"] { background: var(--bar-bg); box-shadow: 0 1px 3px rgb(0 0 0 / 0.14); font-weight: 600; }
-.themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 10px; } /* seven: four and three; three across in a narrow window */
 /* Each card is drawn in its own theme's colours: data-theme on it picks the tokens. */
 .theme-card { display: flex; flex-direction: column; gap: 6px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: default; }
 .theme-card .sample {
@@ -1032,7 +1072,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 /* The card itself stays in the page's colours; only its sample is the theme's. */
 .settings-box .theme-card .name { color: inherit; }
 .theme-card[aria-checked="true"] .sample { outline: 1.5px solid var(--accent); outline-offset: 2px; }
-.settings-box .theme-card { color: var(--ink); }
+.settings-box .theme-card { color: inherit; }
 .zone-now { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; }
 .zone-now strong { font-size: 15px; font-weight: 600; }
 .offset { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -1124,7 +1164,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   padding: 16px 10px 16px 14px;
 }
 .day-rail[hidden] { display: none; }
-@media (max-width: 599px) { .day-rail { display: none; } }
+@media (max-width: 751px) { .day-rail { display: none; } } /* narrower, it lay over the times (step 53: from 600 it did) */
 .day-rail .ticks { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 .day-rail .tick {
   display: block;
@@ -1171,7 +1211,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   padding: 8px 0 4px;
   background: var(--bar-bg);
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   text-align: center;
 }
 .day-rail .month-name {
@@ -1217,9 +1257,10 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
  * crumbs); its text starts where the page's text starts (1.5em, 24px, in
  * from the column); its times end where the page's end, drawn as the page
  * draws them (12px, muted, --time-opacity, on a 24px line). A line is 24px
- * here too. An item's or a to-do's tag hangs left of its text, in the
- * margin, as a bullet does: 34px wide, 8px from the text, so it starts 18px
- * left of the column. Only they have tags, so they are what the eye finds. Differences are kept to the least that still shows: a title is
+ * here too. Two left edges, the page's own (step 53: it had seven): a
+ * section's line starts where a day's header does, and a row's mark sits in
+ * the bullets' column (an item's flag, a habit's ring, a to-do's box, a
+ * block's dot). Differences are kept to the least that still shows: a title is
  * the text's size at 600; what it says of itself is a size smaller and
  * muted; the blocks a block sits in are smaller again, on a line above it.
  */
@@ -1248,13 +1289,10 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .pane .list {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  /* Rows that run under its edges fade out over a few pixels, not cut through. */
-  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 8px, #000 calc(100% - 12px), transparent);
-  mask-image: linear-gradient(to bottom, transparent, #000 8px, #000 calc(100% - 12px), transparent);
+  overflow-y: auto; /* what it hides ends at its edge, which rests on a whole row (panel.ts, wholeRows; step 53: rows faded out half cut) */
 }
-.pane .rows { --tag-w: 34px; --tag-gap: 8px; box-sizing: border-box; max-width: calc(680px + 2 * 24px); margin: 0 auto; padding: 0 24px 12px; /* 12px above the hairline, as below it */ font-size: 14px; line-height: 24px; }
-.pane .group { margin-top: 10px; }
+.pane .rows { --tag-w: calc(1.5 * var(--fs)); box-sizing: border-box; max-width: calc(680px + 2 * 24px); margin: 0 auto; padding: 0 24px 12px; /* 12px above the hairline */ font-size: 15px; line-height: 24px; }
+.pane .group { margin-top: 16px; }
 /* The review's line (steps 24 and 25): when the last review was, how long ago, how many blocks changed since. Small and quiet; from step 40b at the right end of 事项's line, ending where times end. */
 .pane .review { flex: 0 1 auto; min-width: 0; margin-left: auto; color: var(--muted); font-size: 12px; line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .pane .row {
@@ -1262,42 +1300,26 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   display: grid;
   grid-template-columns: var(--tag-w) minmax(0, 1fr) auto;
   grid-template-areas: "tag text side";
-  column-gap: var(--tag-gap);
   align-items: center;
-  /* Left by the tag and its gap, less the page's 1.5em bullet column, so the text starts at the page's. */
-  margin-left: calc(1.5 * var(--fs) - var(--tag-w) - var(--tag-gap));
   color: var(--ink);
   white-space: nowrap;
 }
 .pane .row[data-id] { cursor: pointer; }
 .pane .row[data-id]:hover::before { content: ''; position: absolute; inset: 0 -6px; z-index: -1; border-radius: 6px; background: var(--hover); }
 .pane .rows { position: relative; z-index: 0; display: flow-root; } /* the hover's ground stays under the rows, over the pane; flow-root: the first group's margin is inside the rows, so their height is all the panel holds (panel.ts, content) */
-/* Its tag: the page's tags (step 19, .tag, .item-tag, .answer) in a box of one width: the same size, rounding and colours. */
-.pane .label {
-  grid-area: tag;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  height: 18px;
-  /* The glyphs' ink sits 1.4px low in the font's box (measured: 4.1px above
-     them, 2.7px below, PingFang at 12px): lift them into the middle. */
-  padding-bottom: 1.4px;
-  border-radius: var(--radius);
-  background: color-mix(in srgb, var(--muted) 16%, transparent);
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1;
-  user-select: none;
-}
-.pane .row.item .label { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 500; }
-.pane .row.closed .label { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); font-weight: 500; } /* done with: the page's grey tag */
-.pane .row.closed .title { color: var(--muted); }
-.pane .row.later .label { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); font-weight: 500; }
-/* An item's blocks hang from its tag on a thread, as blocks inside a block
+/* A row's mark, in the middle of the bullets' column (step 53: a tag said again what the section's line says). */
+.pane .glyph { grid-area: tag; justify-self: center; display: grid; place-items: center; width: 12px; height: 12px; color: var(--muted); user-select: none; }
+.pane .glyph svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.pane .glyph.done { color: var(--done); }
+.pane .glyph.todo::before { content: ''; box-sizing: border-box; width: 11px; height: 11px; border: 1.25px solid var(--check-line); border-radius: 3px; }
+/* A habit's: a ring, green as far round as today is done, a full dot once it is all done. */
+.pane .ring { width: 11px; height: 11px; border-radius: 50%; background: conic-gradient(var(--done) calc(var(--p) * 1turn), color-mix(in srgb, var(--ink) 16%, transparent) 0); -webkit-mask: radial-gradient(circle, transparent 3px, #000 3.6px); mask: radial-gradient(circle, transparent 3px, #000 3.6px); }
+.pane .ring.full { -webkit-mask: none; mask: none; background: var(--done); }
+.pane .row.closed .title { color: var(--muted); font-weight: 400; }
+/* An item's blocks hang from its flag on a thread, as blocks inside a block
    hang from its bullet on the page (the guide line, --rule): a dot of the
-   page's bullet in the tag's middle, hollow where it started, solid for what
-   came later. The thread runs from under the tag to the last dot's middle
+   page's bullet in the flag's middle, hollow where it started, solid for what
+   came later. The thread runs from under the flag to the last dot's middle
    (a row's line is 24px, so 12px above the group's bottom). */
 .pane .dot { grid-area: tag; justify-self: center; position: relative; z-index: 1; width: var(--bullet-size); height: var(--bullet-size); border-radius: 50%; background: var(--bullet); }
 .pane .dot.start { box-sizing: border-box; background: var(--pane-bg); border: 1.25px solid var(--bullet); }
@@ -1306,9 +1328,9 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .pane .group:has(> .row + .row, > .quote + .row)::before {
   content: '';
   position: absolute;
-  left: calc(1.5 * var(--fs) - var(--tag-w) - var(--tag-gap) + var(--tag-w) / 2 - 0.5px);
+  left: calc(var(--tag-w) / 2 - 0.5px);
   width: 1px;
-  top: 24px;
+  top: 22px;
   bottom: 12px;
   background: var(--rule);
 }
@@ -1321,9 +1343,9 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .pane .side { grid-area: side; padding-left: 16px; color: var(--muted); opacity: var(--time-opacity); font-size: 12px; font-variant-numeric: tabular-nums; }
 .pane .row.item .side { opacity: 1; } /* how long it has been quiet says something about the item: a step darker than a time */
 .pane .row:hover .side { opacity: 1; } /* as a time on the page under the pointer */
-/* Step 25b: where an item stands (the review's words), under its title as a
-   quote: a bar where the text starts, the words in from it, a step smaller
-   and greyer than a block's. Asked for after trying it: one line, at most
+/* Step 25b: where an item stands (the review's words), under its title: a
+   step smaller and greyer than a block's (step 53: no bar beside it, one
+   more edge). Asked for after trying it: one line, at most
    two thirds of the row from where the text starts, cut with an ellipsis; a
    cut one is pressed to show it whole (wrapping in the same width). */
 .pane .quote {
@@ -1331,8 +1353,7 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
   width: fit-content;
   max-width: calc((100% - 1.5 * var(--fs)) * 2 / 3);
   margin: 0 0 2px calc(1.5 * var(--fs));
-  padding: 1px 0 1px 9px;
-  border-left: 2px solid var(--rule);
+  padding: 0 0 2px;
   color: var(--muted);
   font-size: 13px;
   line-height: 20px;
@@ -1346,12 +1367,10 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 /* The blocks between an item's first and last (step 25b): no height until
    opened; opening and closing slide their height (panel.ts, foldOpen). */
 .pane .more { overflow: hidden; }
-/* Both boxes hide what is folded, but their rows' tags and dots hang left of
-   them, as every row's on the panel, and the ground under the pointer
-   reaches 6px each side: each box reaches out round them, so it cuts only
-   top and bottom (found in step 40b's screenshot: the tag read 惯; an item's
-   opened blocks had lost their dots since step 25b). */
-.pane .more, .pane .srows { margin: 0 -8px 0 calc(-1 * (var(--tag-w) + var(--tag-gap))); padding: 0 8px 0 calc(var(--tag-w) + var(--tag-gap)); }
+/* Both boxes hide what is folded, but the ground under the pointer reaches
+   6px past a row each side: each box reaches out round it, so it cuts only
+   top and bottom. */
+.pane .more, .pane .srows { margin: 0 -8px; padding: 0 8px; }
 .pane .more:not(.open) { height: 0; }
 /* Step 25b: an item's blocks, more than two, folded to where it started and
    the last: two chevrons on the thread between their dots (on the line
@@ -1376,19 +1395,16 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .pane .fold svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .pane .fold:hover { color: var(--ink); }
 /* Step 40b: the panel's sections, 习惯, 事项, 待办. Each led by its line,
-   starting where the tags start (asked for after trying it: where the titles
-   start, it read as one more row): its words a step quieter than a title,
-   a chevron after them, which fold and open it; 事项's carries the review's
-   words at its right end. Then its rows, no height while folded (opened and
-   closed in place, as an item's blocks). The first item right under the
-   line, as the first habit is. Its words start where the tags' words start,
-   not their box (asked for after trying it: by the box's edge they read 5px
-   off): a tag's two characters sit centred in its width, so the line comes
-   in by half of what they leave, at its own size, the tags' (12px). */
-.pane .section { margin-top: 12px; }
+   starting where every other word does, the page's and its rows' (step 53:
+   only marks hang left of that edge): its name, how many (lighter), and a
+   chevron, which fold and open it; 事项's carries the review's words at its
+   right end. Then its rows, no height while folded
+   (opened and closed in place, as an item's blocks). */
+.pane .section { margin-top: 18px; }
 .pane .section:first-child { margin-top: 6px; }
-.pane .sline { display: flex; align-items: center; gap: 16px; min-width: 0; margin-left: calc(1.5 * var(--fs) - var(--tag-w) - var(--tag-gap)); }
-.pane .shead { display: flex; flex: none; align-items: center; gap: 4px; padding-left: calc((var(--tag-w) - 2em) / 2); color: var(--muted); font-size: 12px; font-weight: 500; line-height: 24px; font-variant-numeric: tabular-nums; user-select: none; }
+.pane .sline { display: flex; align-items: center; gap: 16px; min-width: 0; padding-left: var(--tag-w); }
+.pane .shead { display: flex; flex: none; align-items: center; gap: 4px; color: var(--muted); font-size: 13px; font-weight: 500; line-height: 24px; font-variant-numeric: tabular-nums; user-select: none; }
+.pane .shead .c { font-weight: 400; }
 .pane .shead[role="button"] { cursor: pointer; }
 .pane .shead[role="button"]:hover { color: var(--ink); }
 .pane .shead .chev { display: flex; }
@@ -1396,10 +1412,8 @@ body[data-mod] .line a { cursor: pointer; text-decoration-color: var(--link); }
 .pane .srows { overflow: hidden; }
 .pane .srows:not(.open) { height: 0; }
 .pane .srows > .group:first-child { margin-top: 0; }
-.pane .row.habit .label { background: color-mix(in srgb, var(--done) 14%, transparent); color: var(--done); font-weight: 500; }
-.pane .row.habit.paused .label { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); font-weight: 400; }
 .pane .row.habit.paused .words { color: var(--muted); }
-.pane .row.habit .side { display: inline-flex; align-items: center; gap: 6px; opacity: 1; } /* today's count says something about the habit: a step darker than a time */
+.pane .row.habit .side { opacity: 1; } /* today's count says something about the habit: a step darker than a time */
 .pane .row.habit.paused .side { opacity: var(--time-opacity); }
 /* Step 23: an item's answers, at its row's right end in place of how long
    it has been quiet, under the pointer (and while 晚点's days are open).
@@ -1487,36 +1501,32 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
    item holds, a small mark at the line's right end, before its time, as the
    number of blocks that refer to it is: a flag, and how many times the item
    was followed up. Nearest the time; that number, when there too, left of it.
-   Fixed width, so the number beside it knows where to stand. */
+   Step 53: no ground of its own and as narrow as what it says, so the words
+   beside it wrap no sooner than they must; as grey as a time. */
 .block > .imark {
   position: absolute;
-  right: calc(3.3em + var(--tx));
+  right: calc(3.3em + 6px + var(--tx));
   top: calc((var(--lh) - 18px) / 2);
   z-index: 1;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
   gap: 2px;
-  width: 34px;
   height: 18px;
-  box-sizing: border-box;
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--accent) 9%, transparent);
-  color: color-mix(in srgb, var(--accent) 75%, var(--muted));
-  font-size: 11px;
-  font-weight: 600;
+  color: var(--muted);
+  font-size: 12px;
   line-height: 18px;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   user-select: none;
-  transition: background-color var(--quick), color var(--quick);
+  transition: color var(--quick);
 }
+.block > .imark::after { content: ''; position: absolute; inset: -3px -6px; } /* a little more to press */
 .block > .imark svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.block > .imark.closed { background: color-mix(in srgb, var(--muted) 10%, transparent); color: var(--muted); } /* done or dropped: grey, as the panel's closed tags */
-.block > .imark:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
-.block:has(> .imark) > .cited { right: calc(3.3em + 38px + var(--tx)); }
-.block:has(> .imark) > .line { padding-right: calc(3.5em + 40px + var(--tx)); }
-.block:has(> .imark):has(> .cited) > .line { padding-right: calc(5.5em + 40px + var(--tx)); }
+.block > .imark.closed { opacity: 0.8; } /* done or dropped */
+.block > .imark:hover { color: var(--ink); opacity: 1; }
+.block:has(> .imark) > .cited { right: calc(3.3em + 34px + var(--tx)); }
+.block:has(> .imark) > .line { padding-right: calc(3.5em + 26px + var(--tx)); }
+.block:has(> .imark):has(> .cited) > .line { padding-right: calc(5.5em + 34px + var(--tx)); }
 
 /* The way forward (step 25b): an item block's line is pressed to go to its
    item (follow.ts), so it shows the hand, as a reference does. When the
@@ -1527,8 +1537,7 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
 .block[data-kind="item"] > .line { cursor: pointer; }
 .follow-menu.item-card { width: 340px; padding: 10px 12px 8px; font-size: 13px; line-height: 22px; }
 .item-card .head-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.item-card .ctag { flex: none; padding: 0 0.45em; border-radius: var(--radius); background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); font-size: 12px; font-weight: 600; line-height: 18px; }
-.item-card .ctag.open { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.item-card .ctag { flex: none; margin: 0; vertical-align: 0; }
 .item-card .ctitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink); }
 .item-card .quote { margin: 4px 0 0; padding: 0 0 0 9px; border-left: 2px solid var(--rule); color: var(--muted); line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .item-card .thread { position: relative; margin-top: 6px; }
@@ -1569,15 +1578,11 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
 .pane .title.untitled { color: var(--muted); font-weight: 400; } /* step 25: started by the user, not titled yet: the words it started from */
 
 /* Step 40: micro-habits (habits.ts). After a habit's words, what it is set
-   to, so it reads without opening the form: today's count as dots, then the
-   same in words and its settings, small and muted, like a time. */
-.hcount { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; user-select: none; vertical-align: 1px; }
-.hdots { display: inline-flex; gap: 3px; }
-.hdots > span { width: 7px; height: 7px; box-sizing: border-box; border-radius: 50%; border: 1px solid var(--muted); }
-.hdots > span.on { background: var(--done); border-color: var(--done); }
-/* One time a habit was done: a line of its own, muted and a little smaller;
+   to, so it reads without opening the form: small and muted, like a time. */
+.hcount { margin-left: 8px; font-size: 13px; line-height: 20px; color: var(--muted); font-variant-numeric: tabular-nums; user-select: none; cursor: pointer; }
+/* One time a habit was done: a line of its own, muted;
    a ✓ where the bullet would be; its time on the right as any block's. */
-.block[data-kind="habit_log"] > .line { color: var(--muted); font-size: 13.5px; }
+.block[data-kind="habit_log"] > .line { color: var(--muted); }
 .block[data-kind="habit_log"]::before, [data-theme="logseq"] .block[data-kind="habit_log"]::before {
   width: 8px;
   height: 4px;
@@ -1644,12 +1649,11 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
 
 /* Step 41: the habit bar (habit-bar.ts), along the window's bottom: the
    window's, as the panel is (its shade, a hairline where it meets the page),
-   its words on the page's column with the habit's tag hung left of them, as
-   on the panel. Step 42, at acceptance, laid out again on lines that meet
+   its words on the page's column. Step 42, at acceptance, laid out again on lines that meet
    the page's: what it is (the name and this week's day names; when, and the
    week's days under their names), the log's line as a line of the page
-   being written (its ✓ in the bullet's column, the caret line's ground, the
-   page's size), and one row of things to press, all one height, the last
+   being written (its ✓ in the bullet's column, a rule under it, the page's
+   size), and one row of things to press, all one height, the last
    ending where the page's times end. */
 .habit-bar {
   position: fixed;
@@ -1664,32 +1668,27 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
 @keyframes bar-in { from { transform: translateY(100%); } }
 @media (prefers-reduced-motion: reduce) { .habit-bar { animation: none; } }
 .habit-bar .in {
-  --tag-w: 34px;
-  --tag-gap: 8px;
   --ctl-h: 28px; /* every button */
   display: grid;
-  grid-template-columns: var(--tag-w) minmax(0, 1fr) auto;
-  grid-template-rows: 24px 24px 40px var(--ctl-h); /* the log's line 8px from what is above and below it */
-  grid-template-areas: "tag name week" ". l2 week" ". line line" ". l3 l3";
-  column-gap: var(--tag-gap);
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: 24px 22px 48px var(--ctl-h);
+  grid-template-areas: "name week" "l2 week" "line line" "l3 l3";
   align-items: center;
   box-sizing: border-box;
   max-width: calc(680px + 2 * 24px);
   margin: 0 auto;
-  /* Left by the tag and its gap, less the page's 1.5em bullet column, so the words start at the page's. */
-  padding: 12px 24px 14px calc(24px + 1.5 * var(--fs) - var(--tag-w) - var(--tag-gap));
-  font-size: 14px;
+  padding: 12px 24px 14px calc(24px + 1.5 * var(--fs)); /* its words start where the page's do */
+  font-size: 15px;
   line-height: 24px;
   color: var(--ink);
 }
-.habit-bar .tag { grid-area: tag; justify-self: stretch; margin: 0; text-align: center; }
 .habit-bar .name { grid-area: name; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs); font-weight: 500; }
 .habit-bar .name.empty { color: var(--muted); font-weight: 400; }
 .habit-bar .l2 { grid-area: l2; min-width: 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .habit-bar .week { grid-area: week; align-self: stretch; display: flex; margin: 0 -5px 0 24px; } /* 日's glyph, not its column, ends where the page's times and 做了 end */
-/* This week, each day a column under its name; its circles as the page's count dots (.hdots). */
-.habit-bar .day { display: grid; grid-template-rows: 24px 24px; justify-items: center; align-items: center; width: 22px; }
-.habit-bar .dn { font-size: 11px; line-height: 24px; color: var(--muted); }
+/* This week, each day a column under its name; its circles. */
+.habit-bar .day { display: grid; grid-template-rows: 24px 22px; justify-items: center; align-items: center; width: 22px; }
+.habit-bar .dn { font-size: 12px; line-height: 24px; color: var(--muted); }
 .habit-bar .day.today .dn { color: var(--ink); font-weight: 600; }
 .habit-bar .d { width: 8px; height: 8px; box-sizing: border-box; border-radius: 50%; border: 1px solid var(--muted); }
 .habit-bar .d.full { background: var(--done); border-color: var(--done); }
@@ -1710,15 +1709,15 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
   line-height: 24px;
   cursor: text;
 }
-.habit-bar .line::before { /* the caret line's ground, over the bullet's column and 6px past the end, as .line.editing::before */
+.habit-bar .line::before { /* what it is written on: a rule under it, darker once the caret is there */
   content: '';
   position: absolute;
-  z-index: -1;
-  inset: -1px -6px -1px calc(-1.5em + 2px);
-  border-radius: 6px;
-  background: var(--editing);
+  inset: auto 0 -5px 0;
+  height: 1px;
+  background: color-mix(in srgb, var(--ink) 16%, transparent);
+  transition: background var(--quick);
 }
-.habit-bar .line:focus-within::before { background: color-mix(in srgb, var(--editing), var(--ink) 4%); }
+.habit-bar .line:focus-within::before { background: color-mix(in srgb, var(--ink) 45%, transparent); }
 .habit-bar .line::after { /* its ✓, where the page draws a log's */
   content: '';
   position: absolute;
@@ -1759,104 +1758,85 @@ body[data-resizing], body[data-resizing] * { cursor: row-resize !important; user
 .habit-bar input.words { flex: 1; min-width: 0; }
 
 /* The row of things to press: the timer on the left, the answers on the right, one height. */
-.habit-bar .l3 { grid-area: l3; display: flex; align-items: center; gap: 24px; min-width: 0; }
-.habit-bar .timer { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.habit-bar .track { flex: 1; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--muted) 22%, transparent); overflow: hidden; }
-.habit-bar .run { display: block; height: 100%; background: var(--done); transform: scaleX(0); transform-origin: left; transition: transform 1s linear; }
-.habit-bar .left { flex: none; min-width: 4em; text-align: right; }
-.habit-bar.up .left { color: var(--done); }
+.habit-bar .l3 { grid-area: l3; display: flex; align-items: center; gap: 16px; min-width: 0; margin-top: 2px; }
+/* The timer (step 53, one piece): its ground fills from the left as the slot under way's does, its words on it. */
+.habit-bar .timer { position: relative; z-index: 0; flex: 1; display: flex; align-items: center; min-width: 0; height: var(--ctl-h); border-radius: var(--r-m); overflow: hidden; background: var(--now-bg); color: var(--ink); font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; transition: background var(--quick); }
+.habit-bar .run { position: absolute; z-index: -1; inset: 0; background: var(--now-fill); transform: scaleX(0); transform-origin: left; transition: transform 1s linear; }
+.habit-bar .left { padding: 0 12px; }
+.habit-bar.up .timer { background: color-mix(in srgb, var(--done) 16%, transparent); }
+.habit-bar.up .run { visibility: hidden; }
 .habit-bar .acts { display: flex; align-items: center; gap: 4px; margin-left: auto; }
-.habit-bar button { flex: none; height: var(--ctl-h); box-sizing: border-box; padding: 0 12px; border: 0; border-radius: var(--r-m); font: inherit; font-size: 14px; line-height: var(--ctl-h); cursor: pointer; transition: background var(--quick), color var(--quick); }
+.habit-bar button { flex: none; height: var(--ctl-h); box-sizing: border-box; padding: 0 12px; border: 0; border-radius: var(--r-m); font: inherit; font-size: 13px; line-height: var(--ctl-h); cursor: pointer; transition: background var(--quick), color var(--quick); }
 .habit-bar .skip, .habit-bar .later { background: none; color: var(--muted); } /* step 42: 15 分钟后 is as quiet as 这次不做 */
 .habit-bar .skip:hover, .habit-bar .later:hover { background: var(--hover); color: var(--ink); }
 .habit-bar .done { margin-left: 4px; padding: 0 16px; background: var(--done); color: var(--on-done); font-weight: 500; }
 .habit-bar .done:hover { background: color-mix(in srgb, var(--done) 88%, var(--ink)); }
-.habit-bar button.go { background: var(--hover); color: var(--ink); } /* step 42 (at acceptance): the timer waits for it */
-.habit-bar button.go:hover { background: color-mix(in srgb, var(--hover) 70%, var(--muted)); }
+.habit-bar button.go { flex: 1; display: flex; align-items: center; gap: 6px; background: none; color: inherit; font-weight: 500; text-align: left; } /* step 42 (at acceptance): the timer waits for it */
+.habit-bar button.go:hover { background: var(--now-bg); }
+.habit-bar .go svg { width: 11px; height: 11px; }
 .habit-bar button:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
 
-/* Step 47: the day's timeline, the panel's other view (timeline.ts), on
-   the items' column and grid: its lines 24px, text where the page's text
-   starts, times ending where the page's times end. Its slots are rows as
-   the items are (asked for at acceptance: a slot as tall as it is long read
-   as a jumble): the start where an item's tag hangs, plain; the end where a
-   time is; under the title, on lines of their own, the habits, why (an
-   item's quote) and the words, on a thread from the start. */
-.tool.count.daybtn { display: grid; justify-items: center; }
-.tool.count.daybtn > .part { grid-area: 1 / 1; }
-.tool.count.daybtn > .ghost { visibility: hidden; } /* the widest it says, unseen: its width never changes with the minutes */
-.pane .dayview { --tag-w: 34px; --tag-gap: 8px; position: relative; z-index: 0; display: flow-root; box-sizing: border-box; max-width: calc(680px + 2 * 24px); margin: 0 auto; padding: 0 24px 12px; font-size: 14px; line-height: 24px; color: var(--ink); }
+/* Step 47: the day's timeline, the panel's other view (timeline.ts), on the
+   items' column: its lines 24px, what it says ending where the page's times
+   end. Step 53: a slot's times stand in a column of their own at the page's
+   left edge, start over end, its title right after them; under it, on lines
+   of their own, the habits, why and the words. */
+.daybtn .what { max-width: 8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 4px; } /* the slot under way; step 53 */
+@media (max-width: 479px) { .daybtn .what { display: none; } }
+.pane .dayview { --tag-w: calc(1.5 * var(--fs)); --range: 46px; position: relative; z-index: 0; display: flow-root; box-sizing: border-box; max-width: calc(680px + 2 * 24px); margin: 0 auto; padding: 0 24px 12px; font-size: 15px; line-height: 24px; color: var(--ink); }
 .pane .dayview[hidden], .pane .rows[hidden] { display: none; }
-.pane .dtop, .pane .dnav { display: flex; align-items: center; gap: 8px; min-width: 0; height: 24px; margin-left: calc(1.5 * var(--fs) - var(--tag-w) - var(--tag-gap)); white-space: nowrap; } /* from where the times start (asked for at acceptance), one edge down the timeline */
-.pane .dtop { margin-top: 6px; }
-.pane .dcur { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pane .dnav { display: flex; align-items: center; gap: 8px; min-width: 0; height: 24px; margin-top: 8px; color: var(--muted); font-size: 13px; white-space: nowrap; }
 .pane .dver { flex: none; margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; user-select: none; }
 .pane .dver:hover, .pane .dver.open { color: var(--ink); }
-.pane .dnote { max-width: calc(100% - 1.5 * var(--fs)); margin-top: 2px; margin-left: calc(1.5 * var(--fs) - var(--tag-w) - var(--tag-gap)); }
-.pane .dnav { color: var(--muted); font-size: 12px; }
-.pane .dname { font-variant-numeric: tabular-nums; }
+.pane .dnote { max-width: calc(100% - 1.5 * var(--fs)); margin-top: 2px; margin-left: 0; }
+.pane .dname { color: var(--ink); font-weight: 500; font-variant-numeric: tabular-nums; }
+.pane .dname .near { margin-left: 4px; color: var(--now-ink); }
+.pane .dname .near.past { color: var(--muted); }
 .pane .dgo { width: 20px; height: 20px; padding: 0; border: 0; text-align: center; border-radius: var(--r-s); background: none; color: var(--muted); font: 14px/20px var(--font); cursor: pointer; }
 .pane .dgo:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 .pane .dgo:disabled { opacity: 0.35; cursor: default; }
 .pane .dnav .dgo:first-child { margin-left: -6px; } /* its glyph, not its box, on the times' edge */
-.pane .dnav .act { margin-left: auto; margin-right: -7px; }
-.pane .dslots { margin-top: 4px; }
-.pane .dslot { position: relative; margin-top: 8px; }
-.pane .dslot.gap { margin-top: 20px; } /* half an hour or more with nothing planned: a little more room, no more */
-/* Its words on a thread from its start, as an item's blocks from its tag. */
-.pane .dslot:has(> .row.after)::before {
-  content: '';
-  position: absolute;
-  left: calc(1.5 * var(--fs) - var(--tag-w) - var(--tag-gap) + var(--tag-w) / 2 - 0.5px);
-  width: 1px;
-  top: 24px;
-  bottom: 12px;
-  background: var(--rule);
-}
-.pane .dhead .label, .pane .dnow .label { justify-self: start; width: auto; margin-left: -4px; padding: 0 4px 1.4px; background: none; color: var(--muted); font-variant-numeric: tabular-nums; } /* a time, not a tag: only a mark; its figures start on one edge with the lines above, its ground (now) reaching past them */
-.pane .dslot.under .dhead .label, .pane .dnow .label { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); font-weight: 500; } /* now: the page's slot tag's colour */
+.pane .dnav .act { margin-left: 3px; margin-right: -7px; }
+.pane .dslots { margin-top: 10px; }
+.pane .dslot { position: relative; padding: 7px 0; min-height: 44px; } /* both its times, though it holds only a title (panel.ts, SLOT_MIN) */
+.pane .dslot .row { grid-template-columns: var(--range) minmax(0, 1fr) auto; }
+.pane .dhead .label { grid-area: tag; align-self: start; height: 24px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; user-select: none; } /* the end hangs under it, beside the next line */
+.pane .dhead .label > span { display: block; line-height: 24px; }
+.pane .dhead .label .to { line-height: 20px; }
 .pane .dslot .title { font-weight: 500; }
-.pane .dslot.main .title { font-weight: 600; color: var(--accent); }
-.pane .dslot.past .title { color: var(--muted); }
+.pane .dslot.main .title { font-weight: 600; }
+.pane .dslot.past .title { color: var(--muted); font-weight: 400; }
+.pane .dslot .row.after { grid-template-columns: 17px minmax(0, 1fr) auto; margin-left: var(--range); }
+.pane .dslot .row.after .dot { justify-self: start; margin-left: 2px; }
 .pane .dslot .title.linked { cursor: pointer; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 30%, transparent); text-underline-offset: 3px; }
 .pane .dslot .title.linked:hover { text-decoration-color: currentColor; }
 .pane .dhead .chev { display: none; flex: none; align-self: center; margin-left: 6px; color: var(--muted); cursor: pointer; }
 .pane .dslot:hover .dhead .chev, .pane .dslot.folded .dhead .chev { display: flex; }
 .pane .dhead .chev:hover { color: var(--ink); }
 .pane .dhead .chev svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.pane .dhabits { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-height: 24px; margin-left: calc(1.5 * var(--fs)); }
-.pane .dhabit { flex: none; height: 20px; padding: 0 8px; border-radius: 10px; background: color-mix(in srgb, var(--done) 12%, transparent); color: var(--done); font-size: 12px; line-height: 20px; font-variant-numeric: tabular-nums; white-space: nowrap; user-select: none; }
+/* The habits it takes along: a ring before each, a ✓ once ticked. */
+.pane .dhabits { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 22px; margin-left: var(--range); }
+.pane .dhabit { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 20px; color: var(--muted); font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums; white-space: nowrap; user-select: none; }
+.pane .dhabit::before { content: ''; box-sizing: border-box; width: 9px; height: 9px; border: 1.5px solid color-mix(in srgb, var(--ink) 30%, transparent); border-radius: 50%; }
+.pane .dhabit.ticked::before { width: 8px; height: 4px; border: solid var(--done); border-width: 0 0 1.6px 1.6px; border-radius: 0; transform: translateY(-1.5px) rotate(-45deg); }
 .pane .dhabit[role="button"] { cursor: pointer; }
-.pane .dhabit[role="button"]:hover { background: color-mix(in srgb, var(--done) 22%, transparent); }
-.pane .dhabit.ticked::before { content: '✓ '; }
-.pane .dhabit:not([role="button"]):not(.ticked) { background: color-mix(in srgb, var(--muted) 12%, transparent); color: var(--muted); }
-.pane .dwhy { max-width: calc(100% - 1.5 * var(--fs)); margin-top: 2px; }
-/* The slot under way (asked for at acceptance): a ground of the warn colour round it, from where the
-   tags hang to where the times end, 6px past each as the panel's rows' ground under the pointer; now a
-   line across it between two of its lines, a dot where its thread is. */
+.pane .dhabit[role="button"]:hover { color: var(--ink); }
+.pane .dhabit[role="button"]:hover::before { border-color: var(--done); }
+.pane .dwhy { max-width: calc(100% - var(--range)); margin: 0 0 0 var(--range); }
+/* The slot under way: its ground is how far it has gone (step 53: now was a line across it), darker from the left. */
+.pane .dslot.under { --muted: var(--now-muted); }
 .pane .dslot.under::after {
   content: '';
   position: absolute;
   z-index: -1;
-  top: -4px;
-  bottom: -4px;
-  left: calc(1.5 * var(--fs) - var(--tag-w) - var(--tag-gap) - 6px);
-  right: -6px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--warn) 7%, transparent);
+  inset: 0 -12px;
+  border-radius: 8px;
+  background: linear-gradient(to right, var(--now-fill) var(--gone), var(--now-bg) 0);
 }
-.pane .dslot.under { margin-bottom: 4px; }
-.pane .dslot.under + .dslot { margin-top: 12px; }
-.pane .dnowmark { position: relative; z-index: 2; height: 0; margin: -0.75px 0 -0.75px calc(1.5 * var(--fs) - var(--tag-w) - var(--tag-gap) + var(--tag-w) / 2); border-top: 1.5px solid var(--warn); pointer-events: none; } /* between two lines, taking no room */
-.pane .dnowmark::before { content: ''; position: absolute; left: -4px; top: -4.75px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
-.pane .dnow { height: 24px; }
-.pane .dnowline { flex: 1; height: 0; align-self: center; border-top: 1.5px solid var(--warn); }
+.pane .dslot.under .from { color: var(--ink); font-weight: 500; }
+.pane .dslot.under .dhead .side { color: var(--now-ink); font-weight: 500; opacity: 1; }
 
 /* The few words this file shows itself, in English (html lang, main.ts; the rest are in words.ts). */
 html:lang(en) .block.unsaved::after { content: 'Not saved'; }
 html:lang(en) .block > .image.missing::after { content: 'Image file missing'; }
 html:lang(en) .line.caption-empty::after { content: 'Caption'; }
-/* English words are longer than two characters: a wider tag, its words a size smaller, the gap less (the text still starts where the page's does; in the narrowest window the tag still fits the 24px beside it). */
-html:lang(en) :is(.pane .rows, .pane .dayview, .habit-bar .in) { --tag-w: 40px; --tag-gap: 6px; }
-html:lang(en) :is(.pane .rows .label, .habit-bar .tag) { font-size: 11px; padding-left: 0; padding-right: 0; }
-html:lang(en) .pane .shead { padding-left: 6px; }

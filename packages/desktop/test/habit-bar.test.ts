@@ -128,7 +128,7 @@ test('the timer: nothing gone until it runs; away it holds, back it goes on', ()
 test('the bar\'s words: when and which time today; the timer counting down, then its length', () => {
   assert.equal(barWhen('11:02', 0), '11:02 · 今天第 1 次');
   assert.equal(barWhen('09:30', 4), '09:30 · 今天第 5 次', 'past what was asked, still counted');
-  assert.deepEqual([timerWords(90, 90), timerWords(90, 61), timerWords(90, 5), timerWords(90, 0)], ['1 分 30 秒', '1 分 1 秒', '5 秒', '1 分 30 秒']);
+  assert.deepEqual([timerWords(90, 90, false), timerWords(90, 61), timerWords(90, 5), timerWords(60, 0)], ['开始 · 1 分 30 秒', '还剩 1 分 1 秒', '还剩 5 秒', '1 分钟到了'], 'until started, as it runs, once it is up');
 });
 
 test('the count box takes a whole number in the habit\'s range, full-width digits too; empty is none', () => {

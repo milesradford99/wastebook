@@ -15,7 +15,7 @@ import { parseType, readRows, rowsToDoc, sameType } from '../src/renderer/doc.ts
 import { clearTypeAtStart, isFixed, keepFixed, keepLogsTop, setType, tagOf, toggleTodo } from '../src/renderer/kinds.ts';
 import { indent } from '../src/renderer/outline.ts';
 import { afterSave, planSave, savedFrom } from '../src/renderer/save-plan.ts';
-import { durationWords, habitEntries, habitMarksOf, habitSpecsOf, Habits, habitWords, withHabitInfo, logWords, NEW_HABIT, readForm, SECONDS_CHOICES, settingsWords, TIMES_CHOICES } from '../src/renderer/habits.ts';
+import { durationWords, habitEntries, habitMarksOf, habitSpecsOf, Habits, withHabitInfo, logWords, NEW_HABIT, readForm, SECONDS_CHOICES, settingsWords, TIMES_CHOICES } from '../src/renderer/habits.ts';
 import { HABIT_LIMITS, type BlockType, type HabitType } from '../src/rows.ts';
 
 const schema = getSchema(extensions);
@@ -145,10 +145,10 @@ test('the marks follow typing without being drawn again, and are drawn again whe
   const { h, state: base } = page();
   const plugin = Habits.config.addProseMirrorPlugins!.call({} as never)[0]!;
   let st = EditorState.create({ schema, doc: base.doc, plugins: [keepFixed, keepLogsTop, plugin] });
-  const fresh = (s: EditorState) => habitMarksOf(EditorState.create({ schema, doc: s.doc, plugins: [plugin] }).apply(withHabitInfo(EditorState.create({ schema, doc: s.doc, plugins: [plugin] }).tr, [{ id: h.id, name: '倒完水，提肛 30 次', done: 2 }])));
-  st = st.apply(withHabitInfo(st.tr, [{ id: h.id, name: '倒完水，提肛 30 次', done: 2 }]));
+  const fresh = (s: EditorState) => habitMarksOf(EditorState.create({ schema, doc: s.doc, plugins: [plugin] }).apply(withHabitInfo(EditorState.create({ schema, doc: s.doc, plugins: [plugin] }).tr, [{ id: h.id, name: '倒完水，提肛 30 次' }])));
+  st = st.apply(withHabitInfo(st.tr, [{ id: h.id, name: '倒完水，提肛 30 次' }]));
   const lineEnd = (s: EditorState, t: string) => { const r = readRows(s.doc).find((x) => x.text.includes(t))!; return r.pos + 2 + s.doc.nodeAt(r.pos)!.firstChild!.content.size; };
-  assert.ok(habitMarksOf(st).some(([at, k]) => at === lineEnd(st, '倒完水') && k.includes('今天 2/3')), `after the habit's words: ${JSON.stringify(habitMarksOf(st))} ${lineEnd(st, '倒完水')}`);
+  assert.ok(habitMarksOf(st).some(([at, k]) => at === lineEnd(st, '倒完水') && k.includes('每天 3 次')), `after the habit's words: ${JSON.stringify(habitMarksOf(st))} ${lineEnd(st, '倒完水')}`);
   // Typing in many places, one key at a time: shifted marks are the marks drawn from scratch.
   const places = ['倒完水', '平常一句', '少做了几个'];
   for (let i = 0; i < 12; i++) {
@@ -190,14 +190,10 @@ test('the menu offers 设成微习惯… where a block can be one, 微习惯… 
   for (const k of ['image', 'item', 'response', 'habit_log']) assert.deepEqual(words(k), [], k);
 });
 
-test('what the page writes: after a habit, today\'s count and its settings in words; in front of a record, its habit and how many', () => {
+test('what the page writes: after a habit, its settings in words; in front of a record, its habit and how many', () => {
   const h = (x: Partial<HabitType> = {}): HabitType => ({ kind: 'habit', times: 4, ...x });
-  assert.deepEqual(habitWords(h({ seconds: 20 }), 2), { dots: { done: 2, of: 4 }, words: '今天 2/4 · 每天 4 次 · 每次 20 秒' });
-  assert.deepEqual(habitWords(h({ times: 2, amount: 30 }), 0), { dots: { done: 0, of: 2 }, words: '今天 0/2 · 每天 2 次 · 每次做 30' });
-  assert.deepEqual(habitWords(h(), 6), { dots: { done: 4, of: 4 }, words: '今天 6/4 · 每天 4 次' }, 'more than asked: every dot filled, the words say how many');
-  assert.deepEqual(habitWords(h({ times: 12 }), 3).dots, null, 'more than 8 a day: only the numbers');
-  assert.deepEqual(habitWords(h({ times: 2, amount: 30, paused: true }), 1), { dots: null, words: '已暂停 · 每天 2 次 · 每次做 30' }, 'paused: no count for today');
-  assert.equal(settingsWords(h({ seconds: 90, amount: 30 })), '每天 4 次 · 每次 1 分 30 秒 · 每次做 30');
+  assert.equal(settingsWords(h({ times: 2, amount: 30, paused: true })), '已暂停，每天 2 次，每次做 30');
+  assert.equal(settingsWords(h({ seconds: 90, amount: 30 })), '每天 4 次，每次 1 分 30 秒，每次做 30');
   assert.deepEqual([10, 59, 60, 120, 125, 3600].map(durationWords), ['10 秒', '59 秒', '1 分钟', '2 分钟', '2 分 5 秒', '60 分钟']);
   assert.deepEqual([tagOf(h()), tagOf(h({ paused: true })), tagOf({ kind: 'habit_log', habit: 'x', day: '2026-12-14', by: 'self' })], ['习惯', '习惯', null], 'a habit has the 习惯 tag, paused or not; a record none');
   assert.equal(logWords('提肛 30 次', 30, true), '提肛 30 次 · 做了 30 · ');
@@ -207,17 +203,10 @@ test('what the page writes: after a habit, today\'s count and its settings in wo
   for (const n of SECONDS_CHOICES) assert.deepEqual(readForm({ times: '3', seconds: n === undefined ? '' : String(n), amount: '', paused: false }).bad, [], `${n} seconds is one a habit takes`);
 });
 
-test('main gives each habit\'s name and today\'s count, in the notes\' zone; a deleted habit keeps its name for its records', () => {
+test('main gives each habit\'s name; a deleted habit keeps its name for its records', () => {
   const { store, h } = page();
   const other = store.add(text('远眺\n20 秒'), { kind: 'habit', props: { times: 4 }, now: T });
-  markHabit(store, other.id, { by: 'self', now: T - 4 * 3_600_000 }); // 07:02 in Shanghai: today too
-  markHabit(store, other.id, { by: 'self', now: T - 12 * 3_600_000 }); // yesterday there
-  assert.deepEqual(habitInfo(store, [h.id, other.id, h.id], T + 120_000), [
-    { id: h.id, name: '倒完水，提肛 30 次', done: 2 },
-    { id: other.id, name: '远眺 20 秒', done: 1 },
-  ]);
+  assert.deepEqual(habitInfo(store, [h.id, other.id, h.id]), [{ id: h.id, name: '倒完水，提肛 30 次' }, { id: other.id, name: '远眺 20 秒' }]);
   store.delete(h.id, store.get(h.id)!.rev, T + 180_000);
-  assert.deepEqual(habitInfo(store, [h.id], T + 240_000).map((x) => x.name), ['倒完水，提肛 30 次']);
-  assert.deepEqual(habitInfo(store, [h.id], T + 24 * 3_600_000).map((x) => x.done), [0], 'tomorrow starts at 0');
-  assert.deepEqual(habitInfo(store, [h.id], T + 14 * 3_600_000).map((x) => x.done), [0], '01:02 the next day in Shanghai (still the 14th in UTC): a new day there');
+  assert.deepEqual(habitInfo(store, [h.id]).map((x) => x.name), ['倒完水，提肛 30 次']);
 });

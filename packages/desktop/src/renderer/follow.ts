@@ -184,7 +184,7 @@ function openCard(x: number, y: number, c: ItemCard): void {
   const m = el('div', 'picker follow-menu item-card');
   const head = el('div', 'head-row');
   const tag = c.into ? W.merged : c.state === 'open' ? W.item : CLOSED_TAGS[c.state];
-  head.append(el('span', `ctag${c.state === 'open' ? ' open' : ''}`, tag), el('span', 'ctitle', named(c.title)));
+  head.append(el('span', 'tag ctag', tag), el('span', 'ctitle', named(c.title)));
   m.append(head);
   if (c.progress.trim() !== '') m.append(el('div', 'quote', c.progress));
   const brow = (f: NonNullable<ItemCard['first']>, start: boolean): HTMLElement => {

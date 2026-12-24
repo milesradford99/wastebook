@@ -105,7 +105,7 @@ const menu = (s: LocalSettings, act: MenuActions): Menu => {
       label: w().menuView,
       submenu: [
         { label: w().look, submenu: APPEARANCES.map((a) => ({ label: w().looks[a], type: 'radio' as const, checked: s.appearance === a, click: () => act.set({ appearance: a }) })) },
-        { label: w().theme, submenu: THEMES.map((t) => ({ label: t.id === 'notes' ? w().notesTheme : t.name, type: 'radio' as const, checked: s.theme === t.id, click: () => act.set({ theme: t.id }) })) },
+        { label: w().theme, submenu: THEMES.map((t) => ({ label: w().themeNames[t.id] ?? t.name, type: 'radio' as const, checked: s.theme === t.id, click: () => act.set({ theme: t.id }) })) },
         { label: w().pin, type: 'checkbox', accelerator: 'CommandOrControl+Shift+P', checked: s.pinned, click: () => act.set({ pinned: !s.pinned }) },
         { label: w().panel, type: 'checkbox', checked: s.panel, click: () => act.set({ panel: !s.panel }) }, // step 22
         { type: 'separator' },

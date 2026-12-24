@@ -77,7 +77,8 @@ test('a slot block stays at the top level: no indent puts it inside a block', ()
 import { handInPlan, lastLseq, markHabit, plainText } from '@wastebook/core';
 import { readDay, sayOnDay } from '../src/plan.ts';
 import { doneHabit } from '../src/habits.ts';
-import { buttonDay, topWords, underWay } from '../src/renderer/timeline.ts';
+import { clock } from '../src/renderer/clock.ts';
+import { buttonDay, goneOf, underWay, versionWords } from '../src/renderer/timeline.ts';
 import { tagOf } from '../src/renderer/kinds.ts';
 
 function planned() {
@@ -141,12 +142,15 @@ test('写一句 from the page, and a habit done on the bar opened from a slot: o
   assert.deepEqual(sayOnDay(store, { day: '2026-12-19', slot: null, words: ' ' }, T), { ok: false, reason: 'words' });
 });
 
-test('the timeline\'s words: the slot under way and its minutes left, the next one, the button; a slot block\'s tag', () => {
+test('the timeline\'s words: how far the slot under way has gone, the button; a slot block\'s tag', () => {
   const { store } = planned();
   const d = readDay(store, undefined, T);
-  assert.deepEqual([topWords(d, '15:35'), topWords(d, '16:00'), topWords(d, '17:20'), topWords(d, '23:00')],
-    ['接下来 15:40–17:10 整理简历', '15:40–17:10 整理简历 · 还剩 70 分', '接下来 17:30–18:15 学乐理', '22:30– 读书']);
-  assert.deepEqual([buttonDay(d, '16:00'), buttonDay(d, '17:20'), buttonDay(d, '23:00'), buttonDay(null, '16:00')], ['今天 70 分', '今天', '今天', '今天'], 'open-ended: no minutes to say');
+  const i = d.slots.findIndex((s) => s.start === '15:40'), last = d.slots.length - 1;
+  assert.deepEqual([goneOf(d.slots, i, '15:35'), goneOf(d.slots, i, '16:25'), goneOf(d.slots, i, '18:00'), goneOf(d.slots, last, '23:00')], [0, 0.5, 1, 0], 'how much of a slot has gone by; an open-ended one says no end, so none');
+  assert.deepEqual([buttonDay(d, '16:00'), buttonDay(d, '17:20'), buttonDay(d, '23:00'), buttonDay(null, '16:00')], [{ title: '整理简历', left: 70 }, null, null, null], 'open-ended: no minutes to say');
+  clock.zone = 'Asia/Shanghai';
+  const at = (n: number, madeAt: number) => versionWords({ ...d, plan: { ...d.plan!, n, madeAt } });
+  assert.deepEqual([at(1, T), at(3, T), at(1, T - 86_400_000)], ['15:30 排', '15:30 重排', '12月18日 15:30 排'], 'when it was planned, and whether again');
   assert.equal(underWay(d.slots, '17:10'), null, 'a slot ends at its end');
   assert.deepEqual([tagOf(slotType), tagOf(dayType)], ['计划 15:40–17:10', '计划']);
 });

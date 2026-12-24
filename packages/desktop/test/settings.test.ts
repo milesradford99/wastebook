@@ -11,10 +11,10 @@ import { DEFAULTS, loadLocal, parseLocal, parsePatch, saveLocal, settleLanguage 
 import { dayLabel, dayOf, offsetOf, relativeDay, timeOf, whenOf } from '../src/renderer/clock.ts';
 import { THEMES, DEFAULT_THEME } from '../src/rows.ts';
 
-test('the default look is Notion\'s, following the system, not pinned, the panel shown at half the height, its habits open; six themes', () => {
-  assert.deepEqual(DEFAULTS, { language: 'system', appearance: 'system', theme: 'notion', pinned: false, panel: true, panelShare: 0.5, panelFolded: [], panelView: 'items', dayShare: 0.5 });
-  assert.equal(DEFAULT_THEME, 'notion');
-  assert.deepEqual(THEMES.map((t) => t.id), ['notion', 'bear', 'craft', 'things', 'logseq', 'notes']);
+test('the default look is Wastebook\'s own, following the system, not pinned, the panel shown at half the height, its habits open; seven themes', () => {
+  assert.deepEqual(DEFAULTS, { language: 'system', appearance: 'system', theme: 'journal', pinned: false, panel: true, panelShare: 0.5, panelFolded: [], panelView: 'items', dayShare: 0.5 });
+  assert.equal(DEFAULT_THEME, 'journal');
+  assert.deepEqual(THEMES.map((t) => t.id), ['journal', 'notion', 'bear', 'craft', 'things', 'logseq', 'notes']);
 });
 
 test('the settings file: read back as written; a setting not understood falls back on its own, the rest kept', () => {

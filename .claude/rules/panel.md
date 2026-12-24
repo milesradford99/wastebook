@@ -24,6 +24,7 @@ Why a rule is here, when it is not said: build logs 22, 23, 24-25, 25b, 40b, 41,
 ## Its height
 
 - Shown and its height are this computer's settings (`panel`, `panelShare` in settings.json): half the window at first, its bottom edge dragged, kept within `PANEL_SHARE` and leaving the page `PAGE_MIN` (above the habit bar, when it is up; `refit` places it again when the bar comes or goes).
+- With more to show than room, its edge rests under a whole line, never through one (`wholeRows`, step 53; not while it is dragged: it rests once let go).
 - The share is a ceiling: with less to show it is as tall as what it holds (`paneHeight`'s `content`, read from `.rows`, which is `flow-root` so its first margin counts). Never empty space under its last row.
 - It is placed again when what it holds changes (a redraw, a draft block grown or gone).
 - `content` counts a box that is growing (`growing`) at the height it is going to, never as measured mid-slide.
@@ -51,17 +52,18 @@ What keeps its first frame cheap (`npm run perf` measures it; run it after chang
 
 - Its button ('事项 10  待办 2') is the first of the bar's buttons after 今天 (plan.md: the panel's other view, the day's timeline, in the same place), their height, on their line; hidden, with the panel, when there is nothing. It counts habits (`习惯 3`) only when it has nothing else to say.
 - Three sections, 习惯, 事项, 待办 (`section`, `PANEL_SECTIONS`), each led by its line (`.sline`): its words (`headWords`: what it holds, as the button counts it, so it tells folded) and a chevron.
-- A section line's words start where the tags' words start, not their box (`(--tag-w - 2em) / 2` in; the window tests measure the tags' characters).
+- One edge for words, the page's own (step 53): a section line's and a row's start where the page's text does; only marks hang left of it, in the middle of the bullets' column (`--tag-w`, the page's `--pad`). Never line words up with a day's header: 流水账 and 备忘录 centre it. The window tests compare them with the page's.
 - A press on it folds or opens the section in place (`sectionFold`, `grow`); which are folded is this computer's (`panelFolded`, a list of the three names). A line with nothing under it (事项 holding only the review's words) is not a button.
 - `reveal` opens a folded 事项 at once before it measures, and clears every other row's mark first.
-- The review's words, at the right end of 事项's line, ending where the times end: `上次整理 <when> · <how long ago> · 之后改了 n 块` (`reviewWords`; n from core's `toAccount` since the newest version's `seen`, in `Panel.review`). Only its words are refreshed each minute. None before any review.
-- Only items (事项, 晚点, grey 办完 / 不办 / 不算), habits (习惯) and to-dos have a tag: one width, the page's tag style, hung left of the text as a bullet is.
-- An item's blocks hang from its tag on a thread, a hollow dot where it started, solid for what came later. No line above a block for the blocks it sits in.
+- The review's words, at the right end of 事项's line, ending where the times end: `35 分钟前整理过，之后改过 1 处` (`reviewWords`; n from core's `toAccount` since the newest version's `seen`, in `Panel.review`). Only its words are refreshed each minute. None before any review.
+- A row has a mark, not the section's name again (step 53): an item's flag, a ✓ when done, a to-do's box, a habit's ring (`Mark`, `row`). How an item was put off or closed (晚点, 办完, 不办, 不算) is said in words at the row's right end.
+- How long an item has been quiet is said from three days on. Dates are said two ways only: `12月25日`, and `今天 14:12` / `昨天 20:15`.
+- An item's blocks hang from its mark on a thread, a hollow dot where it started, solid for what came later. No line above a block for the blocks it sits in.
 - A press on a row goes through `refs.jump`.
 
 Where an item stands (`progress`):
 
-- A line of its own under its title (`.quote`: a bar where the titles start), never on the title's line; when it is due or back stays there.
+- A line of its own under its title (`.quote`: 13px, muted, no bar), never on the title's line; when it is due or back stays there.
 - One line, at most two thirds of the row from where the text starts, cut with an ellipsis. Only a cut one (`.cut`, measured shown) is pressed, to show it whole (`.whole`, wrapping in the same width) and back.
 
 An item with more than two blocks:
@@ -71,8 +73,8 @@ An item with more than two blocks:
 
 The 习惯 section:
 
-- Every habit in sight (`Panel.habits`, from core's `habitsOn` in `readPanel`), as written, paused ones last. Its line is `习惯 · 今天 d/t` (`sectionWords`, habit-words.ts: the habits not paused, each counted at most its times).
-- A row: the page's habit tag (green, grey paused), its name, dots and `2/4` where times end (`已暂停` when paused).
+- Every habit in sight (`Panel.habits`, from core's `habitsOn` in `readPanel`), as written, paused ones last. Its line is `习惯 2/5` (`sectionWords`, habit-words.ts: the habits not paused, each counted at most its times).
+- A row: a ring as full as today is done (`--p`), its name, `1/3` where times end (nothing for once a day: the ring says it; `已暂停` when paused).
 - A press opens the habit bar for it (`acts.habitBar`). A right press opens the habit form under the row, never a jump (`mousedown` jumps only on the left button).
 - The form writes through main (`panel:habit`), as the habit may not be loaded; main.ts `mirror`s the new type onto the page if it holds the block, outside undo, as a withdrawal is.
 
@@ -80,7 +82,7 @@ Folding boxes (an item's `.more`, a quote, a section's `.srows`):
 
 - Opening and closing never draw the panel again: the box's height and the panel's edge move on the same frames (`grow` rides `slide`'s riders; the rows hold still, `lift`'s `rows`), so the rows above stay put and the rows below move with the edge; the window test checks every frame.
 - A box pressed again mid-slide first goes through `halt`: its height as seen is where it goes from, and the first press's height and measure are cleared (the window test presses twice 80 ms apart).
-- A box that hides its rows with `overflow: hidden` (`.more`, `.srows`, any new one) reaches out past its rows' tags, dots and hover ground (negative margin, the same padding back); the window tests check tags and dots are whole.
+- A box that hides its rows with `overflow: hidden` (`.more`, `.srows`, any new one) reaches out past its rows' marks, dots and hover ground (negative margin, the same padding back); the window tests check marks and dots are whole.
 
 ## What it reads
 
@@ -98,7 +100,7 @@ Which show:
 
 - An item's answers show at its row's right end under the pointer, in place of how long it has been quiet (the row keeps its height; the last one's words end where the times end; the window test measures both).
 - Which ones is main's (`PanelItem.can`, `mine`): 办完了 晚点办 不办了 非事项 on an open or put-off item; 还没完 on one a review closed (done or dropped); 撤回 on the user's newest answer while no review has read it (or while put off); none when its start block is gone.
-- Every button three characters, the page's tags the same words (`ANSWER_TAGS`, kinds.ts); the panel's tags stay two (办完 不办 不算).
+- Every button three characters, the page's tags the same words (`ANSWER_TAGS`, kinds.ts); the panel says two (办完 不办 不算).
 
 The draft block a press grows:
 
@@ -132,6 +134,6 @@ The mark on a block (`.imark`), the way back to its item:
 
 An item block's card (follow.ts `openCard`, main's `itemCard`), when the panel no longer has the item:
 
-- Its end as a panel tag (办完 不办 不算, 并入 when merged), its title, where it stands as the panel's quote, where it started and its last block (a press jumps) with how many between.
+- Its end as a tag of the page's (办完 不办 不算, 并入 when merged), its title, where it stands as the panel's quote, where it started and its last block (a press jumps) with how many between.
 - 还没完 only when done or dropped with its start still there: the same not_done answer as the panel's (no new kind, no migration), written through `answering`, then the panel opens at it.
 - Merged: 并进了「title」, a press goes to that item. Not an item: nothing to press.

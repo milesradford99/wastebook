@@ -38,7 +38,7 @@ const zh = {
   deleted: '已删除',
   open: '展开', close: '收起',
   quoted: (t: string): string => `「${t}」`,
-  listOf: (parts: string[]): string => parts.join('；'),
+  listOf: (parts: string[]): string => parts.join('；'), comma: '，',
 
   // Kinds, answers, marks.
   item: '事项', later: '晚点', todo: '待办', habit: '习惯', plan: '计划',
@@ -54,9 +54,9 @@ const zh = {
   // The panel.
   panel: '面板',
   items: '事项', todos: '待办', habits: '习惯',
-  reviewed: (at: string, ago: string, changed: number): string => `上次整理 ${at} · ${ago} · ${changed ? `之后改了 ${changed} 块` : '之后没有改动'}`,
-  due: (day: string): string => `${day} 要`,
-  back: (day: string): string => `${day} 回来`,
+  reviewed: (ago: string, changed: number): string => `${ago}整理过${changed ? `，之后改过 ${changed} 处` : ''}`,
+  due: (day: string): string => `${day}要`,
+  back: (day: string): string => `${day}回来`,
   quiet: (days: number): string => `${days} 天没动静`,
   start: '开头', since: '后来',
   openBlocks: (n: string): string => `展开 ${n} 块`,
@@ -78,16 +78,14 @@ const zh = {
   todayCount: (done: number, of: number): string => `今天 ${done}/${of}`,
   did: '做了', didAmount: (n: number): string => `做了 ${n}`, howMany: '做了多少',
   nthToday: (n: number): string => `今天第 ${n} 次`,
-  didIt: '做了', startTimer: '开始', wordsOnIt: '这一次的话', in15: '15 分钟后', skip: '这次不做',
+  didIt: '做了', startTimer: (t: string): string => `开始 · ${t}`, timeLeft: (t: string): string => `还剩 ${t}`, timeUp: (t: string): string => `${t}到了`, wordsOnIt: '这一次的话', in15: '15 分钟后', skip: '这次不做',
   other: '其他…', askTimes: '每天提醒几次', timesUnit: '次', askSeconds: '每次做多久', noTimer: '不计时', secondsUnit: '秒',
   askAmount: '每次做多少', noAmount: '不记', pauseIt: '暂停提醒', notHabit: '不再是微习惯', habitMenu: '微习惯…', makeHabit: '设成微习惯…',
 
   // The day's timeline.
-  leftOnButton: ['今天', '分'],
-  minutesLeft: (n: number): string => `还剩 ${n} 分`,
-  next: (slot: string): string => `接下来 ${slot}`,
-  version: (n: number, at: string): string => `第 ${n} 版 · ${at} 排`,
-  now: (t: string): string => `现在 ${t}`,
+  leftOnButton: (n: number): string => `剩 ${n} 分`,
+  minutesLeft: (n: number): string => `还剩 ${n} 分钟`,
+  version: (n: number, at: string): string => `${at} ${n > 1 ? '重排' : '排'}`,
   dayBefore: '前一天', dayAfterThis: '后一天',
 
   // Search and references.
@@ -98,7 +96,7 @@ const zh = {
   pinKey: '窗口置顶（⌘⇧P）', settings: '设置', settingsKey: '设置（⌘,）',
   toLight: '切换到浅色', toDark: '切换到深色',
   look: '外观', looks: { system: '跟随系统', light: '浅色', dark: '深色' },
-  theme: '主题', sample: 'Aa 标题', notesTheme: '备忘录',
+  theme: '主题', sample: 'Aa 标题', themeNames: { journal: '流水账', notes: '备忘录' } as Partial<Record<string, string>>,
   language: '语言', systemLanguage: '跟随系统',
   zone: '时区', searchZone: '搜索时区',
   useSystemZone: (zone: string, offset: string): string => `使用系统时区（${zone}，${offset}）`,
@@ -169,7 +167,7 @@ const en: Words = {
   deleted: 'Deleted',
   open: 'Expand', close: 'Collapse',
   quoted: (t) => `“${t}”`,
-  listOf: (parts) => parts.join('; '),
+  listOf: (parts) => parts.join('; '), comma: ', ',
 
   item: 'Item', later: 'Later', todo: 'To-do', habit: 'Habit', plan: 'Plan',
   answers: answersEn,
@@ -183,7 +181,7 @@ const en: Words = {
 
   panel: 'Panel',
   items: 'Items', todos: 'To-dos', habits: 'Habits',
-  reviewed: (at, ago, changed) => `Reviewed ${at} · ${ago} · ${changed ? `${s(changed, 'block')} changed since` : 'no changes since'}`,
+  reviewed: (ago, changed) => `Reviewed ${ago}${changed ? `, ${s(changed, 'change')} since` : ''}`,
   due: (day) => `due ${day}`,
   back: (day) => `back ${day}`,
   quiet: (days) => `quiet ${s(days, 'day')}`,
@@ -205,15 +203,13 @@ const en: Words = {
   todayCount: (done, of) => `Today ${done}/${of}`,
   did: 'Did', didAmount: (n) => `did ${n}`, howMany: 'How many',
   nthToday: (n) => `no. ${n} today`,
-  didIt: 'Done', startTimer: 'Start', wordsOnIt: 'Note', in15: 'In 15 min', skip: 'Skip',
+  didIt: 'Done', startTimer: (t) => `Start · ${t}`, timeLeft: (t) => `${t} left`, timeUp: (t) => `${t} up`, wordsOnIt: 'Note', in15: 'In 15 min', skip: 'Skip',
   other: 'Other…', askTimes: 'Times a day', timesUnit: 'times', askSeconds: 'How long', noTimer: 'No timer', secondsUnit: 's',
   askAmount: 'How many', noAmount: 'Not counted', pauseIt: 'Pause reminders', notHabit: 'Not a micro-habit any more', habitMenu: 'Micro-habit…', makeHabit: 'Make it a micro-habit…',
 
-  leftOnButton: ['Today', 'min'],
+  leftOnButton: (n) => `${n} min left`,
   minutesLeft: (n) => `${n} min left`,
-  next: (slot) => `Next ${slot}`,
-  version: (n, at) => `Version ${n} · ${at}`,
-  now: (t) => `Now ${t}`,
+  version: (n, at) => `${n > 1 ? 'Replanned' : 'Planned'} ${at}`,
   dayBefore: 'Previous day', dayAfterThis: 'Next day',
 
   search: 'Search', searchKey: 'Search (⌘K)', choose: 'Choose', jump: 'Go to', shut: 'Close', noResults: 'No results', refer: 'Refer',
@@ -222,7 +218,7 @@ const en: Words = {
   pinKey: 'Keep on top (⌘⇧P)', settings: 'Settings', settingsKey: 'Settings (⌘,)',
   toLight: 'Switch to light', toDark: 'Switch to dark',
   look: 'Appearance', looks: { system: 'System', light: 'Light', dark: 'Dark' },
-  theme: 'Theme', sample: 'Aa Heading', notesTheme: 'Apple Notes',
+  theme: 'Theme', sample: 'Aa Heading', themeNames: { journal: 'Journal', notes: 'Apple Notes' },
   language: 'Language', systemLanguage: 'System',
   zone: 'Time zone', searchZone: 'Search time zones',
   useSystemZone: (zone, offset) => `Use this computer’s (${zone}, ${offset})`,

@@ -58,8 +58,8 @@
 // folds and opens it (`panelFolded`); 事项's line carries the review's words
 // at its right end (the user chose it of three drawn).
 import { PANEL_SECTIONS, PANEL_SHARE, WORDS_MAX, type PanelView, type Answer, type AnswerRequest, type Found, type Panel, type PanelHabit, type PanelItem, type PanelSection, type Settings, type SettingsPatch, type WithdrawRequest } from '../rows.ts';
-import { dayOf, timeOf, weekdayOf, whenOf } from './clock.ts';
-import { panelSide, sectionWords } from './habit-words.ts';
+import { dayOf, weekdayOf, whenOf } from './clock.ts';
+import { panelSide, sectionCount } from './habit-words.ts';
 import { foot } from './foot.ts';
 import { icon, PATHS } from './icons.ts';
 import { ANSWER_TAGS } from './kinds.ts';
@@ -77,15 +77,14 @@ export function agoOf(at: number, now = Date.now()): string {
 }
 
 /**
- * The line at the top of the panel (steps 24 and 25, asked for after trying
- * 0.18.3): when the newest review was handed in, how long ago, and how many
- * blocks were written or changed since. Null before any review.
+ * The review's words (steps 24 and 25, asked for after trying 0.18.3): how
+ * long ago the newest review was handed in, and how many blocks were written
+ * or changed since. Step 53: said once, not the time and how long ago both,
+ * and nothing about no changes. Null before any review.
  */
 export function reviewWords(r: Panel['review'], now = Date.now()): string | null {
   if (!r) return null;
-  const when = whenOf(r.at, now);
-  const at = when.includes(':') ? when : `${when} ${timeOf(r.at)}`; // whenOf gives the time only for today and yesterday
-  return W.reviewed(at, agoOf(r.at, now), r.changed);
+  return W.reviewed(agoOf(r.at, now), r.changed);
 }
 
 /** What the button says: ['事项 10', '待办 2']; ['晚点 1'] when only those; ['习惯 3'] when only habits; [] when there is nothing. */
@@ -103,20 +102,25 @@ export function buttonWords(p: Panel): string[] {
 }
 
 /**
- * A section's line (step 40b): what it holds, as the button says it, so
- * folded it still tells. 习惯: today's count (`sectionWords`); 事项: open ones,
- * then those put off (`事项 · 2 · 晚点 1`), just `事项` when it holds only
- * closed ones; 待办: how many.
+ * A section's line (step 40b): its name and what it holds, as the button
+ * says it, so folded it still tells. 习惯: today's count (`sectionCount`);
+ * 事项: open ones, then those put off (`事项 2 · 晚点 1`), just `事项` when it
+ * holds only closed ones; 待办: how many.
  */
-export function headWords(section: PanelSection, p: Panel): string {
-  if (section === 'habits') return sectionWords(p.habits);
-  if (section === 'todos') return `${W.todos} · ${p.todos.length}`;
-  return [W.items, p.open.length ? String(p.open.length) : '', p.later.length ? `${W.later} ${p.later.length}` : ''].filter(Boolean).join(' · ');
+export function headWords(section: PanelSection, p: Panel): { name: string; count: string } {
+  if (section === 'habits') return { name: W.habits, count: sectionCount(p.habits) };
+  if (section === 'todos') return { name: W.todos, count: String(p.todos.length) };
+  return { name: W.items, count: [p.open.length ? String(p.open.length) : '', p.later.length ? `${W.later} ${p.later.length}` : ''].filter(Boolean).join(' · ') };
 }
 
 /** The fewest pixels of the window the page keeps under the panel, and the panel itself, when it shows. */
 export const PAGE_MIN = 160;
 export const PANE_MIN = 72;
+/** The lines its edge may rest under, either view's (step 53), and the pixels kept under one, its hairline too. */
+const LINES = '.row, .quote, .dhabits';
+const UNDER = 5;
+/** Where a slot's end, under its start, ends: from the slot's top (page.css: 7px over it, two lines of 24 and 20). */
+const SLOT_MIN = 51;
 
 /**
  * The panel's height for a share of a window `height` tall under a bar `bar`
@@ -155,8 +159,11 @@ export function laterDays(today: string): { word: string; day: string }[] {
 /** A day as the page's tags say it: 12月11日. */
 const monthDay = (day: string) => { const [, m, d] = day.split('-').map(Number); return W.monthDay(m!, d!); };
 
-/** A day as the panel says it: 12-11, with the year when it is not this year's. */
-const shortDay = (day: string, now = Date.now()): string => (day.slice(0, 4) === dayOf(now).slice(0, 4) ? day.slice(5) : day);
+/** A day as the panel says it, as the page does (step 53: it had a way of its own, 12-11): 12月11日, with the year when it is not this year's. */
+const sayDay = (day: string, now = Date.now()): string => (day.slice(0, 4) === dayOf(now).slice(0, 4) ? monthDay(day) : W.yearMonthDay(day.slice(0, 4), Number(day.slice(5, 7)), Number(day.slice(8))));
+
+/** An item says how long it has been quiet from this many days on (step 53: a day or two says nothing). */
+export const QUIET_FROM = 3;
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, words?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
@@ -166,19 +173,28 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, words?: 
 };
 const flat = (t: string) => t.replaceAll('\n', ' ');
 
-// One row, on the page's grid (page.css): its mark (a tag, or an item's
-// block's dot) hangs left of the text, as a bullet does; the text starts
-// where the page's text starts; when it was written ends where the page's
-// times end.
-type Mark = { tag: string } | { dot: 'start' | 'after' };
+// One row, on the page's grid (page.css): its mark sits where the page's
+// bullets do; the text starts where the page's text starts; when it was
+// written ends where the page's times end. The mark (step 53: a tag said
+// again what the section's line says): an item's flag, a ✓ once done; a
+// habit's ring, as full as today is done (null: paused); a to-do's box; an
+// item's block's dot.
+type Mark = { glyph: 'item' | 'done' | 'todo' } | { ring: number | null } | { dot: 'start' | 'after' };
 function row(cls: string, mark: Mark, main: HTMLElement[], side: string, id: string | null): HTMLElement {
   const r = el('div', `row ${cls}`);
   if (id !== null) r.dataset.id = id;
   const text = el('div', 'text');
   text.append(...main);
   let m: HTMLElement;
-  if ('tag' in mark) m = el('span', 'label', mark.tag);
-  else {
+  if ('glyph' in mark) {
+    m = el('span', `glyph ${mark.glyph}`);
+    if (mark.glyph !== 'todo') m.append(icon([...PATHS[mark.glyph]]));
+  } else if ('ring' in mark) {
+    m = el('span', 'glyph');
+    const ring = el('span', `ring${mark.ring === 1 ? ' full' : ''}`);
+    ring.style.setProperty('--p', String(mark.ring ?? 0));
+    m.append(ring);
+  } else {
     m = el('span', `dot ${mark.dot}`);
     m.setAttribute('aria-label', mark.dot === 'start' ? W.start : W.since); // read out, not shown: the dot says it
   }
@@ -217,20 +233,20 @@ function foldAs(f: HTMLElement, opened: boolean): void {
   f.replaceChildren(icon([...(opened ? PATHS.fold : PATHS.unfold)]));
 }
 
-// An item: its row with its tag, then its blocks on a thread hanging from
-// the tag (page.css): where it started a hollow dot, what came later solid.
+// An item: its row with its flag, then its blocks on a thread hanging from
+// the flag (page.css): where it started a hollow dot, what came later solid.
 // Its answers at its row's right end, shown under the pointer.
 function itemRows(item: PanelItem, opened: ReadonlySet<string>, whole: ReadonlySet<string>): HTMLElement[] {
-  const now = [item.due ? W.due(shortDay(item.due)) : '', item.back ? W.back(shortDay(item.back)) : ''].filter(Boolean).join(' · ');
-  // Closed (by a review, or the user's own answer): grey, its tag how; a press goes to the block that says so.
-  const [cls, tag] = item.closed ? ['item closed', CLOSED_TAGS[item.closed.state]] : item.back ? ['item later', W.later] : ['item', W.item];
+  const now = [item.due ? W.due(sayDay(item.due)) : '', item.back ? W.back(sayDay(item.back)) : ''].filter(Boolean).join(' · ');
+  // Closed (by a review, or the user's own answer): grey, how at its right end; a press goes to the block that says so.
+  const [cls, how] = item.closed ? ['item closed', CLOSED_TAGS[item.closed.state]] : item.back ? ['item later', W.later] : ['item', ''];
   const to = item.closed ? item.closed.at ?? item.after[0]?.id ?? null : item.start && !item.start.gone ? item.start.id : null;
   // Step 25: not titled yet (the user started it): the words it started from, in the title's place; not again below.
   const untitled = item.title === '' && item.start !== null;
   const title = untitled ? el('span', 'title untitled', flat(item.start!.text)) : el('span', 'title', item.title);
-  const head = row(cls, { tag },
+  const head = row(cls, { glyph: item.closed?.state === 'done' ? 'done' : 'item' },
     [title, ...(now ? [el('span', 'now', now)] : [])],
-    item.quiet > 0 ? W.quiet(item.quiet) : '', to);
+    how || (item.quiet >= QUIET_FROM ? W.quiet(item.quiet) : ''), to);
   head.dataset.item = item.id;
   if (item.can.length || item.mine || item.say) {
     const acts = el('span', 'acts');
@@ -280,18 +296,20 @@ function itemRows(item: PanelItem, opened: ReadonlySet<string>, whole: ReadonlyS
   return [g];
 }
 
-// Step 40b: a section. Its line, at the tags' left edge: its words and a
+// Step 40b: a section. Its line, at the page's own left edge: its words and a
 // chevron (down while folded, up while open), which fold and open it, and
 // anything else the line says at its right end (事项's: the review's); then
 // a box of its rows, no height while folded (as an item's blocks between:
 // opened and closed in place, `sectionFold` in startPanel). With no rows
 // (事项 with only a review) its line folds nothing, so it is not a button.
-function section(name: PanelSection, words: string, body: HTMLElement[], folded: boolean, aside: HTMLElement | null): HTMLElement {
+function section(name: PanelSection, words: { name: string; count: string }, body: HTMLElement[], folded: boolean, aside: HTMLElement | null): HTMLElement {
   const g = el('div', `section ${name}`);
   g.dataset.section = name;
   const line = el('div', 'sline');
   const head = el('div', 'shead');
-  head.append(el('span', 'swords', words));
+  const said = el('span', 'swords', words.name);
+  if (words.count) said.append(' ', el('span', 'c', words.count));
+  head.append(said);
   if (body.length) {
     head.setAttribute('role', 'button');
     head.append(el('span', 'chev'));
@@ -312,16 +330,13 @@ function foldHead(head: HTMLElement, folded: boolean): void {
 }
 function habitRow(h: PanelHabit): HTMLElement {
   const side = panelSide(h.type, h.done);
-  const r = row(`habit${h.type.paused ? ' paused' : ''}`, { tag: W.habit }, [el('span', h.name === '' ? 'words empty' : 'words', h.name === '' ? W.emptyBlock : h.name)], '', h.id);
+  const r = row(`habit${h.type.paused ? ' paused' : ''}`, { ring: side.ring }, [el('span', h.name === '' ? 'words empty' : 'words', h.name === '' ? W.emptyBlock : h.name)], side.words, h.id);
   r.dataset.habit = h.id;
-  const end = el('span', 'side');
-  if (side.dots) {
-    const dots = el('span', 'hdots');
-    for (let i = 0; i < side.dots.of; i++) dots.append(el('span', i < side.dots.done ? 'on' : ''));
-    end.append(dots);
+  if (!h.type.paused) { // read out: the ring says it to the eye
+    const ring = r.querySelector('.ring')!;
+    ring.setAttribute('role', 'img');
+    ring.setAttribute('aria-label', W.todayCount(h.done, h.type.times));
   }
-  end.append(el('span', 'n', side.words));
-  r.append(end);
   return r;
 }
 
@@ -579,6 +594,26 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     pane.hidden = was;
     return h;
   };
+  // Step 53: with more to show than there is room for, its edge rests under a
+  // whole line, not through one: `h` (its height) less what is cut of the
+  // next. A line that leads what is under it (a section's, an item's title
+  // with a quote) is not the last one shown. Not while its edge is dragged:
+  // then it follows the pointer, and rests once let go. Boxes growing or
+  // shrinking count at the height they are going to, as in `content`.
+  const wholeRows = (h: number): number => {
+    if (h >= content() || document.body.dataset.resizing) return h;
+    const top0 = active().getBoundingClientRect().top;
+    let best = 0;
+    for (const e of active().querySelectorAll<HTMLElement>(LINES)) {
+      if (e.closest('.srows:not(.open), .more:not(.open)') || e.nextElementSibling?.classList.contains('quote')) continue;
+      const slot = e.closest('.dslot'); // a slot's two times stand beside its first two lines, or below its only one
+      let y = Math.max(e.getBoundingClientRect().bottom, slot ? slot.getBoundingClientRect().top + SLOT_MIN : 0) - top0;
+      for (const [box, to] of growing) if (box.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING && !box.contains(e)) y += to - box.offsetHeight;
+      if (y + UNDER > h) break;
+      best = Math.max(best, y + UNDER);
+    }
+    return best >= PANE_MIN ? Math.round(best) : h;
+  };
   // Show or hide it, at its height: on the ease when it comes and goes
   // (`slide`), at once when its edge is dragged or the window resized.
   let placing = false;
@@ -598,7 +633,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     button.hidden = words.length === 0;
     button.setAttribute('aria-pressed', String(show && view === 'items'));
     if (day) { day.button.hidden = !day.has(); day.button.setAttribute('aria-pressed', String(show && view === 'day')); }
-    const next = bar.offsetHeight + (show ? paneHeight(view === 'day' ? s.dayShare : s.panelShare, window.innerHeight, bar.offsetHeight, content(), foot.h) : 0);
+    const next = bar.offsetHeight + (show ? wholeRows(paneHeight(view === 'day' ? s.dayShare : s.panelShare, window.innerHeight, bar.offsetHeight, content(), foot.h)) : 0);
     if (show && view === 'day' && (switched || pane.hidden)) requestAnimationFrame(() => day?.opened(list)); // on now, once laid out
     if (sliding?.goal === next) return; // on its way there already
     sliding?.stop();
@@ -736,7 +771,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     const chips: HTMLElement[] = laterDays(today).map(({ word, day }) => {
       const o = el('button', 'day', word);
       o.type = 'button';
-      o.title = shortDay(day);
+      o.title = sayDay(day);
       o.addEventListener('mousedown', (e) => e.preventDefault()); // the field keeps the focus
       o.addEventListener('click', () => take(day));
       return o;
@@ -769,7 +804,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
     rows.replaceChildren(
       ...(shown.habits.length ? [section('habits', headWords('habits', shown), shown.habits.map(habitRow), folded('habits'), null)] : []),
       ...(items.length || said ? [section('items', headWords('items', shown), items, folded('items'), said ? el('span', 'review', said) : null)] : []),
-      ...(shown.todos.length ? [section('todos', headWords('todos', shown), shown.todos.map((f) => blockRow({ tag: W.todo }, 'todo', f)), folded('todos'), null)] : []),
+      ...(shown.todos.length ? [section('todos', headWords('todos', shown), shown.todos.map((f) => blockRow({ glyph: 'todo' }, 'todo', f)), folded('todos'), null)] : []),
     );
     markCut();
     list.scrollTop = y;
@@ -924,6 +959,7 @@ export function startPanel(api: PanelApi, first: Panel, settings: Settings, go: 
       window.removeEventListener('mousemove', move, true);
       window.removeEventListener('mouseup', up, true);
       delete document.body.dataset.resizing;
+      place(true); // rests on a whole line
       void api.setSettings(view === 'day' ? { dayShare: Math.round(s.dayShare * 1000) / 1000 } : { panelShare: Math.round(s.panelShare * 1000) / 1000 });
     };
     window.addEventListener('mousemove', move, true);
